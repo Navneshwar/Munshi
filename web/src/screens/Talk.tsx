@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
-import { cancel, confirm, interpret, type Reply } from '../api'
+import { cancel, confirm, interpret, undoRequest, type Reply } from '../api'
 import { createSpeechRecognition } from '../voice/stt'
+import { speak, stopSpeaking } from '../voice/tts'
 
 export default function Talk() {
   const [transcript, setTranscript] = useState('')
@@ -10,6 +11,11 @@ export default function Talk() {
   const [text, setText] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [speaking, setSpeaking] = useState(false)
+  const [undoBusy, setUndoBusy] = useState(false)
+  const [undoUntil, setUndoUntil] = useState(0)
+  const [editTranscript, setEditTranscript] = useState(false)
+  const busy = useRef(false)
   const recognition = useRef<ReturnType<typeof createSpeechRecognition> | null>(null)
 
   function showSpeechResult(result: { text: string; error?: string }) {
@@ -30,16 +36,27 @@ export default function Talk() {
   async function submit(value: string) {
     const clean = value.trim()
     if (clean.length < 2 || (!reply?.proposal && clean.split(/\s+/).length < 2)) { setError('Please say at least two words. Nothing was sent.'); return }
-    setTranscript(clean); setReply(null); setError(''); setLoading(true)
-    try { setReply(await interpret(clean)) }
+    if (busy.current) return
+    busy.current = true; setTranscript(clean); setReply(null); setError(''); setLoading(true)
+    try {
+      const result = await interpret(clean)
+      setReply(result)
+      if (result.saved_request_id) { setUndoUntil(Date.now() + 10000); window.setTimeout(() => setUndoUntil(0), 10000) }
+      if (speaking && !result.proposal && !result.candidates) void speak(result.reply_ta, result.reply_en).catch(reason => setError(reason.message))
+    }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not reach Munshi. Check your connection and try again.') }
-    finally { setLoading(false) }
+    finally { busy.current = false; setLoading(false) }
   }
 
   async function runAction(action: 'confirm' | 'cancel') {
     if (!reply?.proposal) return
+    const proposal = reply.proposal
     setLoading(true); setError('')
-    try { setReply(action === 'confirm' ? await confirm(reply.proposal.id) : await cancel(reply.proposal.id)) }
+    try {
+      const result = action === 'confirm' ? await confirm(proposal.id, crypto.randomUUID()) : await cancel(proposal.id)
+      setReply(result)
+      if (speaking) void speak(result.reply_ta, result.reply_en).catch(reason => setError(reason.message))
+    }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not complete that action. Please try again.') }
     finally { setLoading(false) }
   }
@@ -47,13 +64,14 @@ export default function Talk() {
   return <section className="talk-screen">
     <div className="conversation" aria-live="polite">
       <p className="eyebrow">TALK TO MUNSHI</p>
-      {transcript ? <div className="transcript"><span>You said</span><p>{transcript}</p></div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at your shop.</p><p className="examples">“Anchor bolt evlo irukku?”</p></div>}
+      {transcript ? <div className="transcript"><span>You said</span>{editTranscript ? <form onSubmit={event => { event.preventDefault(); setEditTranscript(false); void submit(text) }}><input aria-label="Edit transcript" value={text} onChange={event => setText(event.target.value)} /><button disabled={loading}>Send</button></form> : <p>{transcript}</p>}<button className="inline-action" onClick={() => { setText(transcript); setEditTranscript(value => !value) }}>Edit</button></div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at your shop.</p><p className="examples">“Anchor bolt evlo irukku?”</p></div>}
       {loading && <div className="status-card"><span className="spinner" />Sending to Munshi…</div>}
       {error && <div className="error-card" role="alert"><span>⚠</span> {error}</div>}
       {reply && <>
-        <article className="reply-card"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{reply.reply_ta}</p><p className="translation">{reply.reply_en}</p></article>
-        {reply.proposal && <article className="confirm-card"><p>Move {reply.proposal.qty} {reply.proposal.unit} {reply.proposal.item_label}</p><p className="confirm-route">{reply.proposal.from} → {reply.proposal.to}</p><div className="actions"><button disabled={loading} onClick={() => void runAction('confirm')}>Confirm</button><button className="secondary" disabled={loading} onClick={() => { setTyping(true); setText('') }}>Change</button><button className="cancel" disabled={loading} onClick={() => void runAction('cancel')}>Cancel</button></div></article>}
-        {reply.candidates?.map(candidate => <button className="candidate" key={candidate.item_id} onClick={() => void chooseCandidate(candidate.item_id)}>{candidate.label}</button>)}
+        <article className="reply-card"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{reply.reply_ta}</p><p className="translation">{reply.reply_en}</p><div className="reply-tools"><button onClick={() => setSpeaking(value => { if (value) stopSpeaking(); return !value })}>{speaking ? '🔊 Voice on' : '🔇 Voice off'}</button><button onClick={() => void speak(reply.reply_ta, reply.reply_en).catch(reason => setError(reason.message))}>Speak reply</button></div></article>
+        {reply.saved_request_id && <article className="confirm-card"><p>Request saved</p>{Date.now() < undoUntil && <button disabled={undoBusy} onClick={async () => { setUndoBusy(true); try { await undoRequest(reply.saved_request_id!); setReply({ reply_ta: 'Seri, vittudren.', reply_en: 'Request undone.' }) } catch (e) { setError(e instanceof Error ? e.message : 'Could not undo this request.') } finally { setUndoBusy(false) } }}>Undo ({Math.max(0, Math.ceil((undoUntil - Date.now()) / 1000))}s)</button>}</article>}
+        {reply.proposal && <article className="confirm-card"><p>Move {reply.proposal.qty} {reply.proposal.unit} {reply.proposal.item_label}</p><p className="confirm-route">{reply.proposal.from} → {reply.proposal.to}</p><div className="actions"><button disabled={loading} onClick={() => void runAction('confirm')}>Confirm</button><button className="secondary" disabled={loading} onClick={() => { setTyping(true); setText(transcript) }}>Change</button><button className="cancel" disabled={loading} onClick={() => void runAction('cancel')}>Cancel</button></div></article>}
+        {reply.candidates?.map(candidate => <button className="candidate" key={candidate.item_id} disabled={loading} onClick={() => void chooseCandidate(candidate.item_id)}>{candidate.label}</button>)}
       </>}
     </div>
     {typing && <form className="type-form" onSubmit={event => { event.preventDefault(); void submit(text); setTyping(false) }}><label htmlFor="typed-message">Type what happened</label><div><input id="typed-message" autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="e.g. 5 box anchor bolt move" /><button type="submit" disabled={loading || !text.trim()}>Send</button></div></form>}

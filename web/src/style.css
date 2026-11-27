@@ -5,13 +5,13 @@
 body { margin: 0; min-width: 320px; min-height: 100vh; }
 button, input { font: inherit; }
 button { cursor: pointer; }
-.app-shell { min-height: 100dvh; max-width: 760px; margin: auto; background: #fbfaf7; display: flex; flex-direction: column; box-shadow: 0 0 40px #2532250d; }
+.app-shell { height: 100dvh; max-width: 760px; margin: auto; background: #fbfaf7; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 0 40px #2532250d; }
 .app-header { height: 82px; display: flex; align-items: center; gap: 12px; padding: 0 22px; border-bottom: 1px solid #ebe9e1; flex: none; }
 .brand-mark { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 15px; background: #164b38; color: white; font-weight: 800; font-size: 25px; }
 .app-header h1 { font-size: 23px; margin: 0; letter-spacing: -.5px; }
 .app-header p { font-size: 15px; color: #69726c; margin: 2px 0 0; }
 .header-dot { width: 10px; height: 10px; margin-left: auto; border-radius: 50%; background: #57a576; box-shadow: 0 0 0 4px #57a57620; }
-.screen-content { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.screen-content { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .talk-screen { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .conversation { width: 100%; max-width: 620px; margin: 0 auto; padding: 24px 22px 12px; flex: 1; overflow-y: auto; }
 .eyebrow, .card-label { font-size: 13px; font-weight: 750; letter-spacing: 1.3px; color: #738078; margin: 0 0 16px; }
@@ -54,7 +54,7 @@ button:disabled { opacity: .6; cursor: wait; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 13px #bd493f25, 0 8px 20px #bd493f38; transform: scale(1.03); } }
 .talk-controls p { margin: 9px 0 1px; font-size: 18px; font-weight: 650; }
 .type-link { min-height: 48px; border: 0; padding: 8px 16px; background: transparent; color: #18583e; font-size: 18px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
-.bottom-nav { flex: none; height: 76px; display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid #e7e5de; background: #fbfaf7; padding-bottom: env(safe-area-inset-bottom); }
+.bottom-nav { position: sticky; bottom: 0; z-index: 5; flex: none; height: 76px; display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid #e7e5de; background: #fbfaf7; padding-bottom: env(safe-area-inset-bottom); }
 .bottom-nav button { min-height: 64px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; border: 0; background: transparent; color: #737c75; font-size: 18px; font-weight: 650; }
 .bottom-nav button.active { color: #145239; }
 .nav-icon { font-size: 23px; line-height: 1; }
@@ -62,5 +62,39 @@ button:disabled { opacity: .6; cursor: wait; }
 .placeholder span { font-size: 13px; letter-spacing: 1.4px; color: #758077; font-weight: 750; }
 .placeholder h2 { font-size: 32px; margin: 12px 0 6px; }
 .placeholder p { font-size: 19px; color: #5e6962; max-width: 330px; margin: 0; line-height: 1.5; }
-@media (min-width: 700px) { body { padding: 18px; } .app-shell { min-height: calc(100dvh - 36px); border: 1px solid #e8e6df; border-radius: 22px; overflow: hidden; } .app-header { padding: 0 28px; } }
+@media (min-width: 700px) { body { padding: 18px; } .app-shell { height: calc(100dvh - 36px); border: 1px solid #e8e6df; border-radius: 22px; } .app-header { padding: 0 28px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; } }
+.data-screen { width: 100%; max-width: 700px; margin: 0 auto; padding: 24px 22px 40px; overflow-y: auto; }
+.screen-heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:20px; }
+.screen-heading .eyebrow { margin:0; }
+.screen-heading h2 { font-size:30px; margin:6px 0 2px; }
+.screen-heading p { margin:0; color:#657169; font-size:17px; }
+.refresh, .small-action, .row-actions button, .stock-search button, .inline-action { min-height:48px; padding:8px 14px; border:1px solid #cad5cb; border-radius:12px; background:#edf3ed; color:#164b38; font-size:17px; font-weight:700; }
+.summary-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin:16px 0 24px; }
+.metric, .data-card { border:1px solid #e2e4dc; background:#fff; border-radius:16px; padding:16px; }
+.metric span, .data-card>span, .data-card small { display:block; color:#657169; font-size:16px; margin-top:6px; }
+.metric strong { display:block; font-size:22px; margin-top:6px; }
+.data-section { margin:24px 0; }
+.data-section h3 { font-size:22px; margin:0 0 10px; }
+.data-row { display:flex; flex-direction:column; gap:5px; background:#fff; border:1px solid #e2e4dc; border-radius:14px; padding:14px 16px; margin:8px 0; font-size:18px; }
+.data-row span { color:#59675e; font-size:16px; }
+.small-action { align-self:flex-start; margin-top:6px; }
+.empty-note, .empty-card { background:#f1f4ef; border-radius:16px; padding:20px; color:#5c695f; font-size:18px; }
+.data-card { margin:12px 0; font-size:18px; }
+.data-card p { font-size:19px; margin:10px 0 4px; }
+.data-card small { font-size:15px; }
+.card-top { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.card-top strong { font-size:20px; }
+.status-chip { border-radius:99px; padding:5px 10px; background:#eef1ec; font-size:14px; text-transform:capitalize; }
+.status-chip.waiting, .low-stock { background:#fff0ed; color:#883a31; }
+.status-chip.arrived { background:#e9f2e8; color:#245c3e; }
+.status-chip.called { background:#edf0f6; color:#45536c; }
+.row-actions { display:flex; gap:8px; margin-top:12px; }
+.row-actions .secondary { background:#fff; }
+.stock-search { display:flex; gap:8px; margin-bottom:16px; }
+.stock-search input, .transcript form input { flex:1; min-width:0; height:50px; border:1px solid #c8cec8; border-radius:12px; padding:0 12px; font-size:18px; }
+.reply-tools { display:flex; gap:10px; margin-top:12px; }
+.reply-tools button { min-height:44px; padding:6px 12px; border-radius:10px; border:1px solid #b6cbbd; background:#235943; color:white; font-size:16px; }
+.transcript form { display:flex; gap:8px; margin-top:8px; }
+.transcript form button { padding:8px 14px; border:0; border-radius:10px; background:#176044; color:white; font-size:17px; }
+.inline-action { margin-top:8px; min-height:40px; }

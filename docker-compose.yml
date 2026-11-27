@@ -1,0 +1,16 @@
+services:
+  api:
+    build: ./api
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: sqlite:////data/munshi.db
+    env_file:
+      - path: .env
+        required: false # app must start with no keys at all
+    volumes:
+      - munshi-data:/data
+  # web (nginx on 8080, proxies /api to api:8000) is added by the frontend branch.
+
+volumes:
+  munshi-data:

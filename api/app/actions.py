@@ -1,0 +1,268 @@
+"""Business rules and transactions. Routes and React never change stock directly."""
+import os
+import uuid
+from datetime import timedelta
+
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from . import briefing, matcher, parser_llm, parser_rules, replies
+from .briefing import balances, request_view
+from .db import now
+from .models import Customer, CustomerRequest, Inventory, Item, Operation, Proposal, StockMovement, Supplier
+
+LOCATIONS = ("showcase", "godown")
+PROPOSAL_TTL = timedelta(minutes=10)
+UNDO_WINDOW = timedelta(seconds=10)
+BIG_QTY = 50
+
+
+class NotFound(Exception):
+    pass
+
+
+class Conflict(Exception):
+    pass
+
+
+# ---------- helpers ----------
+
+def _inv(db: Session, item_id: int, location: str) -> Inventory:
+    row = db.get(Inventory, (item_id, location))
+    if row is None:
+        row = Inventory(item_id=item_id, location=location, qty=0)
+        db.add(row)
+    return row
+
+
+def _by_name(db: Session, model, name: str | None):
+    if not name:
+        return None
+    return db.scalar(select(model).where(func.lower(model.name) == name.lower()))
+
+
+def _pending(db: Session) -> Proposal | None:
+    return db.scalar(select(Proposal).where(Proposal.status == "awaiting_confirmation", Proposal.expires_at > now())
+                     .order_by(Proposal.id.desc()))
+
+
+def parse(db: Session, text: str, pending: bool) -> dict:
+    """LLM parser if a key is set, else (or on any LLM failure) the rule parser."""
+    customers = db.scalars(select(Customer.name)).all()
+    suppliers = db.scalars(select(Supplier.name)).all()
+    if os.environ.get("OPENAI_API_KEY"):
+        result = parser_llm.parse(text, pending, customers, suppliers)
+        if result:
+            return result
+    return parser_rules.parse(text, pending, customers, suppliers)
+
+
+# ---------- interpret ----------
+
+def interpret(db: Session, text: str, item_id: int | None = None) -> dict:
+    """item_id is sent when the owner taps a candidate after "Edhu?"."""
+    text = (text or "").strip()
+    pending = _pending(db)
+    # One word is fine for "sari" while a proposal waits; otherwise under 2 words = did not hear.
+    if len(text.split()) < (1 if pending else 2):
+        return {"intent": "unknown", **replies.did_not_hear()}
+    p = parse(db, text, pending is not None)
+    return {"intent": p["intent"], **_handle(db, p, pending, item_id)}
+
+
+def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None) -> dict:
+    intent = p["intent"]
+    if intent == "yes":
+        return confirm(db, pending.id, str(uuid.uuid4())) if pending else replies.no_pending()
+    if intent == "no" and pending:
+        if p["qty"]:  # "thappu, moonu box": change only the quantity and read back again
+            a = pending.action
+            return _propose_move(db, db.get(Item, a["item_id"]), p["qty"], a["from"], a["to"])
+        return cancel(db, pending.id)
+    if intent == "briefing":
+        return briefing.get_briefing(db)
+    if intent == "send_order":
+        return _send_order(db, p["supplier"])
+    if intent in ("add_item", "forget"):
+        return replies.not_supported_yet()
+    if intent not in ("refused", "move", "shortage", "ask_stock") or not (p["item"] or item_id):
+        return replies.did_not_hear()
+
+    item, early = _resolve_item(db, p, item_id)
+    if intent == "refused":
+        if early and "candidates" in early:
+            return early
+        return _save_request(db, p, item)  # unknown items are saved too: that demand is the point
+    if early:
+        return early
+    if intent == "move":
+        if not (p["qty"] and p["from"] and p["to"]) or p["from"] == p["to"]:
+            return replies.did_not_hear()
+        return _propose_move(db, item, p["qty"], p["from"], p["to"])
+    if intent == "shortage":
+        return shortage(db, item.id)
+    b = balances(db, item.id)
+    return {**replies.stock_answer(b["showcase"], b["godown"]), "item": briefing.item_view(db, item)}
+
+
+def _resolve_item(db: Session, p: dict, item_id: int | None) -> tuple[Item | None, dict | None]:
+    if item_id:
+        item = db.get(Item, item_id)
+        if item is None:
+            raise NotFound("item not found")
+        return item, None
+    status, item, candidates = matcher.match(db, p["item"], p["size"])
+    if status == "auto":
+        return item, None
+    if status == "choose":
+        return None, {**replies.which_one(), "candidates": [{"item_id": c.id, "label": c.label} for c in candidates]}
+    return None, replies.not_in_catalogue()
+
+
+def _save_request(db: Session, p: dict, item: Item | None) -> dict:
+    customer = _by_name(db, Customer, p["customer"])
+    text = item.label if item else " ".join(filter(None, [p["item"], p["size"]]))
+    req = CustomerRequest(item_id=item.id if item else None, item_text=text,
+                          customer_id=customer.id if customer else None, count=p["qty"] or 1)
+    db.add(req)
+    db.commit()
+    return {**replies.refused_saved(customer.name if customer else None, text), "saved_request_id": req.id}
+
+
+def _propose_move(db: Session, item: Item, qty: int, frm: str, to: str) -> dict:
+    have = balances(db, item.id)[frm]
+    if qty > have:
+        return replies.not_enough(frm, have)
+    db.execute(update(Proposal).where(Proposal.status == "awaiting_confirmation").values(status="cancelled"))
+    action = {"type": "move", "item_id": item.id, "qty": qty, "from": frm, "to": to}
+    prop = Proposal(action=action, expires_at=now() + PROPOSAL_TTL)
+    db.add(prop)
+    db.commit()
+    readback = replies.big_number if qty > BIG_QTY else replies.move_readback
+    return {**readback(qty, item.unit, item.label, to),
+            "proposal": {"id": prop.id, **action, "item_label": item.label, "unit": item.unit}}
+
+
+def _send_order(db: Session, supplier_name: str | None) -> dict:
+    supplier = _by_name(db, Supplier, supplier_name)
+    if supplier is None:
+        groups = briefing.reorder_by_supplier(db)
+        if len(groups) != 1:  # "anuppu" alone is only clear when one supplier has an order
+            return replies.did_not_hear()
+        supplier = db.get(Supplier, groups[0]["supplier_id"])
+    draft = briefing.order_draft(db, supplier.id)
+    if not draft["text"]:
+        return replies.nothing_to_order(supplier.name)
+    return {**replies.order_ready(supplier.name), "wa_link": draft["wa_link"], "order_text": draft["text"]}
+
+
+# ---------- writes ----------
+
+def confirm(db: Session, proposal_id: int, idempotency_key: str) -> dict:
+    """Same key (or an already-committed proposal) returns the first result and changes nothing."""
+    done = db.get(Operation, idempotency_key) or db.scalar(select(Operation).where(Operation.proposal_id == proposal_id))
+    if done:
+        return done.result
+    prop = db.get(Proposal, proposal_id)
+    if prop is None:
+        raise NotFound("proposal not found")
+    if prop.status != "awaiting_confirmation" or prop.expires_at <= now():
+        raise Conflict("proposal is cancelled or expired")
+
+    a = prop.action
+    src, dst = _inv(db, a["item_id"], a["from"]), _inv(db, a["item_id"], a["to"])
+    if src.qty < a["qty"]:  # recheck at confirm time, stock may have changed
+        return {"ok": False, **replies.not_enough(a["from"], src.qty)}
+    src.qty -= a["qty"]
+    dst.qty += a["qty"]
+    db.add(StockMovement(item_id=a["item_id"], from_location=a["from"], to_location=a["to"], qty=a["qty"], reason="move"))
+    prop.status = "committed"
+    b = balances(db, a["item_id"])
+    result = {"ok": True, **replies.move_done(b["showcase"], b["godown"]), "item_id": a["item_id"], "balances": b}
+    db.add(Operation(idempotency_key=idempotency_key, proposal_id=prop.id, result=result))
+    try:
+        db.commit()  # stock change, movement, proposal status and operation in one transaction
+    except IntegrityError:  # a double tap with the same key won the race
+        db.rollback()
+        return db.get(Operation, idempotency_key).result
+    return result
+
+
+def cancel(db: Session, proposal_id: int) -> dict:
+    prop = db.get(Proposal, proposal_id)
+    if prop is None:
+        raise NotFound("proposal not found")
+    if prop.status == "awaiting_confirmation":
+        prop.status = "cancelled"
+        db.commit()
+    return replies.cancelled()
+
+
+def shortage(db: Session, item_id: int) -> dict:
+    """Showcase goes to 0, godown is untouched."""
+    showcase = _inv(db, item_id, "showcase")
+    if showcase.qty:
+        db.add(StockMovement(item_id=item_id, from_location="showcase", to_location=None, qty=showcase.qty, reason="shortage"))
+        showcase.qty = 0
+    db.commit()
+    b = balances(db, item_id)
+    return {**replies.shortage(b["godown"]), "item_id": item_id, "balances": b}
+
+
+def receive(db: Session, item_id: int, qty: int, location: str) -> dict:
+    """Stock arriving. If the total goes from 0 to above 0, waiting requests become arrived."""
+    if qty <= 0 or location not in LOCATIONS:
+        raise ValueError("qty must be > 0 and location showcase or godown")
+    if db.get(Item, item_id) is None:
+        raise NotFound("item not found")
+    was_empty = balances(db, item_id)["total"] == 0
+    _inv(db, item_id, location).qty += qty
+    db.add(StockMovement(item_id=item_id, from_location=None, to_location=location, qty=qty, reason="receive"))
+    callbacks = []
+    if was_empty:
+        for r in db.scalars(select(CustomerRequest).where(CustomerRequest.item_id == item_id,
+                                                          CustomerRequest.status == "waiting")).all():
+            r.status, r.arrived_at = "arrived", now()
+            callbacks.append({**request_view(r), **replies.callback(r.customer.name if r.customer else None, r.item.label)})
+    db.commit()
+    return {"item_id": item_id, "balances": balances(db, item_id), "callbacks": callbacks}
+
+
+def _request(db: Session, request_id: int) -> CustomerRequest:
+    r = db.get(CustomerRequest, request_id)
+    if r is None:
+        raise NotFound("request not found")
+    return r
+
+
+def undo_request(db: Session, request_id: int) -> dict:
+    r = _request(db, request_id)
+    if r.status != "waiting" or now() - r.created_at > UNDO_WINDOW:
+        raise Conflict("undo is only possible within 10 seconds")
+    r.status = "undone"
+    db.commit()
+    return request_view(r)
+
+
+def mark_called(db: Session, request_id: int) -> dict:
+    r = _request(db, request_id)
+    if r.status not in ("waiting", "arrived"):
+        raise Conflict(f"request is {r.status}")
+    r.status, r.called_at = "called", now()
+    db.commit()
+    return request_view(r)
+
+
+def list_requests(db: Session, status: str | None = None) -> list[dict]:
+    q = select(CustomerRequest).order_by(CustomerRequest.created_at.desc(), CustomerRequest.id.desc())
+    q = q.where(CustomerRequest.status == status) if status else q.where(CustomerRequest.status != "undone")
+    return [request_view(r) for r in db.scalars(q).all()]
+
+
+def search_items(db: Session, q: str = "") -> list[dict]:
+    items = db.scalars(select(Item).order_by(Item.name, Item.id)).all()
+    q = q.strip().lower()
+    if q:
+        items = [i for i in items if q in i.label.lower() or any(q in a.alias for a in i.aliases)]
+    return [briefing.item_view(db, i) for i in items]

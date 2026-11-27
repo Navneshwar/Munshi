@@ -1,0 +1,98 @@
+"""Read side: stock balances, request views, morning briefing, supplier orders."""
+from urllib.parse import quote
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import replies
+from .models import CustomerRequest, Inventory, Item, Supplier
+
+
+def balances(db: Session, item_id: int) -> dict:
+    rows = {r.location: r.qty for r in db.scalars(select(Inventory).where(Inventory.item_id == item_id))}
+    showcase, godown = rows.get("showcase", 0), rows.get("godown", 0)
+    return {"showcase": showcase, "godown": godown, "total": showcase + godown}
+
+
+def suggested_qty(reorder_level: int, total: int) -> int:
+    return max(0, 2 * reorder_level - total)
+
+
+def request_view(r: CustomerRequest) -> dict:
+    price = r.item.price_inr if r.item else None
+    return {
+        "id": r.id,
+        "customer": r.customer.name if r.customer else None,
+        "customer_phone": r.customer.phone if r.customer else None,
+        "item_id": r.item_id,
+        "item": r.item.name if r.item else r.item_text,
+        "size": r.item.size if r.item else None,
+        "count": r.count,
+        "value_inr": r.count * price if price is not None else None,  # None = "unknown", never guessed
+        "status": r.status,
+        "created_at": r.created_at.isoformat(),
+        "arrived_at": r.arrived_at.isoformat() if r.arrived_at else None,
+        "called_at": r.called_at.isoformat() if r.called_at else None,
+    }
+
+
+def item_view(db: Session, item: Item) -> dict:
+    b = balances(db, item.id)
+    return {
+        "id": item.id, "name": item.name, "size": item.size, "label": item.label, "unit": item.unit,
+        "price_inr": item.price_inr, "reorder_level": item.reorder_level,
+        "supplier": item.supplier.name if item.supplier else None,
+        **b, "low": b["total"] <= item.reorder_level,
+    }
+
+
+def _requests(db: Session, status: str) -> list[CustomerRequest]:
+    return db.scalars(select(CustomerRequest).where(CustomerRequest.status == status)
+                      .order_by(CustomerRequest.created_at.desc())).all()
+
+
+def reorder_by_supplier(db: Session) -> list[dict]:
+    groups: dict[int, dict] = {}
+    for item in db.scalars(select(Item).order_by(Item.name, Item.id)).all():
+        total = balances(db, item.id)["total"]
+        if total > item.reorder_level or item.supplier is None:
+            continue
+        qty = suggested_qty(item.reorder_level, total)
+        if qty == 0:
+            continue
+        g = groups.setdefault(item.supplier_id, {"supplier_id": item.supplier_id, "supplier": item.supplier.name,
+                                                 "whatsapp": item.supplier.whatsapp, "lines": []})
+        g["lines"].append({"item_id": item.id, "label": item.label, "unit": item.unit, "qty": qty})
+    return list(groups.values())
+
+
+def get_briefing(db: Session) -> dict:
+    low = [v for v in (item_view(db, i) for i in db.scalars(select(Item)).all()) if v["low"]]
+    waiting = [request_view(r) for r in _requests(db, "waiting")]
+    callbacks = [{**request_view(r), **replies.callback(r.customer.name if r.customer else None,
+                                                         r.item.label if r.item else r.item_text)}
+                 for r in _requests(db, "arrived")]
+    known = [r["value_inr"] for r in waiting if r["value_inr"] is not None]
+    return {
+        **replies.briefing_summary(len(low), len(waiting)),
+        "low_stock": low,
+        "turned_away": waiting,
+        "turned_away_value_inr": sum(known),
+        "turned_away_unknown_count": len(waiting) - len(known),
+        "callbacks": callbacks,
+        "reorder": reorder_by_supplier(db),
+    }
+
+
+def order_draft(db: Session, supplier_id: int) -> dict | None:
+    """None if the supplier does not exist; empty text if nothing to order."""
+    supplier = db.get(Supplier, supplier_id)
+    if supplier is None:
+        return None
+    group = next((g for g in reorder_by_supplier(db) if g["supplier_id"] == supplier_id), None)
+    if group is None:
+        return {"supplier": supplier.name, "text": "", "wa_link": None, "lines": []}
+    lines = [f"{n}. {l['label']} - {l['qty']} {l['unit']}" for n, l in enumerate(group["lines"], 1)]
+    text = "\n".join([f"Vanakkam {supplier.name}, order:", *lines, "- Munshi"])
+    return {"supplier": supplier.name, "text": text, "lines": group["lines"],
+            "wa_link": f"https://wa.me/{supplier.whatsapp}?text={quote(text)}"}

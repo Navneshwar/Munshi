@@ -1,8 +1,8 @@
 services:
   api:
     build: ./api
-    ports:
-      - "8000:8000"
+    expose:
+      - "8000" # reached by web via /api; no host port, so it never clashes
     environment:
       DATABASE_URL: sqlite:////data/munshi.db
     env_file:

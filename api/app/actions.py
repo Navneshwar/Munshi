@@ -16,6 +16,12 @@ LOCATIONS = ("showcase", "godown")
 PROPOSAL_TTL = timedelta(minutes=10)
 UNDO_WINDOW = timedelta(seconds=10)
 BIG_QTY = 50
+FOLLOW_UP_TTL = timedelta(minutes=2)
+ITEM_INTENTS = ("refused", "move", "shortage", "ask_stock")
+
+# What Munshi understood when it last asked something back ("Edhu?", "Sariya kekkala", "only 20 in godown").
+# shortcut: one shop and one server process, so it lives in memory; move it to a table for multi-shop.
+_question: dict = {}
 
 
 class NotFound(Exception):
@@ -64,42 +70,71 @@ def interpret(db: Session, text: str, item_id: int | None = None) -> dict:
     """item_id is sent when the owner taps a candidate after "Edhu?"."""
     text = (text or "").strip()
     pending = _pending(db)
-    # One word is fine for "sari" while a proposal waits; otherwise under 2 words = did not hear.
-    if len(text.split()) < (1 if pending else 2):
-        return {"intent": "unknown", **replies.did_not_hear()}
+    question = _open_question()
+    # One word is fine for "sari" or for answering Munshi's question; otherwise under 2 words = did not hear.
+    if len(text.split()) < (1 if pending or question else 2):
+        return {"intent": "unknown", **replies.did_not_hear()}  # the question stays open for a retry
     p = parse(db, text, pending is not None)
+    _question.clear()
+    if p["intent"] == "unknown" and question:
+        p = _answer(db, question, p)
     return {"intent": p["intent"], **_handle(db, p, pending, item_id)}
+
+
+def _ask(p: dict, reply: dict) -> dict:
+    """Munshi is asking something back: remember what was understood so a short answer can finish it."""
+    _question.update(parse=p, at=now())
+    return reply
+
+
+def _open_question() -> dict | None:
+    if _question and now() - _question["at"] <= FOLLOW_UP_TTL:
+        return _question["parse"]
+    return None
+
+
+def _answer(db: Session, question: dict, p: dict) -> dict:
+    """A fragment ("8mm", "anju box", "Ravi") fills the open question: new values win, the rest is kept."""
+    merged = {**question, **{k: v for k, v in p.items() if v is not None and k != "intent"}}
+    if p["item"] and question["item"] and matcher.match(db, p["item"], merged["size"])[0] == "none":
+        merged["item"] = question["item"]  # filler words ("andha 8mm", "8mm venum") are not a new item
+    return merged
 
 
 def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None) -> dict:
     intent = p["intent"]
     if intent == "yes":
         return confirm(db, pending.id, str(uuid.uuid4())) if pending else replies.no_pending()
+    # "thappu, moonu box", or just "moonu box" / "anju" after "Anju-va, aimbadhu-va?": change only the quantity.
+    if pending and p["qty"] and (intent == "no" or (intent == "unknown" and not p["item"])):
+        a = pending.action
+        return _propose_move(db, db.get(Item, a["item_id"]), p["qty"], a["from"], a["to"],
+                             checked=p["qty"] == a["qty"])  # same number said again = the big number is right
     if intent == "no" and pending:
-        if p["qty"]:  # "thappu, moonu box": change only the quantity and read back again
-            a = pending.action
-            return _propose_move(db, db.get(Item, a["item_id"]), p["qty"], a["from"], a["to"])
         return cancel(db, pending.id)
     if intent == "briefing":
         return briefing.get_briefing(db)
     if intent == "send_order":
-        return _send_order(db, p["supplier"])
+        return _send_order(db, p["supplier"]) or _ask(p, replies.did_not_hear())
     if intent in ("add_item", "forget"):
         return replies.not_supported_yet()
-    if intent not in ("refused", "move", "shortage", "ask_stock") or not (p["item"] or item_id):
+    if intent not in ITEM_INTENTS:
         return replies.did_not_hear()
+    if not (p["item"] or item_id):
+        return _ask(p, replies.did_not_hear())
 
     item, early = _resolve_item(db, p, item_id)
     if intent == "refused":
         if early and "candidates" in early:
-            return early
+            return _ask(p, early)
         return _save_request(db, p, item)  # unknown items are saved too: that demand is the point
     if early:
-        return early
+        return _ask(p, early)
     if intent == "move":
         if not (p["qty"] and p["from"] and p["to"]) or p["from"] == p["to"]:
-            return replies.did_not_hear()
-        return _propose_move(db, item, p["qty"], p["from"], p["to"])
+            return _ask(p, replies.did_not_hear())
+        out = _propose_move(db, item, p["qty"], p["from"], p["to"])
+        return out if "proposal" in out else _ask(p, out)
     if intent == "shortage":
         return shortage(db, item.id)
     b = balances(db, item.id)
@@ -130,7 +165,7 @@ def _save_request(db: Session, p: dict, item: Item | None) -> dict:
     return {**replies.refused_saved(customer.name if customer else None, text), "saved_request_id": req.id}
 
 
-def _propose_move(db: Session, item: Item, qty: int, frm: str, to: str) -> dict:
+def _propose_move(db: Session, item: Item, qty: int, frm: str, to: str, checked: bool = False) -> dict:
     have = balances(db, item.id)[frm]
     if qty > have:
         return replies.not_enough(frm, have)
@@ -139,17 +174,18 @@ def _propose_move(db: Session, item: Item, qty: int, frm: str, to: str) -> dict:
     prop = Proposal(action=action, expires_at=now() + PROPOSAL_TTL)
     db.add(prop)
     db.commit()
-    readback = replies.big_number if qty > BIG_QTY else replies.move_readback
+    readback = replies.big_number if qty > BIG_QTY and not checked else replies.move_readback
     return {**readback(qty, item.unit, item.label, to),
             "proposal": {"id": prop.id, **action, "item_label": item.label, "unit": item.unit}}
 
 
-def _send_order(db: Session, supplier_name: str | None) -> dict:
+def _send_order(db: Session, supplier_name: str | None) -> dict | None:
+    """None when it is unclear which supplier is meant."""
     supplier = _by_name(db, Supplier, supplier_name)
     if supplier is None:
         groups = briefing.reorder_by_supplier(db)
         if len(groups) != 1:  # "anuppu" alone is only clear when one supplier has an order
-            return replies.did_not_hear()
+            return None
         supplier = db.get(Supplier, groups[0]["supplier_id"])
     draft = briefing.order_draft(db, supplier.id)
     if not draft["text"]:

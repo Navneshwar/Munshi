@@ -8,7 +8,7 @@ os.environ.pop("GOOGLE_TTS_API_KEY", None)
 
 import pytest  # noqa: E402
 
-from app import sample_data  # noqa: E402
+from app import actions, sample_data  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
 
 
@@ -16,6 +16,7 @@ from app.db import Base, SessionLocal, engine  # noqa: E402
 def db():
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    actions._question.clear()  # Munshi's open question must not leak between tests
     session = SessionLocal()
     sample_data.load(session)
     yield session

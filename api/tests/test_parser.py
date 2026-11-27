@@ -1,0 +1,47 @@
+import csv
+from pathlib import Path
+
+import pytest
+
+from app.normalise import find_locations
+from app.parser_rules import parse
+
+CUSTOMERS = ["Murugan", "Senthil", "Karthik", "Pandi", "Arul"]
+SUPPLIERS = ["Ravi", "Selvam", "Kumar"]
+ROWS = list(csv.DictReader(open(Path(__file__).parent / "sentences.csv", encoding="utf-8")))
+
+
+@pytest.mark.parametrize("row", ROWS, ids=[r["text"] for r in ROWS])
+def test_sentence(row):
+    p = parse(row["text"], pending=row["pending"] == "1", customers=CUSTOMERS, suppliers=SUPPLIERS)
+    assert p["intent"] == row["intent"]
+    if row["size"]:
+        assert p["size"] == row["size"]
+    if row["qty"]:
+        assert p["qty"] == int(row["qty"])
+
+
+def test_refused_fields():
+    p = parse("Murugan truck air filter kettaaru, illa.", customers=CUSTOMERS)
+    assert (p["customer"], p["item"], p["qty"]) == ("Murugan", "truck air filter", None)
+
+
+def test_move_fields():
+    p = parse("Godown-la irundhu anju box anchor bolt showcase-ku eduthutu vaa")
+    assert (p["from"], p["to"], p["qty"], p["item"]) == ("godown", "showcase", 5, "anchor bolt")
+
+
+def test_one_side_location_infers_other():
+    assert parse("Moonu box anchor bolt showcase-ku kondu vaa")["from"] == "godown"
+
+
+def test_supplier_detected():
+    assert parse("Ravi-ku anuppu", suppliers=SUPPLIERS)["supplier"] == "Ravi"
+
+
+def test_illa_alone_is_not_no_without_pending():
+    assert parse("illa", pending=False)["intent"] == "unknown"
+
+
+def test_bare_locations_in_speaking_order():
+    assert find_locations("anchor bolt godown showcase") == ("godown", "showcase")

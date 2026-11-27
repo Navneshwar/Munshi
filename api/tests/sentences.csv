@@ -1,0 +1,21 @@
+text,pending,intent,size,qty
+"Murugan truck air filter kettaaru, illa.",0,refused,,
+Senthil mukkal inch CPVC elbow kettaaru illa,0,refused,3/4 inch,
+Rendu per fan belt kettaanga illa,0,refused,,2
+Customer asked for oil filter but illa,0,refused,,
+Godown-la irundhu anju box anchor bolt showcase-ku eduthutu vaa,0,move,,5
+Moonu box 10 mm anchor bolt showcase-ku kondu vaa,0,move,10 mm,3
+Move 4 engine oil from godown to showcase,0,move,,4
+Store-la irundhu pathu GI clamp munnadi kondu vaa,0,move,,10
+Mukkal inch CPVC elbow theernduchu,0,shortage,3/4 inch,
+Wood screw theerndhu pochu,0,shortage,,
+Teflon tape out of stock,0,shortage,,
+Anchor bolt evlo irukku?,0,ask_stock,,
+Arai inch CPVC tee irukka?,0,ask_stock,1/2 inch,
+How many truck oil filter in stock,0,ask_stock,,
+Innaikku enna order pannanum?,0,briefing,,
+Ravi-ku anuppu,0,send_order,,
+Sari,1,yes,,
+"Thappu, moonu box",1,no,,3
+Venaam,1,no,,
+Pudhu item add pannu one-inch GI clamp,0,add_item,1 inch,

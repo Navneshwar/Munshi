@@ -10,7 +10,12 @@ services:
         required: false # app must start with no keys at all
     volumes:
       - munshi-data:/data
-  # web (nginx on 8080, proxies /api to api:8000) is added by the frontend branch.
+  web:
+    build: ./web
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
 
 volumes:
   munshi-data:

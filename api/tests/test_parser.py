@@ -54,3 +54,11 @@ def test_llm_output_is_cleaned():
     assert (out["qty"], out["customer"], out["from"]) == (None, None, None)
     assert clean({"intent": "delete everything"}, False, CUSTOMERS, SUPPLIERS) is None
     assert clean({"intent": "no"}, False, CUSTOMERS, SUPPLIERS)["intent"] == "unknown"
+
+
+def test_tamil_script_fields():
+    p = parse("கோடவுன்லருந்து அஞ்சு பாக்ஸ் ஆங்கர் போல்ட் ஷோகேஸ்க்கு எடுத்துட்டு வா")
+    assert (p["from"], p["to"], p["qty"], p["item"]) == ("godown", "showcase", 5, "anchor bolt")
+    p = parse("முருகன் ட்ரக் ஏர் ஃபில்டர் கேட்டாரு இல்லை", customers=CUSTOMERS)
+    assert (p["customer"], p["item"]) == ("Murugan", "truck air filter")
+    assert parse("ரவிக்கு அனுப்பு", suppliers=SUPPLIERS)["supplier"] == "Ravi"

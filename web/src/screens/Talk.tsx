@@ -1,0 +1,71 @@
+import { useRef, useState } from 'react'
+import { cancel, confirm, interpret, type Reply } from '../api'
+import { createSpeechRecognition } from '../voice/stt'
+
+export default function Talk() {
+  const [transcript, setTranscript] = useState('')
+  const [reply, setReply] = useState<Reply | null>(null)
+  const [recording, setRecording] = useState(false)
+  const [typing, setTyping] = useState(false)
+  const [text, setText] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const recognition = useRef<ReturnType<typeof createSpeechRecognition> | null>(null)
+
+  function showSpeechResult(result: { text: string; error?: string }) {
+    setRecording(false)
+    if (result.error) { setError(result.error); return }
+    void submit(result.text)
+  }
+
+  function startListening() {
+    setError('')
+    const speech = createSpeechRecognition(showSpeechResult)
+    recognition.current = speech
+    if (!speech.supported) { setError('Speech recognition is not supported in this browser. Use Type instead.'); setTyping(true); return }
+    setRecording(true)
+    speech.start()
+  }
+
+  async function submit(value: string) {
+    const clean = value.trim()
+    if (clean.length < 2 || (!reply?.proposal && clean.split(/\s+/).length < 2)) { setError('Please say at least two words. Nothing was sent.'); return }
+    setTranscript(clean); setReply(null); setError(''); setLoading(true)
+    try { setReply(await interpret(clean)) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not reach Munshi. Check your connection and try again.') }
+    finally { setLoading(false) }
+  }
+
+  async function runAction(action: 'confirm' | 'cancel') {
+    if (!reply?.proposal) return
+    setLoading(true); setError('')
+    try { setReply(action === 'confirm' ? await confirm(reply.proposal.id) : await cancel(reply.proposal.id)) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not complete that action. Please try again.') }
+    finally { setLoading(false) }
+  }
+
+  return <section className="talk-screen">
+    <div className="conversation" aria-live="polite">
+      <p className="eyebrow">TALK TO MUNSHI</p>
+      {transcript ? <div className="transcript"><span>You said</span><p>{transcript}</p></div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at your shop.</p><p className="examples">“Anchor bolt evlo irukku?”</p></div>}
+      {loading && <div className="status-card"><span className="spinner" />Sending to Munshi…</div>}
+      {error && <div className="error-card" role="alert"><span>⚠</span> {error}</div>}
+      {reply && <>
+        <article className="reply-card"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{reply.reply_ta}</p><p className="translation">{reply.reply_en}</p></article>
+        {reply.proposal && <article className="confirm-card"><p>Move {reply.proposal.qty} {reply.proposal.unit} {reply.proposal.item_label}</p><p className="confirm-route">{reply.proposal.from} → {reply.proposal.to}</p><div className="actions"><button disabled={loading} onClick={() => void runAction('confirm')}>Confirm</button><button className="secondary" disabled={loading} onClick={() => { setTyping(true); setText('') }}>Change</button><button className="cancel" disabled={loading} onClick={() => void runAction('cancel')}>Cancel</button></div></article>}
+        {reply.candidates?.map(candidate => <button className="candidate" key={candidate.item_id} onClick={() => void chooseCandidate(candidate.item_id)}>{candidate.label}</button>)}
+      </>}
+    </div>
+    {typing && <form className="type-form" onSubmit={event => { event.preventDefault(); void submit(text); setTyping(false) }}><label htmlFor="typed-message">Type what happened</label><div><input id="typed-message" autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="e.g. 5 box anchor bolt move" /><button type="submit" disabled={loading || !text.trim()}>Send</button></div></form>}
+    <div className="talk-controls"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label="Hold to speak" onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); startListening() }} onPointerUp={() => recognition.current?.stop()} onPointerCancel={() => recognition.current?.stop()} onKeyDown={event => { if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) { event.preventDefault(); startListening() } }} onKeyUp={event => { if (event.key === ' ' || event.key === 'Enter') recognition.current?.stop() }}><MicIcon /></button><p>{recording ? 'Listening… release to finish' : 'Hold to speak'}</p><button className="type-link" onClick={() => setTyping(value => !value)}>{typing ? 'Close typing' : 'Type instead'}</button></div>
+  </section>
+
+  async function chooseCandidate(itemId: number) {
+    setLoading(true); setError('')
+    try { setReply(await interpret(transcript, itemId)) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not reach Munshi. Check your connection and try again.') }
+    finally { setLoading(false) }
+  }
+}
+
+function MicIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="12" rx="3" stroke="currentColor" strokeWidth="2"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg> }

@@ -45,3 +45,12 @@ def test_illa_alone_is_not_no_without_pending():
 
 def test_bare_locations_in_speaking_order():
     assert find_locations("anchor bolt godown showcase") == ("godown", "showcase")
+
+
+def test_llm_output_is_cleaned():
+    from app.parser_llm import clean
+    out = clean({"intent": "refused", "item": "air filter", "qty": "5", "customer": "Rajinikanth", "from": "roof"},
+                False, CUSTOMERS, SUPPLIERS)
+    assert (out["qty"], out["customer"], out["from"]) == (None, None, None)
+    assert clean({"intent": "delete everything"}, False, CUSTOMERS, SUPPLIERS) is None
+    assert clean({"intent": "no"}, False, CUSTOMERS, SUPPLIERS)["intent"] == "unknown"

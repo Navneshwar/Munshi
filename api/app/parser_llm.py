@@ -1,8 +1,12 @@
-"""Optional LLM parser (needs OPENAI_API_KEY). Returns the same JSON as parser_rules, or None on any failure."""
+"""Optional LLM parser (needs GROQ_API_KEY or OPENAI_API_KEY). Returns the same JSON as parser_rules,
+or None on any failure."""
 import json
 import os
+import time
 
 import httpx
+
+from .normalise import normalise
 
 INTENTS = {"refused", "move", "shortage", "ask_stock", "briefing", "send_order", "add_item", "yes", "no", "forget", "unknown"}
 
@@ -17,31 +21,93 @@ from/to: "godown" or "showcase" (store = godown, munnadi = showcase).
 customer/supplier: only a name from the given lists. Any value not clearly said must be null. Never guess."""
 
 
-def parse(text: str, pending: bool, customers: list[str], suppliers: list[str]) -> dict | None:
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
+# Both speak the same chat-completions format. First key that is set wins: Groq has a free tier.
+# (key variable, address, model variable, default model). Change the model in .env if one is retired.
+PROVIDERS = [
+    ("GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "GROQ_MODEL", "llama-3.3-70b-versatile"),
+    ("OPENAI_API_KEY", "https://api.openai.com/v1/chat/completions", "OPENAI_MODEL", "gpt-4o-mini"),
+]
+
+
+# Optional local model, no key: `docker compose --profile local-ai up` starts Ollama and downloads it.
+LOCAL_MODEL_DEFAULT = "qwen2.5:1.5b"
+LOCAL_CHECK_EVERY = 60  # seconds between "is the local model downloaded?" checks
+_local: dict = {}  # cached result of that check
+
+
+def local_model_ready() -> bool:
+    """True when OLLAMA_URL is set and the model is downloaded. Cached, so it costs one quick call a minute."""
+    url = os.environ.get("OLLAMA_URL")
+    if not url:
+        return False
+    if _local and time.monotonic() - _local["at"] < LOCAL_CHECK_EVERY:
+        return _local["ready"]
+    model = os.environ.get("OLLAMA_MODEL", LOCAL_MODEL_DEFAULT)
+    try:
+        r = httpx.get(f"{url}/api/tags", timeout=1)
+        r.raise_for_status()
+        ready = any(m.get("name") in (model, f"{model}:latest") for m in r.json().get("models", []))
+    except Exception:
+        ready = False  # profile not started, or still starting
+    _local.update(at=time.monotonic(), ready=ready)
+    return ready
+
+
+def provider() -> tuple[str, str, str] | None:
+    """(key, address, model) of the first provider whose key is set, else the local model if ready, else None."""
+    for key_var, url, model_var, default_model in PROVIDERS:
+        if key := os.environ.get(key_var):
+            return key, url, os.environ.get(model_var, default_model)
+    if local_model_ready():
+        return "local", f"{os.environ['OLLAMA_URL']}/v1/chat/completions", os.environ.get("OLLAMA_MODEL", LOCAL_MODEL_DEFAULT)
+    return None
+
+
+def _chat(system: str, payload: dict) -> dict | None:
+    """One JSON-only chat call to the first provider with a key. None on no key or any failure."""
+    chosen = provider()
+    if not chosen:
         return None
+    key, url, model = chosen
     try:
         r = httpx.post(
-            "https://api.openai.com/v1/chat/completions",
+            url,
             headers={"Authorization": f"Bearer {key}"},
             json={
-                "model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+                "model": model,
                 "temperature": 0,
                 "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": PROMPT},
-                    {"role": "user", "content": json.dumps(
-                        {"sentence": text, "pending": pending, "customers": customers, "suppliers": suppliers})},
-                ],
+                "messages": [{"role": "system", "content": system},
+                             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
             },
-            timeout=8,
+            timeout=8 if key != "local" else 30,  # a laptop CPU is slower, most of all on the first call
         )
         r.raise_for_status()
-        data = json.loads(r.json()["choices"][0]["message"]["content"])
+        return json.loads(r.json()["choices"][0]["message"]["content"])
     except Exception:
         return None
-    return clean(data, pending, customers, suppliers)
+
+
+def parse(text: str, pending: bool, customers: list[str], suppliers: list[str]) -> dict | None:
+    data = _chat(PROMPT, {"sentence": text, "pending": pending, "customers": customers, "suppliers": suppliers})
+    return clean(data, pending, customers, suppliers) if data is not None else None
+
+
+PICK_PROMPT = """A Tamil hardware-shop owner said one sentence (Tamil, English or Tanglish). Speech recognition
+may have misheard some words (for example "hand belt 838" for "fan belt A38").
+Which catalogue item did they mean? Choose only from the given list.
+Return only JSON: {"item_id": <id from the list, or null>}.
+Return null if no item clearly fits, or if more than one fits equally because the size or model was not said.
+Never choose a different size or model than the one that was said."""
+
+
+def pick_item(text: str, items: list) -> object | None:
+    """The item from `items` the LLM says the owner meant, or None. Ids not on the list are rejected."""
+    # The Tamil-script sentence in English letters helps the model.
+    data = _chat(PICK_PROMPT, {"sentence": text, "in_english_letters": normalise(text),
+                               "items": [{"id": i.id, "name": i.label} for i in items]})
+    item_id = data.get("item_id") if isinstance(data, dict) else None
+    return next((i for i in items if i.id == item_id and not isinstance(item_id, bool)), None)
 
 
 def clean(data: dict, pending: bool, customers: list[str], suppliers: list[str]) -> dict | None:

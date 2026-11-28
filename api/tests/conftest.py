@@ -4,6 +4,8 @@ import tempfile
 # Must be set before app.db is imported.
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
 os.environ.pop("OPENAI_API_KEY", None)
+os.environ.pop("GROQ_API_KEY", None)
+os.environ.pop("OLLAMA_URL", None)
 os.environ.pop("GOOGLE_TTS_API_KEY", None)
 
 import pytest  # noqa: E402

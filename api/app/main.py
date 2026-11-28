@@ -1,4 +1,6 @@
+import logging
 import os
+from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -6,8 +8,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import actions, briefing, replies, sample_data
+from . import actions, briefing, parser_llm, replies, sample_data
 from .db import Base, engine, get_db
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")  # shows the "munshi" sentence log
 
 Base.metadata.create_all(engine)
 
@@ -33,6 +37,7 @@ def _bad_value(_, exc):
 class InterpretIn(BaseModel):
     text: str = Field(max_length=500)
     item_id: int | None = None  # set when the owner taps a candidate after "Edhu?"
+    alternatives: list[Annotated[str, Field(max_length=500)]] = Field(default=[], max_length=5)  # Chrome's other guesses
 
 
 class ConfirmIn(BaseModel):
@@ -51,7 +56,8 @@ class ReceiveIn(BaseModel):
 
 
 def _keys() -> dict:
-    return {"openai": bool(os.environ.get("OPENAI_API_KEY")), "google_tts": bool(os.environ.get("GOOGLE_TTS_API_KEY"))}
+    return {"openai": bool(os.environ.get("OPENAI_API_KEY")), "groq": bool(os.environ.get("GROQ_API_KEY")),
+            "local_ai": parser_llm.local_model_ready(), "google_tts": bool(os.environ.get("GOOGLE_TTS_API_KEY"))}
 
 
 @api.get("/health")
@@ -61,7 +67,7 @@ def health():
 
 @api.post("/interpret")
 def interpret(body: InterpretIn, db: Session = Depends(get_db)):
-    return actions.interpret(db, body.text, body.item_id)
+    return actions.interpret(db, body.text, body.item_id, body.alternatives)
 
 
 @api.post("/confirm")

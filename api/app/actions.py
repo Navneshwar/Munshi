@@ -1,8 +1,10 @@
 """Business rules and transactions. Routes and React never change stock directly."""
+import logging
 import os
 import uuid
 from datetime import timedelta
 
+from rapidfuzz import fuzz
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -10,8 +12,10 @@ from sqlalchemy.orm import Session
 from . import briefing, matcher, parser_llm, parser_rules, replies
 from .briefing import balances, request_view
 from .db import now
+from .normalise import normalise
 from .models import Customer, CustomerRequest, Inventory, Item, ItemAlias, Operation, Proposal, StockMovement, Supplier
 
+log = logging.getLogger("munshi")
 LOCATIONS = ("showcase", "godown")
 PROPOSAL_TTL = timedelta(minutes=10)
 UNDO_WINDOW = timedelta(seconds=10)
@@ -55,35 +59,83 @@ def _pending(db: Session) -> Proposal | None:
 
 
 def parse(db: Session, text: str, pending: bool) -> dict:
-    """LLM parser if a key is set, else (or on any LLM failure) the rule parser."""
+    """Rule parser first: instant, free, predictable. Only a sentence the rules do not understand goes to
+    the LLM, and only when a key is set. If the LLM fails, the rule answer stands."""
     customers = db.scalars(select(Customer.name)).all()
     suppliers = db.scalars(select(Supplier.name)).all()
-    if os.environ.get("OPENAI_API_KEY"):
-        result = parser_llm.parse(text, pending, customers, suppliers)
-        if result:
-            return result
-    return parser_rules.parse(text, pending, customers, suppliers)
+    result = parser_rules.parse(text, pending, customers, suppliers)
+    if result["intent"] == "unknown" and parser_llm.provider():
+        return parser_llm.parse(text, pending, customers, suppliers) or result
+    return result
 
 
 # ---------- interpret ----------
 
-def interpret(db: Session, text: str, item_id: int | None = None) -> dict:
-    """item_id is sent when the owner taps a candidate after "Edhu?"."""
-    text = (text or "").strip()
+def interpret(db: Session, text: str, item_id: int | None = None, alternatives: list[str] = ()) -> dict:
+    """item_id is sent when the owner taps a candidate after "Edhu?". alternatives: Chrome's other guesses
+    of the same speech; the one that fits this shop best is used."""
+    heard = _best_guess(db, (text or "").strip(), [a.strip() for a in alternatives if a and a.strip()])
+    out, understood = _interpret(db, heard, item_id)
+    out["heard"] = heard
+    _log_sentence(heard if heard == text else f"{heard}  (guesses: {[text, *alternatives]})", understood, out)
+    return out
+
+
+NO_ITEM_INTENTS = ("briefing", "send_order", "yes", "no", "forget")
+
+
+def _best_guess(db: Session, first: str, alternatives: list[str]) -> str:
+    """Score each guess by how well it fits this shop (read-only: rule parser + catalogue match).
+    Chrome's own order breaks ties, so its first guess wins unless another one clearly fits better."""
+    guesses = list(dict.fromkeys([first, *alternatives]))
+    if len(guesses) == 1:
+        return first
+    answering = _pending(db) is not None or _open_question() is not None
+    customers = db.scalars(select(Customer.name)).all()
+    suppliers = db.scalars(select(Supplier.name)).all()
+
+    def fit(text: str) -> int:
+        p = parser_rules.parse(text, answering, customers, suppliers)
+        score = 0 if p["intent"] == "unknown" else 2
+        if p["item"]:
+            score += {"auto": 2, "choose": 1, "none": 0}[matcher.match(db, p["item"], p["size"])[0]]
+        elif p["intent"] in NO_ITEM_INTENTS:
+            score += 2
+        return score + bool(p["customer"] or p["supplier"])
+
+    return max(guesses, key=fit)  # max keeps the first of equal scores
+
+
+def _log_sentence(text: str, understood: dict | None, out: dict) -> None:
+    """One line per sentence in `docker compose logs api`: what was heard, understood and replied.
+    Used to find parser mistakes from real speech. Stays on this machine."""
+    fields = " ".join(f"{k}={v}" for k, v in (understood or {}).items() if v is not None)
+    picked = (out.get("proposal") or {}).get("item_label") or (out.get("item") or {}).get("label")
+    choices = [c["label"] for c in out.get("candidates", [])]
+    log.info("HEARD %r | %s | %s%s -> %s", text, fields or "intent=unknown",
+             f"item={picked} " if picked else "", f"choices={choices} " if choices else "", out.get("reply_en"))
+
+
+def _interpret(db: Session, text: str, item_id: int | None) -> tuple[dict, dict | None]:
     pending = _pending(db)
     question = _open_question()
     # One word is fine for "sari" or for answering Munshi's question; otherwise under 2 words = did not hear.
     if len(text.split()) < (1 if pending or question else 2):
-        return {"intent": "unknown", **replies.did_not_hear()}  # the question stays open for a retry
+        return {"intent": "unknown", **replies.did_not_hear()}, None  # the question stays open for a retry
     p = parse(db, text, pending is not None or question is not None)
     _question.clear()
     if p["intent"] == "no" and question and not pending:
         if not any(p[k] for k in ("qty", "size", "from", "to")):  # "pa", "anna" are not answers
-            return {"intent": "no", **replies.cancelled()}  # bare "venaam": drop Munshi's question
+            return {"intent": "no", **replies.cancelled()}, p  # bare "venaam": drop Munshi's question
         p = {**p, "intent": "unknown"}  # "thappu, moonu box": the new value answers the question
     if p["intent"] == "unknown" and question:
         p = _answer(db, question, p)
-    return {"intent": p["intent"], **_handle(db, p, pending, item_id)}
+    out = {"intent": p["intent"], **_handle(db, p, pending, item_id, text)}
+    if question and "candidates" in out:
+        # The answer did not settle "Edhu?" (often misheard, e.g. "838" for "A38"): ask again from the
+        # original question, so the misheard number is not kept for the next answer.
+        _question.update(parse=question, at=now())
+    return out, p
 
 
 def _ask(p: dict, reply: dict) -> dict:
@@ -106,7 +158,7 @@ def _answer(db: Session, question: dict, p: dict) -> dict:
     return merged
 
 
-def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None) -> dict:
+def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None, heard: str = "") -> dict:
     intent = p["intent"]
     if intent == "yes":
         return confirm(db, pending.id, str(uuid.uuid4())) if pending else replies.no_pending()
@@ -130,7 +182,7 @@ def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None)
     if not (p["item"] or item_id):
         return _ask(p, replies.did_not_hear())
 
-    item, early = _resolve_item(db, p, item_id)
+    item, early = _resolve_item(db, p, item_id, heard)
     if intent == "refused":
         if early and "candidates" in early:
             return _ask(p, early)
@@ -148,7 +200,7 @@ def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None)
     return {**replies.stock_answer(b["showcase"], b["godown"]), "item": briefing.item_view(db, item)}
 
 
-def _resolve_item(db: Session, p: dict, item_id: int | None) -> tuple[Item | None, dict | None]:
+def _resolve_item(db: Session, p: dict, item_id: int | None, heard: str = "") -> tuple[Item | None, dict | None]:
     if item_id:
         item = db.get(Item, item_id)
         if item is None:
@@ -158,6 +210,12 @@ def _resolve_item(db: Session, p: dict, item_id: int | None) -> tuple[Item | Non
     status, item, candidates = matcher.match(db, p["item"], p["size"])
     if status == "auto":
         return item, None
+    if parser_llm.provider():
+        # Optional, with a key: the LLM may pick one item from the closest few (never anything else).
+        nearby = matcher.shortlist(db, p["item"], p["size"])
+        picked = parser_llm.pick_item(heard or p["item"], nearby) if nearby else None
+        if picked and _told_apart(heard or p["item"], picked, nearby):
+            return picked, None
     if status == "choose":
         return None, {**replies.which_one(), "candidates": [{"item_id": c.id, "label": c.label} for c in candidates]}
     return None, replies.not_in_catalogue()
@@ -166,14 +224,33 @@ def _resolve_item(db: Session, p: dict, item_id: int | None) -> tuple[Item | Non
 def _learn_alias(db: Session, item: Item, phrase: str | None, size: str | None) -> None:
     """After an "Edhu?" pick, remember the owner's own word so the next time needs no question."""
     phrase = (phrase or "").lower().strip()
-    # Only words of the owner's own ("lorry filter"), never plain catalogue words ("bolt") or sizes:
-    # those would silently pick one size the next time.
-    if not phrase or size or set(phrase.split()) <= set(item.name.lower().split()):
+    # Only a short phrase of the owner's own ("lorry filter"). Never a whole sentence, plain catalogue
+    # words ("bolt") or sizes: those would silently pick one size the next time.
+    if not phrase or size or len(phrase.split()) > 3 or set(phrase.split()) <= set(item.name.lower().split()):
         return
-    if db.scalar(select(ItemAlias).where(ItemAlias.alias == phrase)) or             db.scalar(select(Item).where(func.lower(Item.name) == phrase)):
+    if db.scalar(select(ItemAlias).where(ItemAlias.alias == phrase)) or \
+            db.scalar(select(Item).where(func.lower(Item.name) == phrase)):
         return
     db.add(ItemAlias(item_id=item.id, alias=phrase))
     db.commit()
+
+
+def _told_apart(heard: str, picked: Item, nearby: list[Item]) -> bool:
+    """Accept the LLM's pick only if the sentence has a word that tells it apart from every other nearby item.
+    "hand belt 838" has 38 (A38, not A42); "fan belt" has nothing, so Munshi asks "Edhu?" instead of guessing.
+    The same keeps a size that was not said from being picked."""
+    said = normalise(heard).lower().split()
+    digits = "".join(c for c in normalise(heard) if c.isdigit())
+
+    def was_said(word: str) -> bool:
+        code_digits = "".join(c for c in word if c.isdigit())
+        if code_digits and len(code_digits) >= 2 and code_digits in digits:
+            return True  # "838" heard for "A38"
+        return any(w == word or (len(word) >= 4 and fuzz.ratio(w, word) >= 75) for w in said)
+
+    mine = set(picked.label.lower().split())
+    return all(any(was_said(w) for w in mine - set(other.label.lower().split()))
+               for other in nearby if other.id != picked.id)
 
 
 def _save_request(db: Session, p: dict, item: Item | None) -> dict:

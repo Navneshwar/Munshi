@@ -68,6 +68,13 @@ def reorder_by_supplier(db: Session) -> list[dict]:
     return list(groups.values())
 
 
+def _callers(callbacks: list[dict]) -> list[str]:
+    """Names to call, each once; requests without a name are counted ("2 customer")."""
+    names = list(dict.fromkeys(c["customer"] for c in callbacks if c["customer"]))
+    unnamed = sum(1 for c in callbacks if not c["customer"])
+    return names + ([f"{unnamed} customer"] if unnamed else [])
+
+
 def get_briefing(db: Session) -> dict:
     low = [v for v in (item_view(db, i) for i in db.scalars(select(Item)).all()) if v["low"]]
     waiting = [request_view(r) for r in _requests(db, "waiting")]
@@ -76,7 +83,7 @@ def get_briefing(db: Session) -> dict:
                  for r in _requests(db, "arrived")]
     known = [r["value_inr"] for r in waiting if r["value_inr"] is not None]
     return {
-        **replies.briefing_summary(len(low), len(waiting)),
+        **replies.briefing_summary(len(low), len(waiting), sum(known), _callers(callbacks)),
         "low_stock": low,
         "turned_away": waiting,
         "turned_away_value_inr": sum(known),

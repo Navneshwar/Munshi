@@ -175,7 +175,7 @@ def test_send_order_by_voice(db):
 
 def test_api_without_keys(db):
     client = TestClient(app)
-    assert client.get("/api/health").json() == {"ok": True, "keys": {"openai": False, "google_tts": False}}
+    assert client.get("/api/health").json() == {"ok": True, "keys": {"openai": False, "groq": False, "local_ai": False, "google_tts": False}}
     assert client.post("/api/sample-data").json() == {"loaded": False}  # idempotent
     assert client.post("/api/stt", content=b"x").status_code == 501
     assert client.post("/api/interpret", json={"text": "Anchor bolt 10 mm evlo irukku"}).status_code == 200
@@ -226,3 +226,59 @@ def test_briefing_english_uses_singular_for_one():
     from app import replies
     assert replies.briefing_summary(1, 1)["reply_en"] == "1 item to reorder. 1 customer waiting."
     assert replies.briefing_summary(2, 0)["reply_en"] == "2 items to reorder. 0 customers waiting."
+
+
+def test_briefing_speaks_lost_value_and_who_to_call(db):
+    air = item(db, "Truck air filter")
+    murugan = db.scalar(select(Customer).where(Customer.name == "Murugan"))
+    actions.interpret(db, "Senthil truck air filter kettaaru illa")
+    actions.interpret(db, "Truck oil filter kettaanga illa")
+    actions.interpret(db, "tractor seat kettaanga illa")  # not in catalogue: value unknown, never guessed
+    db.add(CustomerRequest(customer_id=murugan.id, item_id=air.id, item_text=air.label, count=1, status="arrived"))
+    db.commit()
+
+    b = briefing.get_briefing(db)
+    value = air.price_inr + item(db, "Truck oil filter").price_inr
+    assert f"{value} rupees sales thirumbi varalaam." in b["reply_ta"]
+    assert f"₹{value} of sales can be won back." in b["reply_en"]
+    assert b["reply_ta"].endswith("Murugan-ku call pannunga.")
+    assert b["reply_en"].endswith("Call Murugan.")
+
+
+def test_briefing_stays_short_when_nothing_is_lost(db):
+    b = briefing.get_briefing(db)
+    assert "rupees" not in b["reply_ta"] and "call" not in b["reply_ta"]
+
+
+def test_llm_is_asked_only_when_rules_do_not_understand(db, monkeypatch):
+    calls = []
+
+    def fake_llm(text, pending, customers, suppliers):
+        calls.append(text)
+        return {"intent": "ask_stock", "item": "anchor bolt", "size": "10 mm", "qty": None,
+                "from": None, "to": None, "customer": None, "supplier": None}
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(actions.parser_llm, "parse", fake_llm)
+    assert actions.parse(db, "Anchor bolt 10 mm evlo irukku", False)["intent"] == "ask_stock"
+    assert calls == []  # rules understood it: no LLM call, no cost, no delay
+    assert actions.parse(db, "anchor bolt 10 mm kai la evlo varum paaru", False)["intent"] == "ask_stock"
+    actions.parse(db, "pathu mm bolt nilamai sollu", False)
+    assert calls == ["pathu mm bolt nilamai sollu"]
+
+
+def test_llm_failure_keeps_the_rule_answer(db, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(actions.parser_llm, "parse", lambda *a: None)  # LLM down
+    assert actions.parse(db, "pathu mm bolt nilamai sollu", False)["intent"] == "unknown"
+
+
+def test_every_sentence_is_logged_with_what_was_understood(db, caplog):
+    caplog.set_level("INFO", logger="munshi")
+    actions.interpret(db, "Mukkal inch CPVC elbow theernduchu")
+    actions.interpret(db, "hmm")
+    lines = [r.getMessage() for r in caplog.records if r.name == "munshi"]
+    assert len(lines) == 2
+    assert "Mukkal inch CPVC elbow theernduchu" in lines[0] and "intent=shortage" in lines[0]
+    assert "size=3/4 inch" in lines[0] and "Noted." in lines[0]
+    assert "'hmm'" in lines[1] and "didn't hear" in lines[1]

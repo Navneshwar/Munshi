@@ -26,9 +26,9 @@ Mark each row OK, or write the better wording in the last column; the backend wi
 | 16 | Order ready | {supplier}-ku order WhatsApp-la ready. | Order for {supplier} is ready on WhatsApp. | | |
 | 17 | Nothing to order | {supplier}-ku order panna edhuvum illa. | Nothing to order from {supplier}. | | |
 | 18 | Nothing to confirm | Confirm panna edhuvum illa. | Nothing waiting for confirmation. | | |
-| 19 | Not built yet | Idhu innum ready illa. | This is not ready yet. | | |
-
-Already noticed: row 15 says "1 customers waiting" in English when the count is 1.
+| 19 | Not built yet (add item) | Idhu innum ready illa. | This is not ready yet. | | |
+| 20 | Forgot a note | Seri, {item} note-a maranthutten. | OK, forgot the note about {item}. | | |
+| 21 | Nothing to forget | Maraka edhuvum illa. | Nothing recent to forget. | | |
 
 ## Words Munshi listens for
 
@@ -43,7 +43,8 @@ Please also check these are how an owner would really say it, and add common var
 | Briefing | enna order, order pannanum, briefing, innaikku enna | |
 | Send order | {supplier}-ku anuppu, send | |
 | Yes | sari, seri, aama, ok, okay, confirm | |
-| No | venaam, venam, vendam, thappu, cancel, illa, illai | |
+| No | venaam, venam, vendam, vendaam, thappu, cancel, illa, illai | |
+| Forget | maranthudu, forget | |
 | Numbers | onnu, rendu, moonu, naalu, anju, aaru, ezhu, ettu, ombodhu, pathu, aimbadhu | |
 | Fractions | kaal (1/4), arai (1/2), mukkal (3/4) | |
 | Places | godown-la, store-la (godown); showcase-ku, munnadi (showcase) | |

@@ -29,6 +29,7 @@ counter is a lost sale nobody remembers. Munshi remembers."
 | 7 | Ravi-ku anuppu | Ravi-ku order WhatsApp-la ready. | WhatsApp opens with the order typed. Nothing is sent without the owner. |
 | 8 | (Stock tab -> Receive stock: Truck air filter, 4, Godown) | Customers to call: Murugan | The "illa" from step 1 comes back as a sale. |
 | 9 | Open **Requests** | Murugan's request shows "arrived" -> Mark called | Close the loop. |
+| 10 | Open **More** -> Sales insights | Turned-away rupees, most-asked items | Every number comes from what the owner said. |
 
 ## Optional safety moments (if time allows)
 
@@ -38,11 +39,11 @@ counter is a lost sale nobody remembers. Munshi remembers."
 | Venaam | Seri, vittudren. |
 | (a cough or "hmm") | Sariya kekkala, innoru thadava sollunga. |
 | Anchor bolt 10 mm evlo irukku | Showcase-la 9, godown-la 15, mottham 24. |
+| (right after a wrong "illa" note) Idha maranthudu | Seri, {item} note-a maranthutten. |
+| Lorry filter evlo irukku -> tap Truck oil filter -> say it again | 1st time "Edhu?", 2nd time the answer: Munshi learned the shop's word. |
 
 ## Avoid during the demo
 
-- Moving more than the source has, then saying "venaam": Munshi repeats "godown-la 15 thaan irukku"
-  instead of cancelling (reported to the backend). Say a smaller number instead.
 - Saying exactly 50 does not trigger the "Anju-va, aimbadhu-va?" check; it only asks above 50.
 
 ## If something goes wrong

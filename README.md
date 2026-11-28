@@ -16,7 +16,8 @@ docker compose up --build
 ```
 
 Open http://localhost:8080 in Chrome, tap **Settings**, then **Load sample shop**. Hold the mic button and speak.
-No API keys are needed. To try the optional OpenAI parser, copy `.env.example` to `.env` and fill in the key.
+No API keys are needed. To try the optional OpenAI parser, copy `.env.example` to `.env` and fill in the key
+(Google TTS and Whisper keys are detected but not wired in this prototype).
 To start over with an empty shop: `docker compose down -v`.
 
 ## Try saying

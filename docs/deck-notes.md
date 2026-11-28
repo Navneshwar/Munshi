@@ -39,6 +39,7 @@ Live, following `docs/demo-script.md`.
 - "Edhu?" with buttons when an item is unclear; a size is never changed silently.
 - "Sariya kekkala" instead of guessing when speech is unclear; typing opens after 2 misses.
 - Quantity check above 50 or above what the source has.
+- "Idha maranthudu" forgets a wrong note; Munshi learns the shop's own words after an "Edhu?" choice.
 - Stock never goes negative; moves happen in one transaction; confirming twice changes nothing.
 - Rupee values come only from the catalogue price; unknown prices are shown as unknown.
 
@@ -58,7 +59,8 @@ speech -> normalise Tamil numbers, fractions, places -> rule parser (LLM optiona
 - Offline use and sync.
 - Billing and GST.
 - Demand forecasting from the turned-away requests.
-- Adding new items by voice and learning shop-specific names after an "Edhu?" choice.
+- Adding new items by voice.
+- Optional Google voice and Whisper speech input (keys are detected, not wired in the prototype).
 
 ## 9. Team
 

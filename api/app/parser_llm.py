@@ -5,6 +5,8 @@ import os
 
 import httpx
 
+from .normalise import normalise
+
 INTENTS = {"refused", "move", "shortage", "ask_stock", "briefing", "send_order", "add_item", "yes", "no", "forget", "unknown"}
 
 PROMPT = """You read one sentence a Tamil hardware-shop owner said (Tamil, English or Tanglish).
@@ -34,7 +36,8 @@ def provider() -> tuple[str, str, str] | None:
     return None
 
 
-def parse(text: str, pending: bool, customers: list[str], suppliers: list[str]) -> dict | None:
+def _chat(system: str, payload: dict) -> dict | None:
+    """One JSON-only chat call to the first provider with a key. None on no key or any failure."""
     chosen = provider()
     if not chosen:
         return None
@@ -47,19 +50,37 @@ def parse(text: str, pending: bool, customers: list[str], suppliers: list[str]) 
                 "model": model,
                 "temperature": 0,
                 "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": PROMPT},
-                    {"role": "user", "content": json.dumps(
-                        {"sentence": text, "pending": pending, "customers": customers, "suppliers": suppliers})},
-                ],
+                "messages": [{"role": "system", "content": system},
+                             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
             },
             timeout=8,
         )
         r.raise_for_status()
-        data = json.loads(r.json()["choices"][0]["message"]["content"])
+        return json.loads(r.json()["choices"][0]["message"]["content"])
     except Exception:
         return None
-    return clean(data, pending, customers, suppliers)
+
+
+def parse(text: str, pending: bool, customers: list[str], suppliers: list[str]) -> dict | None:
+    data = _chat(PROMPT, {"sentence": text, "pending": pending, "customers": customers, "suppliers": suppliers})
+    return clean(data, pending, customers, suppliers) if data is not None else None
+
+
+PICK_PROMPT = """A Tamil hardware-shop owner said one sentence (Tamil, English or Tanglish). Speech recognition
+may have misheard some words (for example "hand belt 838" for "fan belt A38").
+Which catalogue item did they mean? Choose only from the given list.
+Return only JSON: {"item_id": <id from the list, or null>}.
+Return null if no item clearly fits, or if more than one fits equally because the size or model was not said.
+Never choose a different size or model than the one that was said."""
+
+
+def pick_item(text: str, items: list) -> object | None:
+    """The item from `items` the LLM says the owner meant, or None. Ids not on the list are rejected."""
+    # The Tamil-script sentence in English letters helps the model.
+    data = _chat(PICK_PROMPT, {"sentence": text, "in_english_letters": normalise(text),
+                               "items": [{"id": i.id, "name": i.label} for i in items]})
+    item_id = data.get("item_id") if isinstance(data, dict) else None
+    return next((i for i in items if i.id == item_id and not isinstance(item_id, bool)), None)
 
 
 def clean(data: dict, pending: bool, customers: list[str], suppliers: list[str]) -> dict | None:

@@ -47,6 +47,21 @@ describe('browser speech recognition', () => {
     expect(onResult).toHaveBeenCalledWith({ text: '8mm' })
   })
 
+  it('asks Chrome for 3 guesses and passes the others along', () => {
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: RecordingRecognition })
+    const onResult = vi.fn()
+    const time = vi.spyOn(Date, 'now').mockReturnValue(0)
+    createSpeechRecognition(onResult).start()
+
+    expect((recognitions[0] as MockRecognition & { maxAlternatives?: number }).maxAlternatives).toBe(3)
+    const result = { isFinal: true, length: 3, 0: { transcript: 'hand belt 838' }, 1: { transcript: 'fan belt a38' }, 2: { transcript: 'hand belt 838' } }
+    recognitions[0].onresult?.({ resultIndex: 0, results: [result] })
+    time.mockReturnValue(1500)
+    recognitions[0].onend?.()
+
+    expect(onResult).toHaveBeenCalledWith({ text: 'hand belt 838', alternatives: ['fan belt a38'] })
+  })
+
   it('reports a short recording once and ignores a later end event', () => {
     Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: RecordingRecognition })
     const onResult = vi.fn()

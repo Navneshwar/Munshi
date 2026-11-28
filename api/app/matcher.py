@@ -7,6 +7,7 @@ from .models import Item
 from .normalise import sound
 
 AUTO_SCORE, AUTO_GAP, MIN_SCORE = 85, 10, 60
+SHORTLIST_SIZE, SHORTLIST_SCORE = 10, 40  # wider net for the optional LLM pick
 
 
 def _size_key(size: str | None) -> str:
@@ -23,23 +24,35 @@ def _score(query: str, candidate: str) -> float:
     return max(fuzz.token_set_ratio(query, candidate), fuzz.token_set_ratio(_sounds(query), _sounds(candidate)))
 
 
-def match(db: Session, text: str, size: str | None = None) -> tuple[str, Item | None, list[Item]]:
-    """Return ("auto", item, []) | ("choose", None, top3) | ("none", None, [])."""
+def _candidates(db: Session, size: str | None) -> list[Item]:
     items = db.scalars(select(Item).options(selectinload(Item.aliases))).all()
     if size:
         # Never swap a spoken size for another one: only items of that exact size compete.
         items = [i for i in items if _size_key(i.size) == _size_key(size)]
+    return items
 
-    query = text.lower()
-    exact = [i for i in items if query in (i.name.lower(), *(a.alias for a in i.aliases))]
-    if len(exact) == 1:
-        return "auto", exact[0], []  # e.g. an alias learned after an "Edhu?" pick
-    scored = sorted(
+
+def _scored(items: list[Item], query: str) -> list[tuple[float, Item]]:
+    return sorted(
         ((max(_score(query, c) for c in [i.name.lower(), *[a.alias for a in i.aliases]]), i) for i in items),
         key=lambda pair: pair[0],
         reverse=True,
     )
-    scored = [(s, i) for s, i in scored if s >= MIN_SCORE]
+
+
+def shortlist(db: Session, text: str, size: str | None = None) -> list[Item]:
+    """The closest items, for the optional LLM to choose from (it may only pick one of these)."""
+    return [i for s, i in _scored(_candidates(db, size), text.lower()) if s >= SHORTLIST_SCORE][:SHORTLIST_SIZE]
+
+
+def match(db: Session, text: str, size: str | None = None) -> tuple[str, Item | None, list[Item]]:
+    """Return ("auto", item, []) | ("choose", None, top3) | ("none", None, [])."""
+    items = _candidates(db, size)
+    query = text.lower()
+    exact = [i for i in items if query in (i.name.lower(), *(a.alias for a in i.aliases))]
+    if len(exact) == 1:
+        return "auto", exact[0], []  # e.g. an alias learned after an "Edhu?" pick
+    scored = [(s, i) for s, i in _scored(items, query) if s >= MIN_SCORE]
     if not scored:
         return "none", None, []
     best = scored[0][0]

@@ -1,10 +1,11 @@
-export type SpeechResult = { text: string; error?: string }
-type RecognitionResult = { [index: number]: { transcript: string }; isFinal: boolean }
+export type SpeechResult = { text: string; alternatives?: string[]; error?: string }
+type RecognitionResult = { [index: number]: { transcript: string }; isFinal: boolean; length?: number }
 type RecognitionEvent = { resultIndex: number; results: ArrayLike<RecognitionResult> }
 type RecognitionError = { error: string }
 type Recognition = {
   lang: string
   interimResults: boolean
+  maxAlternatives: number
   continuous: boolean
   onresult: ((event: RecognitionEvent) => void) | null
   onerror: ((event: RecognitionError) => void) | null
@@ -36,6 +37,7 @@ export function createSpeechRecognition(onResult: (result: SpeechResult) => void
   let recognition: Recognition | null = null
   let startedAt = 0
   let transcript = ''
+  let alternatives: string[] = []
   let finished = false
 
   function finish(result: SpeechResult) {
@@ -50,10 +52,15 @@ export function createSpeechRecognition(onResult: (result: SpeechResult) => void
     instance.lang = language
     instance.interimResults = false
     instance.continuous = false
+    instance.maxAlternatives = 3 // Chrome's other guesses; the backend keeps the one that fits the shop
     instance.onresult = event => {
       if (finished || recognition !== instance) return
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        if (event.results[i].isFinal) transcript += event.results[i][0].transcript
+        const result = event.results[i]
+        if (!result.isFinal) continue
+        const before = transcript
+        transcript += result[0].transcript
+        alternatives = Array.from({ length: Math.max(0, (result.length ?? 1) - 1) }, (_, j) => before + result[j + 1].transcript)
       }
     }
     instance.onerror = event => {
@@ -74,13 +81,16 @@ export function createSpeechRecognition(onResult: (result: SpeechResult) => void
       if (finished || recognition !== instance) return
       if (Date.now() - startedAt < 1000) return finish({ text: '', error: 'Please speak for at least one second.' })
       if (!transcript.trim()) return finish({ text: '', error: 'I didn’t hear anything. Please try again.' })
-      finish({ text: transcript.trim() })
+      const text = transcript.trim()
+      const others = [...new Set(alternatives.map(guess => guess.trim()))].filter(guess => guess && guess !== text)
+      finish(others.length ? { text, alternatives: others } : { text })
     }
   }
   return {
     supported: true,
     start() {
       transcript = ''
+      alternatives = []
       finished = false
       startedAt = Date.now()
       create('ta-IN')

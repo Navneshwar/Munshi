@@ -69,11 +69,39 @@ def parse(db: Session, text: str, pending: bool) -> dict:
 
 # ---------- interpret ----------
 
-def interpret(db: Session, text: str, item_id: int | None = None) -> dict:
-    """item_id is sent when the owner taps a candidate after "Edhu?"."""
-    out, understood = _interpret(db, (text or "").strip(), item_id)
-    _log_sentence(text, understood, out)
+def interpret(db: Session, text: str, item_id: int | None = None, alternatives: list[str] = ()) -> dict:
+    """item_id is sent when the owner taps a candidate after "Edhu?". alternatives: Chrome's other guesses
+    of the same speech; the one that fits this shop best is used."""
+    heard = _best_guess(db, (text or "").strip(), [a.strip() for a in alternatives if a and a.strip()])
+    out, understood = _interpret(db, heard, item_id)
+    out["heard"] = heard
+    _log_sentence(heard if heard == text else f"{heard}  (guesses: {[text, *alternatives]})", understood, out)
     return out
+
+
+NO_ITEM_INTENTS = ("briefing", "send_order", "yes", "no", "forget")
+
+
+def _best_guess(db: Session, first: str, alternatives: list[str]) -> str:
+    """Score each guess by how well it fits this shop (read-only: rule parser + catalogue match).
+    Chrome's own order breaks ties, so its first guess wins unless another one clearly fits better."""
+    guesses = list(dict.fromkeys([first, *alternatives]))
+    if len(guesses) == 1:
+        return first
+    answering = _pending(db) is not None or _open_question() is not None
+    customers = db.scalars(select(Customer.name)).all()
+    suppliers = db.scalars(select(Supplier.name)).all()
+
+    def fit(text: str) -> int:
+        p = parser_rules.parse(text, answering, customers, suppliers)
+        score = 0 if p["intent"] == "unknown" else 2
+        if p["item"]:
+            score += {"auto": 2, "choose": 1, "none": 0}[matcher.match(db, p["item"], p["size"])[0]]
+        elif p["intent"] in NO_ITEM_INTENTS:
+            score += 2
+        return score + bool(p["customer"] or p["supplier"])
+
+    return max(guesses, key=fit)  # max keeps the first of equal scores
 
 
 def _log_sentence(text: str, understood: dict | None, out: dict) -> None:
@@ -100,7 +128,7 @@ def _interpret(db: Session, text: str, item_id: int | None) -> tuple[dict, dict 
         p = {**p, "intent": "unknown"}  # "thappu, moonu box": the new value answers the question
     if p["intent"] == "unknown" and question:
         p = _answer(db, question, p)
-    out = {"intent": p["intent"], **_handle(db, p, pending, item_id)}
+    out = {"intent": p["intent"], **_handle(db, p, pending, item_id, text)}
     if question and "candidates" in out:
         # The answer did not settle "Edhu?" (often misheard, e.g. "838" for "A38"): ask again from the
         # original question, so the misheard number is not kept for the next answer.
@@ -128,7 +156,7 @@ def _answer(db: Session, question: dict, p: dict) -> dict:
     return merged
 
 
-def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None) -> dict:
+def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None, heard: str = "") -> dict:
     intent = p["intent"]
     if intent == "yes":
         return confirm(db, pending.id, str(uuid.uuid4())) if pending else replies.no_pending()
@@ -152,7 +180,7 @@ def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None)
     if not (p["item"] or item_id):
         return _ask(p, replies.did_not_hear())
 
-    item, early = _resolve_item(db, p, item_id)
+    item, early = _resolve_item(db, p, item_id, heard)
     if intent == "refused":
         if early and "candidates" in early:
             return _ask(p, early)
@@ -170,7 +198,7 @@ def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None)
     return {**replies.stock_answer(b["showcase"], b["godown"]), "item": briefing.item_view(db, item)}
 
 
-def _resolve_item(db: Session, p: dict, item_id: int | None) -> tuple[Item | None, dict | None]:
+def _resolve_item(db: Session, p: dict, item_id: int | None, heard: str = "") -> tuple[Item | None, dict | None]:
     if item_id:
         item = db.get(Item, item_id)
         if item is None:
@@ -180,6 +208,12 @@ def _resolve_item(db: Session, p: dict, item_id: int | None) -> tuple[Item | Non
     status, item, candidates = matcher.match(db, p["item"], p["size"])
     if status == "auto":
         return item, None
+    if parser_llm.provider():
+        # Optional, with a key: the LLM may pick one item from the closest few (never anything else).
+        nearby = matcher.shortlist(db, p["item"], p["size"])
+        picked = parser_llm.pick_item(heard or p["item"], nearby) if nearby else None
+        if picked:
+            return picked, None
     if status == "choose":
         return None, {**replies.which_one(), "candidates": [{"item_id": c.id, "label": c.label} for c in candidates]}
     return None, replies.not_in_catalogue()

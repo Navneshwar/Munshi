@@ -58,6 +58,16 @@ describe('Talk follow-up input', () => {
     }
   })
 
+  it('shows the guess Munshi used in You said', async () => {
+    mocks.interpret.mockResolvedValueOnce({ reply_ta: 'Edhu?', reply_en: 'Which one?', heard: 'fan belt a38' })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'hand belt 838' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByText('fan belt a38')).toBeTruthy()
+  })
+
   it('keeps empty input from being sent', () => {
     render(<Talk />)
     fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))

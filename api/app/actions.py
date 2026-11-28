@@ -100,7 +100,12 @@ def _interpret(db: Session, text: str, item_id: int | None) -> tuple[dict, dict 
         p = {**p, "intent": "unknown"}  # "thappu, moonu box": the new value answers the question
     if p["intent"] == "unknown" and question:
         p = _answer(db, question, p)
-    return {"intent": p["intent"], **_handle(db, p, pending, item_id)}, p
+    out = {"intent": p["intent"], **_handle(db, p, pending, item_id)}
+    if question and "candidates" in out:
+        # The answer did not settle "Edhu?" (often misheard, e.g. "838" for "A38"): ask again from the
+        # original question, so the misheard number is not kept for the next answer.
+        _question.update(parse=question, at=now())
+    return out, p
 
 
 def _ask(p: dict, reply: dict) -> dict:

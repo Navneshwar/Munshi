@@ -54,3 +54,26 @@ def test_short_words_are_not_matched_by_sound(db):
     # "belt", "bolt" and "blade" share a sound skeleton; short words must still match by spelling.
     assert {c.label for c in matcher.match(db, "belt")[2]} == {"Fan belt A38", "Fan belt A42"}
     assert matcher.match(db, "seal")[0] == "none"  # not in the catalogue, not a wrong guess
+
+
+# From the sentence log, 28 Nov: the owner said "fan belt A38" after "Edhu?".
+def test_model_code_is_kept_in_the_item():
+    p = parse("ஃபேன் பெல்ட் a38", False, CUSTOMERS, SUPPLIERS)
+    assert p["item"] == "fan belt a38" and p["qty"] is None
+
+
+def test_model_code_answers_which_one(db):
+    from app import actions
+    assert actions.interpret(db, "பெல்ட் எவ்ளோ இருக்கு")["reply_ta"] == "Edhu?"
+    assert actions.interpret(db, "ஹேண்ட் பெல்ட் 838")["reply_ta"] == "Edhu?"  # Chrome misheard: ask again
+    out = actions.interpret(db, "ஃபேன் பெல்ட் a38")
+    assert out["item"]["label"] == "Fan belt A38"
+
+
+def test_misheard_answer_does_not_leave_its_number_behind(db):
+    from app import actions
+    from app.models import CustomerRequest
+    assert actions.interpret(db, "Murugan belt kettaaru illa")["reply_ta"] == "Edhu?"
+    actions.interpret(db, "ஹேண்ட் பெல்ட் 838")  # misheard answer: Munshi asks again
+    saved = actions.interpret(db, "ஃபேன் பெல்ட் a38")["saved_request_id"]
+    assert db.get(CustomerRequest, saved).count == 1  # not 838 pieces

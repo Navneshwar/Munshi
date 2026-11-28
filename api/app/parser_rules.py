@@ -78,7 +78,7 @@ def _known_name(text: str, names: list[str]) -> str | None:
 
 def _item_text(text: str, drop: set[str]) -> str | None:
     words = [
-        w for w in re.findall(r"[a-z]+", text.lower())
+        w for w in re.findall(r"[a-z]+\d+[a-z]*|[a-z]+", text.lower())  # keeps model codes: "a38"
         if w not in STOPWORDS and w not in drop and not w.startswith(STOP_PREFIXES) and not _is_trigger(w)
     ]
     return " ".join(words) or None

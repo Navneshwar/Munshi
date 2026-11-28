@@ -37,4 +37,16 @@ describe('Stock receiving', () => {
     expect(await screen.findByText(/Customers to call/)).toBeTruthy()
     expect(screen.getByText(/The requested filter has arrived\. Please call\./)).toBeTruthy()
   })
+
+  it('shows a receive error without losing inventory', async () => {
+    mocks.receiveStock.mockRejectedValueOnce(new Error('Invalid quantity'))
+    render(<Stock />)
+    await screen.findByRole('option', { name: 'Truck air filter' })
+    fireEvent.change(screen.getByLabelText('Item'), { target: { value: '11' } })
+    fireEvent.change(screen.getByLabelText('Quantity'), { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Receive stock' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Invalid quantity')
+    expect(screen.getByRole('option', { name: 'Truck air filter' })).toBeTruthy()
+  })
 })

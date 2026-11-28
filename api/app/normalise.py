@@ -55,7 +55,8 @@ TAMIL = {
     "பாக்ஸ்": "box", "இன்ச்": "inch", "எம்எம்": "mm", "லிட்டர்": "litre", "கேன்": "can",
     "ட்ரக்": "truck", "டிரக்": "truck", "லாரி": "lorry", "ஏர்": "air", "ஆயில்": "oil",
     "ஃபில்டர்": "filter", "பில்டர்": "filter", "டீசல்": "diesel", "ஃபேன்": "fan", "பேன்": "fan",
-    "பெல்ட்": "belt", "ஆங்கர்": "anchor", "போல்ட்": "bolt", "பில்ட்": "bolt",  # Chrome often hears "bolt" as பில்ட் "எல்போ": "elbow",
+    "பெல்ட்": "belt", "ஆங்கர்": "anchor", "போல்ட்": "bolt", "பில்ட்": "bolt",  # Chrome often hears "bolt" as பில்ட்
+    "எல்போ": "elbow",
     "டீ": "tee", "பைப்": "pipe", "வால்வ்": "valve", "டேப்": "tape", "ஸ்க்ரூ": "screw",
     "கிளாம்ப்": "clamp", "பிளேடு": "blade", "பிரேக்": "brake", "கிரீஸ்": "grease",
     "கிளட்ச்": "clutch", "இன்ஜின்": "engine", "சிபிவிசி": "cpvc",

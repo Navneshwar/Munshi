@@ -32,4 +32,18 @@ describe('Requests', () => {
     expect(await screen.findByText('called')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Mark called' })).toBeNull()
   })
+
+  it('shows a request loading error', async () => {
+    mocks.getRequests.mockReset().mockRejectedValueOnce(new Error('Service unavailable'))
+    render(<Requests />)
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Service unavailable')
+  })
+
+  it('offers a call link for an arrived request with a stored phone number', async () => {
+    mocks.getRequests.mockReset().mockResolvedValueOnce([{ ...waiting, status: 'arrived', arrived_at: new Date().toISOString() }])
+    render(<Requests />)
+
+    expect((await screen.findByRole('link', { name: 'Call customer' })).getAttribute('href')).toBe('tel:919800000001')
+  })
 })

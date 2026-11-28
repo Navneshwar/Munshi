@@ -8,5 +8,12 @@ export function speak(tamil: string, english: string): Promise<void> {
   const utterance = new SpeechSynthesisUtterance(voice?.lang.toLowerCase().startsWith('ta') ? tamil : english)
   if (voice) utterance.voice = voice
   utterance.lang = voice?.lang ?? 'en-IN'
-  return new Promise((resolve, reject) => { utterance.onend = () => resolve(); utterance.onerror = () => reject(new Error('Could not play the spoken reply.')); window.speechSynthesis.speak(utterance) })
+  return new Promise((resolve, reject) => {
+    utterance.onend = () => resolve()
+    utterance.onerror = event => {
+      if (event.error === 'canceled' || event.error === 'interrupted') resolve()
+      else reject(new Error('Could not play the spoken reply.'))
+    }
+    window.speechSynthesis.speak(utterance)
+  })
 }

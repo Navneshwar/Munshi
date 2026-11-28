@@ -27,4 +27,12 @@ describe('Today supplier orders', () => {
     expect(link.getAttribute('href')).toBe('https://wa.me/919000000001?text=sample')
     expect(link.getAttribute('target')).toBe('_blank')
   })
+
+  it('shows a retryable briefing error', async () => {
+    mocks.getBriefing.mockReset().mockRejectedValueOnce(new Error('Service unavailable'))
+    render(<Today />)
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Service unavailable')
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+  })
 })

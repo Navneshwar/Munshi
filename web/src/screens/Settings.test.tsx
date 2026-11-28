@@ -20,4 +20,12 @@ describe('Settings', () => {
     await waitFor(() => expect(mocks.loadSampleData).toHaveBeenCalledOnce())
     expect((await screen.findByRole('status')).textContent).toContain('Sample shop loaded with 29 items.')
   })
+
+  it('shows service status errors with a retry action', async () => {
+    mocks.getHealth.mockReset().mockRejectedValueOnce(new Error('Service unavailable'))
+    render(<Settings onBack={() => {}} />)
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Service unavailable')
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+  })
 })

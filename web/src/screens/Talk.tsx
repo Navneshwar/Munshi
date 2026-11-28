@@ -66,6 +66,12 @@ export default function Talk() {
     setSpeakingNow(false)
   }
 
+  function startUndoWindow() {
+    const createdAt = Date.now()
+    setNow(createdAt)
+    setUndoUntil(createdAt + 10000)
+  }
+
   function toggleAutoSpeech() {
     if (speaking) {
       stopReply()
@@ -83,7 +89,7 @@ export default function Talk() {
     try {
       const result = await interpret(clean)
       setReply(result)
-      if (result.saved_request_id) setUndoUntil(Date.now() + 10000)
+      if (result.saved_request_id) startUndoWindow()
       if (speaking && !result.proposal && !result.candidates) sayReply(result.reply_ta, result.reply_en)
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not reach Munshi. Check your connection and try again.') }
@@ -125,7 +131,11 @@ export default function Talk() {
     if (busy.current) return
     busy.current = true
     setLoading(true); setError('')
-    try { setReply(await interpret(transcript, itemId)) }
+    try {
+      const result = await interpret(transcript, itemId)
+      setReply(result)
+      if (result.saved_request_id) startUndoWindow()
+    }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not reach Munshi. Check your connection and try again.') }
     finally { busy.current = false; setLoading(false) }
   }

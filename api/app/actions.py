@@ -77,7 +77,7 @@ def interpret(db: Session, text: str, item_id: int | None = None) -> dict:
     p = parse(db, text, pending is not None or question is not None)
     _question.clear()
     if p["intent"] == "no" and question and not pending:
-        if not any(v for k, v in p.items() if k != "intent"):
+        if not any(p[k] for k in ("qty", "size", "from", "to")):  # "pa", "anna" are not answers
             return {"intent": "no", **replies.cancelled()}  # bare "venaam": drop Munshi's question
         p = {**p, "intent": "unknown"}  # "thappu, moonu box": the new value answers the question
     if p["intent"] == "unknown" and question:

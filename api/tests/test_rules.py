@@ -248,3 +248,26 @@ def test_briefing_speaks_lost_value_and_who_to_call(db):
 def test_briefing_stays_short_when_nothing_is_lost(db):
     b = briefing.get_briefing(db)
     assert "rupees" not in b["reply_ta"] and "call" not in b["reply_ta"]
+
+
+def test_llm_is_asked_only_when_rules_do_not_understand(db, monkeypatch):
+    calls = []
+
+    def fake_llm(text, pending, customers, suppliers):
+        calls.append(text)
+        return {"intent": "ask_stock", "item": "anchor bolt", "size": "10 mm", "qty": None,
+                "from": None, "to": None, "customer": None, "supplier": None}
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(actions.parser_llm, "parse", fake_llm)
+    assert actions.parse(db, "Anchor bolt 10 mm evlo irukku", False)["intent"] == "ask_stock"
+    assert calls == []  # rules understood it: no LLM call, no cost, no delay
+    assert actions.parse(db, "anchor bolt 10 mm kai la evlo varum paaru", False)["intent"] == "ask_stock"
+    actions.parse(db, "pathu mm bolt nilamai sollu", False)
+    assert calls == ["pathu mm bolt nilamai sollu"]
+
+
+def test_llm_failure_keeps_the_rule_answer(db, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(actions.parser_llm, "parse", lambda *a: None)  # LLM down
+    assert actions.parse(db, "pathu mm bolt nilamai sollu", False)["intent"] == "unknown"

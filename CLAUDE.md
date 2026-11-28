@@ -49,8 +49,9 @@ Core promise: every "illa" at the counter becomes a sale the shop can win back.
 - **Speech-to-text:** default = browser Web Speech API (`ta-IN`, fallback `en-IN`), no key needed.
   Optional = OpenAI Whisper via `/api/stt` when `OPENAI_API_KEY` is set.
 - **Understanding:** default = rule-based keyword parser (`api/app/parser_rules.py`), no key needed.
-  Optional = LLM parser when `OPENAI_API_KEY` is set. Both return the same JSON shape.
-  If the LLM call fails, fall back to the rule parser.
+  The rule parser runs first and matches spelling variants by sound ("theernduchu" = "theernthuchu").
+  Optional = LLM parser, only for sentences the rules do not understand, when `OPENAI_API_KEY` is set.
+  Both return the same JSON shape. If the LLM call fails, the rule answer stands.
 - **Voice replies:** default = browser `speechSynthesis` (Tamil voice if available, else en-IN).
   Optional = Google Cloud TTS when `GOOGLE_TTS_API_KEY` is set.
 - **Item matching:** `rapidfuzz` against item names and aliases.

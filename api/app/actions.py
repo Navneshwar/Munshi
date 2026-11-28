@@ -55,14 +55,14 @@ def _pending(db: Session) -> Proposal | None:
 
 
 def parse(db: Session, text: str, pending: bool) -> dict:
-    """LLM parser if a key is set, else (or on any LLM failure) the rule parser."""
+    """Rule parser first: instant, free, predictable. Only a sentence the rules do not understand goes to
+    the LLM, and only when a key is set. If the LLM fails, the rule answer stands."""
     customers = db.scalars(select(Customer.name)).all()
     suppliers = db.scalars(select(Supplier.name)).all()
-    if os.environ.get("OPENAI_API_KEY"):
-        result = parser_llm.parse(text, pending, customers, suppliers)
-        if result:
-            return result
-    return parser_rules.parse(text, pending, customers, suppliers)
+    result = parser_rules.parse(text, pending, customers, suppliers)
+    if result["intent"] == "unknown" and os.environ.get("OPENAI_API_KEY"):
+        return parser_llm.parse(text, pending, customers, suppliers) or result
+    return result
 
 
 # ---------- interpret ----------

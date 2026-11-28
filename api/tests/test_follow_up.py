@@ -80,3 +80,15 @@ def test_tapping_a_candidate_ends_the_question(db):
 def test_fragment_without_a_question_is_not_heard(db):
     assert ask(db, "8mm")["reply_en"].startswith("I didn't hear")
     assert ask(db, "ten mm")["reply_en"].startswith("I didn't hear")
+
+
+def test_no_cancels_an_open_question(db):
+    assert "thaan irukku" in ask(db, "Godown-la irundhu aimbadhu box anchor bolt 10 mm showcase-ku eduthutu vaa")["reply_ta"]
+    out = ask(db, "venaam")
+    assert out["reply_ta"] == "Seri, vittudren." and "proposal" not in out
+    assert ask(db, "anju box")["reply_ta"].startswith("Sariya kekkala")  # the question is gone
+
+
+def test_thappu_with_a_number_still_answers_the_question(db):
+    ask(db, "Godown-la irundhu aimbadhu box anchor bolt 10 mm showcase-ku eduthutu vaa")
+    assert ask(db, "thappu, moonu box")["proposal"]["qty"] == 3

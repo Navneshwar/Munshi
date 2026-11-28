@@ -69,7 +69,8 @@ def key_missing() -> dict:
 
 def briefing_summary(low_count: int, waiting_count: int) -> dict:
     return _r(f"{low_count} item order pannanum. {waiting_count} customer kaathirukkaanga.",
-              f"{low_count} items to reorder. {waiting_count} customers waiting.")
+              f"{low_count} item{'' if low_count == 1 else 's'} to reorder. "
+              f"{waiting_count} customer{'' if waiting_count == 1 else 's'} waiting.")
 
 
 def order_ready(supplier: str) -> dict:

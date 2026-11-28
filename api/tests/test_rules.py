@@ -181,3 +181,9 @@ def test_api_without_keys(db):
     assert client.post("/api/interpret", json={"text": "Anchor bolt 10 mm evlo irukku"}).status_code == 200
     assert client.post("/api/requests/9999/undo").status_code == 404
     assert len(client.get("/api/items", params={"q": "elbow"}).json()) == 3
+
+
+def test_briefing_english_uses_singular_for_one():
+    from app import replies
+    assert replies.briefing_summary(1, 1)["reply_en"] == "1 item to reorder. 1 customer waiting."
+    assert replies.briefing_summary(2, 0)["reply_en"] == "2 items to reorder. 0 customers waiting."

@@ -2,6 +2,7 @@
 or None on any failure."""
 import json
 import os
+import time
 
 import httpx
 
@@ -28,11 +29,37 @@ PROVIDERS = [
 ]
 
 
+# Optional local model, no key: `docker compose --profile local-ai up` starts Ollama and downloads it.
+LOCAL_MODEL_DEFAULT = "qwen2.5:1.5b"
+LOCAL_CHECK_EVERY = 60  # seconds between "is the local model downloaded?" checks
+_local: dict = {}  # cached result of that check
+
+
+def local_model_ready() -> bool:
+    """True when OLLAMA_URL is set and the model is downloaded. Cached, so it costs one quick call a minute."""
+    url = os.environ.get("OLLAMA_URL")
+    if not url:
+        return False
+    if _local and time.monotonic() - _local["at"] < LOCAL_CHECK_EVERY:
+        return _local["ready"]
+    model = os.environ.get("OLLAMA_MODEL", LOCAL_MODEL_DEFAULT)
+    try:
+        r = httpx.get(f"{url}/api/tags", timeout=1)
+        r.raise_for_status()
+        ready = any(m.get("name") in (model, f"{model}:latest") for m in r.json().get("models", []))
+    except Exception:
+        ready = False  # profile not started, or still starting
+    _local.update(at=time.monotonic(), ready=ready)
+    return ready
+
+
 def provider() -> tuple[str, str, str] | None:
-    """(key, address, model) of the first provider whose key is set, else None."""
+    """(key, address, model) of the first provider whose key is set, else the local model if ready, else None."""
     for key_var, url, model_var, default_model in PROVIDERS:
         if key := os.environ.get(key_var):
             return key, url, os.environ.get(model_var, default_model)
+    if local_model_ready():
+        return "local", f"{os.environ['OLLAMA_URL']}/v1/chat/completions", os.environ.get("OLLAMA_MODEL", LOCAL_MODEL_DEFAULT)
     return None
 
 
@@ -53,7 +80,7 @@ def _chat(system: str, payload: dict) -> dict | None:
                 "messages": [{"role": "system", "content": system},
                              {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
             },
-            timeout=8,
+            timeout=8 if key != "local" else 30,  # a laptop CPU is slower, most of all on the first call
         )
         r.raise_for_status()
         return json.loads(r.json()["choices"][0]["message"]["content"])

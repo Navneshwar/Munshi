@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import actions, briefing, replies, sample_data
+from . import actions, briefing, parser_llm, replies, sample_data
 from .db import Base, engine, get_db
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")  # shows the "munshi" sentence log
@@ -57,7 +57,7 @@ class ReceiveIn(BaseModel):
 
 def _keys() -> dict:
     return {"openai": bool(os.environ.get("OPENAI_API_KEY")), "groq": bool(os.environ.get("GROQ_API_KEY")),
-            "google_tts": bool(os.environ.get("GOOGLE_TTS_API_KEY"))}
+            "local_ai": parser_llm.local_model_ready(), "google_tts": bool(os.environ.get("GOOGLE_TTS_API_KEY"))}
 
 
 @api.get("/health")

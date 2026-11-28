@@ -14,7 +14,7 @@ RULES = [
 REFUSED_ASK = r"\b(kettaar|kettaanga|kekkuraanga|asked)"
 REFUSED_NO = r"\b(illa|illai)\b"
 YES = r"\b(sari|seri|aama|ok|okay|confirm)\b"
-NO = r"\b(illa|illai|venaam|venam|vendam|thappu|cancel)\b"
+NO = r"\b(illa|illai|venaam|venam|vendam|vendaam|thappu|cancel)\b"
 FORGET = r"\b(maranthudu|forget)"
 SEND = r"\b(anuppu|send)"
 

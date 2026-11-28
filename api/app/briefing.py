@@ -102,7 +102,7 @@ def order_draft(db: Session, supplier_id: int) -> dict | None:
 
 def customer_directory(db: Session) -> list[dict]:
     requests: dict[int, list[dict]] = {}
-    rows = db.scalars(select(CustomerRequest).where(CustomerRequest.customer_id.is_not(None))
+    rows = db.scalars(select(CustomerRequest).where(CustomerRequest.customer_id.is_not(None), CustomerRequest.status != "undone")
                       .order_by(CustomerRequest.created_at.desc())).all()
     for row in rows:
         requests.setdefault(row.customer_id, []).append(request_view(row))

@@ -187,6 +187,8 @@ def test_customer_and_supplier_directories(db):
     customer = db.scalar(select(Customer).where(Customer.name == "Murugan"))
     air_filter = item(db, "Truck air filter")
     db.add(CustomerRequest(customer_id=customer.id, item_id=air_filter.id, item_text=air_filter.label, count=2))
+    db.add(CustomerRequest(customer_id=customer.id, item_id=air_filter.id, item_text=air_filter.label, count=9,
+                           status="undone"))  # undone = never happened, so not in the history
     db.commit()
 
     client = TestClient(app)
@@ -218,3 +220,9 @@ def test_insights_count_only_real_records(db):
     assert (data["called_back_count"], data["called_back_value_inr"]) == (1, 2 * price)
     assert data["most_asked"][0] == {"item": "Truck air filter", "count": 3}
     assert data["deliveries"] == 1
+
+
+def test_briefing_english_uses_singular_for_one():
+    from app import replies
+    assert replies.briefing_summary(1, 1)["reply_en"] == "1 item to reorder. 1 customer waiting."
+    assert replies.briefing_summary(2, 0)["reply_en"] == "2 items to reorder. 0 customers waiting."

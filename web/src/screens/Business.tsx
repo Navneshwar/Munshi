@@ -83,7 +83,7 @@ function Contacts() {
     {error && <p className="error-card" role="alert">{error}</p>}
     {!busy && !error && rows.length === 0 && <p className="empty-card">No {tab} found.</p>}
     {!busy && !error && tab === 'customers' && customers.map(customer => <article className="data-card contact-card" key={customer.id}>
-      <div className="card-top"><strong>{customer.name}</strong>{customer.phone && <a href={`tel:${customer.phone}`}>Call</a>}</div>
+      <div className="card-top"><strong>{customer.name}</strong>{customer.phone && <a href={`tel:+${customer.phone}`}>Call</a>}</div>
       <p>{customer.phone ? `Phone: +${customer.phone}` : 'No consented phone number recorded'}</p>
       {customer.requests.length === 0 ? <span>No recorded requests</span> : <div className="contact-history"><strong>{customer.requests.length} recorded request{customer.requests.length === 1 ? '' : 's'}</strong>
         {customer.requests.map(request => <p key={request.id}>{request.item}{request.size ? ` · ${request.size}` : ''} · {request.count} · {request.status}</p>)}

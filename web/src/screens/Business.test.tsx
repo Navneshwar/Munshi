@@ -22,7 +22,7 @@ describe('Business section', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Customers & suppliers' }))
 
     expect(await screen.findByText('Murugan')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Call' }).getAttribute('href')).toBe('tel:919800000001')
+    expect(screen.getByRole('link', { name: 'Call' }).getAttribute('href')).toBe('tel:+919800000001')
     expect(screen.getByText(/Truck air filter · 1 · waiting/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Suppliers' }))
 

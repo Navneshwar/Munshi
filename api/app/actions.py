@@ -74,8 +74,12 @@ def interpret(db: Session, text: str, item_id: int | None = None) -> dict:
     # One word is fine for "sari" or for answering Munshi's question; otherwise under 2 words = did not hear.
     if len(text.split()) < (1 if pending or question else 2):
         return {"intent": "unknown", **replies.did_not_hear()}  # the question stays open for a retry
-    p = parse(db, text, pending is not None)
+    p = parse(db, text, pending is not None or question is not None)
     _question.clear()
+    if p["intent"] == "no" and question and not pending:
+        if not any(p[k] for k in ("qty", "size", "from", "to")):  # "pa", "anna" are not answers
+            return {"intent": "no", **replies.cancelled()}  # bare "venaam": drop Munshi's question
+        p = {**p, "intent": "unknown"}  # "thappu, moonu box": the new value answers the question
     if p["intent"] == "unknown" and question:
         p = _answer(db, question, p)
     return {"intent": p["intent"], **_handle(db, p, pending, item_id)}

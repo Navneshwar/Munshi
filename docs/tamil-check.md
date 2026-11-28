@@ -29,6 +29,8 @@ Mark each row OK, or write the better wording in the last column; the backend wi
 | 19 | Not built yet (add item) | Idhu innum ready illa. | This is not ready yet. | | |
 | 20 | Forgot a note | Seri, {item} note-a maranthutten. | OK, forgot the note about {item}. | | |
 | 21 | Nothing to forget | Maraka edhuvum illa. | Nothing recent to forget. | | |
+| 22 | Briefing, money part | {n} rupees sales thirumbi varalaam. | ₹{n} of sales can be won back. | | |
+| 23 | Briefing, who to call | {names}-ku call pannunga. | Call {names}. | | |
 
 ## Words Munshi listens for
 

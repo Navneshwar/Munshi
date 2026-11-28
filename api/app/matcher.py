@@ -4,12 +4,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from .models import Item
+from .normalise import sound
 
 AUTO_SCORE, AUTO_GAP, MIN_SCORE = 85, 10, 60
 
 
 def _size_key(size: str | None) -> str:
     return (size or "").lower().replace(" ", "")
+
+
+def _sounds(text: str) -> str:
+    # Only longer words by sound: short ones collapse together ("belt", "bolt", "blade" all sound "plt").
+    return " ".join(sound(w) if len(sound(w)) >= 4 else w for w in text.split())
+
+
+def _score(query: str, candidate: str) -> float:
+    """Spelling, or sound when spelling differs: Tamil speech gives "saalvent siment" for "solvent cement"."""
+    return max(fuzz.token_set_ratio(query, candidate), fuzz.token_set_ratio(_sounds(query), _sounds(candidate)))
 
 
 def match(db: Session, text: str, size: str | None = None) -> tuple[str, Item | None, list[Item]]:
@@ -24,7 +35,7 @@ def match(db: Session, text: str, size: str | None = None) -> tuple[str, Item | 
     if len(exact) == 1:
         return "auto", exact[0], []  # e.g. an alias learned after an "Edhu?" pick
     scored = sorted(
-        ((max(fuzz.token_set_ratio(query, c) for c in [i.name.lower(), *[a.alias for a in i.aliases]]), i) for i in items),
+        ((max(_score(query, c) for c in [i.name.lower(), *[a.alias for a in i.aliases]]), i) for i in items),
         key=lambda pair: pair[0],
         reverse=True,
     )

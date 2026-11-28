@@ -3,7 +3,7 @@ import re
 
 from rapidfuzz import fuzz
 
-from .normalise import LOCATION_WORDS, find_locations, find_size, normalise
+from .normalise import LOCATION_WORDS, find_locations, find_size, normalise, sound
 
 # (intent, regex). Patterns are prefixes ("kettaar" also matches "kettaaru").
 RULES = [
@@ -32,23 +32,6 @@ SOUND_TRIGGERS = {
     "today": ["innaikku"],
 }
 
-# Tamil script has one letter for each of these pairs, so romanised spellings swap them freely.
-_SAME_SOUND = [("zh", "l"), ("th", "t"), ("dh", "t"), ("sh", "c"), ("ch", "c"), ("j", "c"), ("s", "c"),
-               ("d", "t"), ("g", "k"), ("b", "p"), ("w", "v")]
-
-
-def sound(word: str) -> str:
-    """Sound skeleton of a Tanglish word: merged letter pairs, no vowels after the first letter, no doubles.
-    "theernduchu", "theernthuchu" and "thernduchu" all give "trntc"."""
-    w = word.lower()
-    for a, b in _SAME_SOUND:
-        w = w.replace(a, b)
-    if not w:
-        return ""
-    skeleton = w[0] + "".join(c for c in w[1:] if c not in "aeiouy")
-    return re.sub(r"(.)\1+", r"\1", skeleton)
-
-
 def sounds_like(word: str, trigger: str) -> bool:
     a, b = sound(word), sound(trigger)
     # Short skeletons must match exactly; longer ones may differ by one sound ("trnc" vs "trntc").
@@ -76,14 +59,21 @@ evvalavu evalavu ethana ethanai evvalo evalo
 STOP_PREFIXES = ("kett", "kekk")
 
 
+def _is_name(word: str, name: str) -> bool:
+    """"Ravi", "Ravikku", "Kumaarukku", "Selvaththukku" are all the name. Compared by sound, so spelling
+    and long vowels do not matter; -ku/-kku/-ukku (to) and -kitta (from) endings are allowed."""
+    w, n = sound(word), sound(name)
+    endings = ("", "k", "kt")
+    if any(w == n + e for e in endings):
+        return True
+    # Tamil names ending in -am change to -aththu before an ending: Selvam -> Selvaththukku.
+    return name.lower().endswith("am") and any(w == sound(name[:-2]) + "t" + e for e in endings[1:])
+
+
 def _known_name(text: str, names: list[str]) -> str | None:
-    """A word in the text that is a known customer/supplier name, also with a case ending ("Ravikku")."""
-    words = {w.lower() for w in re.findall(r"[A-Za-z]+", text)}
-    for name in names:
-        n = name.lower()
-        if any(w == n or (w.startswith(n) and w[len(n):] in ("ku", "kku", "ukku", "kitta", "kitte")) for w in words):
-            return name
-    return None
+    """A word in the text that is a known customer/supplier name (see _is_name)."""
+    words = re.findall(r"[A-Za-z]+", text)
+    return next((name for name in names if any(_is_name(w, name) for w in words)), None)
 
 
 def _item_text(text: str, drop: set[str]) -> str | None:
@@ -139,7 +129,8 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
             frm, to = frm or other[to], to or other[frm]
 
     qty_match = re.search(r"\b(\d+)\b", rest)
-    drop = {n.lower() for n in (customer, supplier) if n}
+    drop = {w.lower() for w in re.findall(r"[A-Za-z]+", rest)
+            if any(_is_name(w, n) for n in (customer, supplier) if n)}
     item = _item_text(rest, drop) if intent not in ("briefing", "send_order", "yes", "forget") else None
 
     return {

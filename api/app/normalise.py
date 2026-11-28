@@ -2,7 +2,7 @@
 import re
 
 NUMBERS = {
-    "onnu": 1, "rendu": 2, "moonu": 3, "naalu": 4, "anju": 5, "aaru": 6,
+    "onnu": 1, "oru": 1, "rendu": 2, "moonu": 3, "naalu": 4, "anju": 5, "aaru": 6,
     "ezhu": 7, "ettu": 8, "ombodhu": 9, "pathu": 10, "aimbadhu": 50,
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
     "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twenty": 20, "fifty": 50,
@@ -42,7 +42,7 @@ TAMIL = {
     "சரி": "sari", "சரியா": "sariya", "ஆமா": "aama", "ஓகே": "ok",
     "வேணாம்": "venaam", "வேண்டாம்": "vendam", "தப்பு": "thappu", "மறந்துடு": "maranthudu",
     # numbers and fractions
-    "ஒன்னு": "onnu", "ஒண்ணு": "onnu", "ரெண்டு": "rendu", "மூணு": "moonu", "நாலு": "naalu",
+    "ஒன்னு": "onnu", "ஒண்ணு": "onnu", "ஒரு": "oru", "ரெண்டு": "rendu", "மூணு": "moonu", "நாலு": "naalu",
     "அஞ்சு": "anju", "ஐந்து": "anju", "ஆறு": "aaru", "ஏழு": "ezhu", "எட்டு": "ettu",
     "ஒன்பது": "ombodhu", "பத்து": "pathu", "ஐம்பது": "aimbadhu",
     "முக்கால்": "mukkal", "அரை": "arai", "கால்": "kaal",
@@ -59,17 +59,49 @@ TAMIL = {
     "எல்போ": "elbow",
     "டீ": "tee", "பைப்": "pipe", "வால்வ்": "valve", "டேப்": "tape", "ஸ்க்ரூ": "screw",
     "கிளாம்ப்": "clamp", "பிளேடு": "blade", "பிரேக்": "brake", "கிரீஸ்": "grease",
-    "கிளட்ச்": "clutch", "இன்ஜின்": "engine", "சிபிவிசி": "cpvc",
-    # shortcut: sample-shop names only; real shops need names matched from the customers table.
-    "முருகன்": "Murugan", "செந்தில்": "Senthil", "கார்த்திக்": "Karthik", "பாண்டி": "Pandi",
-    "அருள்": "Arul", "ரவி": "Ravi", "செல்வம்": "Selvam", "குமார்": "Kumar",
+    "கிளட்ச்": "clutch", "இன்ஜின்": "engine", "சிபிவிசி": "cpvc", "ஜிஐ": "GI",
 }
 _TAMIL_RE = re.compile("|".join(sorted(map(re.escape, TAMIL), key=len, reverse=True)))
 
 
+# Letter-by-letter Tamil script -> English letters, for words not in TAMIL above, so the rules and the
+# item matcher (which compare English letters) can still read them: "தீர்ந்துருச்சு" -> "theernthuruchchu".
+_CONSONANTS = {
+    "க": "k", "ங": "ng", "ச": "ch", "ஞ": "nj", "ட": "t", "ண": "n", "த": "th", "ந": "n", "ப": "p",
+    "ம": "m", "ய": "y", "ர": "r", "ல": "l", "வ": "v", "ழ": "zh", "ள": "l", "ற": "r", "ன": "n",
+    "ஜ": "j", "ஷ": "sh", "ஸ": "s", "ஹ": "h",
+}
+_VOWELS = {"அ": "a", "ஆ": "aa", "இ": "i", "ஈ": "ee", "உ": "u", "ஊ": "oo", "எ": "e", "ஏ": "e",
+           "ஐ": "ai", "ஒ": "o", "ஓ": "o", "ஔ": "au"}
+_VOWEL_SIGNS = {"ா": "aa", "ி": "i", "ீ": "ee", "ு": "u", "ூ": "oo", "ெ": "e", "ே": "e", "ை": "ai",
+                "ொ": "o", "ோ": "o", "ௌ": "au"}
+_PULLI = "்"  # the dot that removes a consonant's built-in "a"
+_TAMIL_RUN = re.compile(r"[஀-௿]+")
+
+
+def transliterate(word: str) -> str:
+    out = []
+    for i, ch in enumerate(word):
+        nxt = word[i + 1] if i + 1 < len(word) else ""
+        if ch == "ஃ":  # aytham: ஃப is the "f" in borrowed words (ஃபில்டர் = filter)
+            continue
+        if ch == "ப" and i > 0 and word[i - 1] == "ஃ":
+            sound = "f"
+        elif ch == "ச" and i == 0:
+            sound = "s"  # at the start of a word ச is said "s" (சரி = sari, செல்வம் = Selvam)
+        else:
+            sound = _CONSONANTS.get(ch)
+        if sound is not None:
+            out.append(sound if nxt == _PULLI or nxt in _VOWEL_SIGNS else sound + "a")
+        else:
+            out.append(_VOWELS.get(ch) or _VOWEL_SIGNS.get(ch) or "")
+    return "".join(out)
+
+
 def tamil_to_latin(text: str) -> str:
-    """Swap known Tamil-script words for Tanglish. Unknown Tamil words are left as they are."""
-    return " ".join(_TAMIL_RE.sub(lambda m: f" {TAMIL[m.group(0)]} ", text).split())
+    """Swap known Tamil-script words for Tanglish, then spell any other Tamil word in English letters."""
+    text = _TAMIL_RE.sub(lambda m: f" {TAMIL[m.group(0)]} ", text)
+    return " ".join(_TAMIL_RUN.sub(lambda m: transliterate(m.group(0)), text).split())
 
 
 def normalise(text: str) -> str:
@@ -112,3 +144,20 @@ def find_locations(text: str) -> tuple[str | None, str | None]:
         if len(found) >= 2 and found[0] != found[1]:
             frm, to = found[0], found[1]
     return frm, to
+
+
+# Tamil script has one letter for each of these pairs, so romanised spellings swap them freely.
+_SAME_SOUND = [("zh", "l"), ("th", "t"), ("dh", "t"), ("sh", "c"), ("ch", "c"), ("j", "c"), ("s", "c"),
+               ("d", "t"), ("g", "k"), ("b", "p"), ("w", "v")]
+
+
+def sound(word: str) -> str:
+    """Sound skeleton of a Tanglish word: merged letter pairs, no vowels after the first letter, no doubles.
+    "theernduchu", "theernthuchu" and "thernduchu" all give "trntc"."""
+    w = word.lower()
+    for a, b in _SAME_SOUND:
+        w = w.replace(a, b)
+    if not w:
+        return ""
+    skeleton = w[0] + "".join(c for c in w[1:] if c not in "aeiouy")
+    return re.sub(r"(.)\1+", r"\1", skeleton)

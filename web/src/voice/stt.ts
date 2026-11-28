@@ -16,41 +16,83 @@ type Recognition = {
 type RecognitionConstructor = new () => Recognition
 type SpeechWindow = Window & { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor }
 
-export function createSpeechRecognition(onResult: (result: SpeechResult) => void): { start(): void; stop(): void; supported: boolean } {
+export type SpeechRecognitionController = {
+  start(): void
+  stop(): void
+  cancel(): void
+  supported: boolean
+}
+
+export function speechRecognitionSupported(): boolean {
+  const speechWindow = window as SpeechWindow
+  return Boolean(speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition)
+}
+
+export function createSpeechRecognition(onResult: (result: SpeechResult) => void): SpeechRecognitionController {
   const SpeechRecognition = (window as SpeechWindow).SpeechRecognition ?? (window as SpeechWindow).webkitSpeechRecognition
-  if (!SpeechRecognition) return { supported: false, start() {}, stop() {} }
+  if (!SpeechRecognition) return { supported: false, start() {}, stop() {}, cancel() {} }
   const Constructor = SpeechRecognition
 
-  let recognition: Recognition
+  let recognition: Recognition | null = null
   let startedAt = 0
   let transcript = ''
+  let finished = false
+
+  function finish(result: SpeechResult) {
+    if (finished) return
+    finished = true
+    onResult(result)
+  }
+
   function create(language: 'ta-IN' | 'en-IN') {
-    recognition = new Constructor()
-    recognition.lang = language
-    recognition.interimResults = false
-    recognition.continuous = false
-    recognition.onresult = event => {
+    const instance = new Constructor()
+    recognition = instance
+    instance.lang = language
+    instance.interimResults = false
+    instance.continuous = false
+    instance.onresult = event => {
+      if (finished || recognition !== instance) return
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         if (event.results[i].isFinal) transcript += event.results[i][0].transcript
       }
     }
-    recognition.onerror = event => {
+    instance.onerror = event => {
+      if (finished || recognition !== instance) return
       if (event.error === 'language-not-supported' && language === 'ta-IN') {
         create('en-IN')
-        try { recognition.start() } catch { onResult({ text: '', error: 'Could not start speech recognition. Please try again.' }) }
+        try { recognition?.start() } catch { finish({ text: '', error: 'Could not start speech recognition. Please try again.' }) }
         return
       }
-      onResult({ text: '', error: event.error === 'not-allowed' || event.error === 'service-not-allowed' ? 'Microphone permission was denied. Allow microphone access and try again.' : 'Speech recognition had a problem. Please try again.' })
+      const message = event.error === 'not-allowed' || event.error === 'service-not-allowed'
+        ? 'Microphone permission was denied. Allow microphone access and try again.'
+        : event.error === 'no-speech'
+          ? 'I didn’t hear anything. Please try again.'
+          : 'Speech recognition had a problem. Please try again.'
+      finish({ text: '', error: message })
     }
-    recognition.onend = () => {
-      if (Date.now() - startedAt < 1000) return onResult({ text: '', error: 'Please speak for at least one second.' })
-      if (!transcript.trim()) return onResult({ text: '', error: 'I didn’t hear anything. Please try again.' })
-      onResult({ text: transcript.trim() })
+    instance.onend = () => {
+      if (finished || recognition !== instance) return
+      if (Date.now() - startedAt < 1000) return finish({ text: '', error: 'Please speak for at least one second.' })
+      if (!transcript.trim()) return finish({ text: '', error: 'I didn’t hear anything. Please try again.' })
+      finish({ text: transcript.trim() })
     }
   }
   return {
     supported: true,
-    start() { transcript = ''; startedAt = Date.now(); create('ta-IN'); try { recognition.start() } catch { onResult({ text: '', error: 'Speech recognition is already active. Please try again.' }) } },
-    stop() { recognition.stop() },
+    start() {
+      transcript = ''
+      finished = false
+      startedAt = Date.now()
+      create('ta-IN')
+      try { recognition?.start() } catch { finish({ text: '', error: 'Speech recognition could not start. Please try again.' }) }
+    },
+    stop() {
+      if (!recognition || finished) return
+      try { recognition.stop() } catch { finish({ text: '', error: 'Speech recognition could not stop. Please try again.' }) }
+    },
+    cancel() {
+      finished = true
+      try { recognition?.abort() } catch { /* Recognition may already have ended. */ }
+    },
   }
 }

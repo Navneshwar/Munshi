@@ -118,8 +118,7 @@ button:disabled { opacity: .6; cursor: wait; }
 .section-tabs { display:flex; gap:8px; margin:0 0 18px; }
 .section-tabs button { min-height:48px; flex:1; padding:8px 12px; border:1px solid #cad5cb; border-radius:12px; background:#fff; color:#164b38; font-size:18px; font-weight:700; }
 .section-tabs button[aria-pressed="true"] { background:#164b38; color:white; }
-.sales-empty h3 { margin:0 0 8px; font-size:22px; }
-.sales-empty p, .contact-card > p, .contact-history p { color:#59675e; font-size:18px; line-height:1.45; }
+.contact-card > p, .contact-history p { color:#59675e; font-size:18px; line-height:1.45; }
 .contacts-section { margin-top:22px; }
 .contacts-heading { margin-bottom:12px; }
 .contacts-heading h3 { margin:0; font-size:22px; }

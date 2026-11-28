@@ -198,3 +198,23 @@ def test_customer_and_supplier_directories(db):
     suppliers = client.get("/api/suppliers").json()
     kumar = next(row for row in suppliers if row["name"] == "Kumar")
     assert kumar["whatsapp"] and any(row["label"] == "Truck air filter" for row in kumar["items"])
+
+
+def test_insights_count_only_real_records(db):
+    murugan = db.scalar(select(Customer).where(Customer.name == "Murugan"))
+    filt = item(db, "Truck air filter")
+    db.add_all([CustomerRequest(customer_id=murugan.id, item_id=filt.id, item_text=filt.label, count=2, status="called"),
+                CustomerRequest(item_id=filt.id, item_text=filt.label, count=1),
+                CustomerRequest(item_id=filt.id, item_text=filt.label, count=5, status="undone"),
+                CustomerRequest(item_id=None, item_text="tractor seat", count=1)])
+    db.commit()
+    actions.receive(db, filt.id, 3, "godown")
+
+    data = TestClient(app).get("/api/insights").json()
+    price = filt.price_inr
+    assert data["turned_away_count"] == 3  # undone is left out
+    assert data["turned_away_value_inr"] == 3 * price
+    assert data["turned_away_unknown_count"] == 1  # unknown price is never guessed
+    assert (data["called_back_count"], data["called_back_value_inr"]) == (1, 2 * price)
+    assert data["most_asked"][0] == {"item": "Truck air filter", "count": 3}
+    assert data["deliveries"] == 1

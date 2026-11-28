@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
-const mocks = vi.hoisted(() => ({ getHealth: vi.fn(), getBriefing: vi.fn(), getRequests: vi.fn(), getItems: vi.fn(), getCustomers: vi.fn(), getSuppliers: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getHealth: vi.fn(), getBriefing: vi.fn(), getRequests: vi.fn(), getItems: vi.fn(), getCustomers: vi.fn(), getSuppliers: vi.fn(), getInsights: vi.fn() }))
 
 vi.mock('./api', () => ({
   getHealth: mocks.getHealth,
@@ -11,6 +11,7 @@ vi.mock('./api', () => ({
   getItems: mocks.getItems,
   getCustomers: mocks.getCustomers,
   getSuppliers: mocks.getSuppliers,
+  getInsights: mocks.getInsights,
   getOrderDraft: vi.fn(),
   markCalled: vi.fn(),
   undoRequest: vi.fn(),
@@ -29,6 +30,7 @@ describe('main navigation', () => {
     mocks.getItems.mockReset().mockResolvedValue([])
     mocks.getCustomers.mockReset().mockResolvedValue([])
     mocks.getSuppliers.mockReset().mockResolvedValue([])
+    mocks.getInsights.mockReset().mockResolvedValue({ days: 7, turned_away_count: 0, turned_away_value_inr: 0, turned_away_unknown_count: 0, called_back_count: 0, called_back_value_inr: 0, most_asked: [], shortages: 0, deliveries: 0 })
   })
 
   it('closes Settings when a bottom tab is selected', async () => {
@@ -46,6 +48,6 @@ describe('main navigation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More' }))
 
     expect(await screen.findByText('SHOP BUSINESS')).toBeTruthy()
-    expect(screen.getByText(/Sales data isn’t available yet/)).toBeTruthy()
+    expect(await screen.findByText('No customer requests yet.')).toBeTruthy()
   })
 })

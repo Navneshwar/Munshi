@@ -104,6 +104,11 @@ def suppliers(db: Session = Depends(get_db)):
     return briefing.supplier_directory(db)
 
 
+@api.get("/insights")
+def get_insights(db: Session = Depends(get_db)):
+    return briefing.insights(db)
+
+
 @api.get("/briefing")
 def get_briefing(db: Session = Depends(get_db)):
     return briefing.get_briefing(db)

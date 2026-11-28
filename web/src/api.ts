@@ -22,6 +22,7 @@ export type ReceiveResult = {
 }
 export type Health = { ok: boolean; keys: { openai: boolean; google_tts: boolean } }
 export type CustomerProfile = { id: number; name: string; phone: string | null; requests: RequestItem[] }
+export type Insights = { days: number; turned_away_count: number; turned_away_value_inr: number; turned_away_unknown_count: number; called_back_count: number; called_back_value_inr: number; most_asked: { item: string; count: number }[]; shortages: number; deliveries: number }
 export type SupplierProfile = { id: number; name: string; whatsapp: string; items: StockItem[] }
 
 export function parseApiDate(value: string): Date {
@@ -51,6 +52,7 @@ export const markCalled = (id: number) => request<RequestItem>(`requests/${id}/c
 export const getRequests = () => request<RequestItem[]>('requests')
 export const getItems = (query = '') => request<StockItem[]>(`items?q=${encodeURIComponent(query)}`)
 export const getCustomers = () => request<CustomerProfile[]>('customers')
+export const getInsights = () => request<Insights>('insights')
 export const getSuppliers = () => request<SupplierProfile[]>('suppliers')
 export const getBriefing = () => request<Briefing>('briefing')
 export const getOrderDraft = (supplierId: number) => request<OrderDraft>(`orders/${supplierId}/draft`)

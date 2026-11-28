@@ -1,11 +1,13 @@
 """Read side: stock balances, request views, morning briefing, supplier orders."""
+from datetime import timedelta
 from urllib.parse import quote
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import replies
-from .models import Customer, CustomerRequest, Inventory, Item, Supplier
+from .db import now
+from .models import Customer, CustomerRequest, Inventory, Item, StockMovement, Supplier
 
 
 def balances(db: Session, item_id: int) -> dict:
@@ -118,3 +120,28 @@ def supplier_directory(db: Session) -> list[dict]:
     return [{"id": supplier.id, "name": supplier.name, "whatsapp": supplier.whatsapp,
              "items": by_supplier.get(supplier.id, [])}
             for supplier in db.scalars(select(Supplier).order_by(Supplier.name)).all()]
+
+
+def insights(db: Session, days: int = 7) -> dict:
+    """Shop numbers for the last `days` days, all counted from records Munshi already keeps (no sales table)."""
+    since = now() - timedelta(days=days)
+    asked = [r for r in db.scalars(select(CustomerRequest).where(CustomerRequest.created_at >= since))
+             if r.status != "undone"]
+    views = [request_view(r) for r in asked]
+    called = [v for v in views if v["status"] == "called"]
+    top: dict[str, int] = {}
+    for v in views:
+        label = f"{v['item']} {v['size']}" if v["size"] else v["item"]
+        top[label] = top.get(label, 0) + v["count"]
+    moves = db.scalars(select(StockMovement).where(StockMovement.created_at >= since)).all()
+    return {
+        "days": days,
+        "turned_away_count": len(views),
+        "turned_away_value_inr": sum(v["value_inr"] or 0 for v in views),
+        "turned_away_unknown_count": sum(v["value_inr"] is None for v in views),
+        "called_back_count": len(called),
+        "called_back_value_inr": sum(v["value_inr"] or 0 for v in called),
+        "most_asked": [{"item": k, "count": c} for k, c in sorted(top.items(), key=lambda kv: -kv[1])[:3]],
+        "shortages": len({m.item_id for m in moves if m.reason == "shortage"}),
+        "deliveries": sum(m.reason == "receive" for m in moves),
+    }

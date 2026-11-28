@@ -175,7 +175,7 @@ def test_send_order_by_voice(db):
 
 def test_api_without_keys(db):
     client = TestClient(app)
-    assert client.get("/api/health").json() == {"ok": True, "keys": {"openai": False, "google_tts": False}}
+    assert client.get("/api/health").json() == {"ok": True, "keys": {"openai": False, "groq": False, "google_tts": False}}
     assert client.post("/api/sample-data").json() == {"loaded": False}  # idempotent
     assert client.post("/api/stt", content=b"x").status_code == 501
     assert client.post("/api/interpret", json={"text": "Anchor bolt 10 mm evlo irukku"}).status_code == 200

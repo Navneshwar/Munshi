@@ -60,7 +60,7 @@ def parse(db: Session, text: str, pending: bool) -> dict:
     customers = db.scalars(select(Customer.name)).all()
     suppliers = db.scalars(select(Supplier.name)).all()
     result = parser_rules.parse(text, pending, customers, suppliers)
-    if result["intent"] == "unknown" and os.environ.get("OPENAI_API_KEY"):
+    if result["intent"] == "unknown" and parser_llm.provider():
         return parser_llm.parse(text, pending, customers, suppliers) or result
     return result
 

@@ -46,6 +46,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
       {error && <p className="error-card" role="alert">{error} <button className="small-action" onClick={() => void refresh()}>Try again</button></p>}
       {health && <>
         <div className="data-row"><strong>OpenAI features</strong><span>{health.keys.openai ? 'API key is configured. Optional backend speech and language features may use it.' : 'API key is not set. The key-free parser and browser speech input remain available.'}</span></div>
+        <div className="data-row"><strong>Groq (free language model)</strong><span>{health.keys.groq ? 'Groq key is set. Sentences the rules miss are sent to Groq first.' : 'Not set. Sentences the rules miss use OpenAI if its key is set.'}</span></div>
         <div className="data-row"><strong>Google TTS key</strong><span>{health.keys.google_tts ? 'Key is configured. Spoken replies in this screen use voices available in your browser.' : 'Not configured. Browser speech remains available where supported.'}</span></div>
       </>}
     </section>

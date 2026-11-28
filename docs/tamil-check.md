@@ -32,9 +32,14 @@ Mark each row OK, or write the better wording in the last column; the backend wi
 | 22 | Briefing, money part | {n} rupees sales thirumbi varalaam. | ₹{n} of sales can be won back. | | |
 | 23 | Briefing, who to call | {names}-ku call pannunga. | Call {names}. | | |
 
+Already noticed: after every waiting customer has been handled, row 15 says "0 customer kaathirukkaanga".
+Please suggest a better line for zero (or the backend can leave that part out).
+
 ## Words Munshi listens for
 
 Please also check these are how an owner would really say it, and add common variants.
+Spelling variants are matched by sound ("theernthuchu" = "theernduchu"), so list different *words*, not
+different spellings.
 
 | Meaning | Words the parser knows | Missing variants? |
 |---|---|---|

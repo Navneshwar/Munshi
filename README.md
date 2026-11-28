@@ -16,9 +16,7 @@ docker compose up --build
 ```
 
 Open http://localhost:8080 in Chrome, tap **Settings**, then **Load sample shop**. Hold the mic button and speak.
-No API keys are needed. To try the optional OpenAI parser, copy `.env.example` to `.env` and fill in the key
-(Google TTS and Whisper keys are detected but not wired in this prototype).
-To start over with an empty shop: `docker compose down -v`.
+No API keys are needed. To start over with an empty shop: `docker compose down -v`.
 
 ## Try saying
 
@@ -28,13 +26,30 @@ To start over with an empty shop: `docker compose down -v`.
 | Godown-la irundhu anju box anchor bolt 10 mm showcase-ku eduthutu vaa | Reads the move back, saves after "sari" |
 | Mukkal inch CPVC elbow theernduchu | Marks the showcase empty, says what is left in the godown |
 | Anchor bolt 10 mm evlo irukku | Showcase, godown and total stock |
-| Innaikku enna order pannanum, then Ravi-ku anuppu | Briefing, then a WhatsApp order draft for Ravi |
+| Innaikku enna order pannanum, then Ravi-ku anuppu | Briefing with lost sales in rupees, then a WhatsApp order for Ravi |
+
+Tamil script works too: Chrome's Tamil speech writes most words in Tamil letters, and Munshi reads them.
+
+## Optional: smarter understanding
+
+Every sentence goes to the rule parser first. Only sentences it cannot settle go to a language model, and the
+model may only pick from the closest catalogue items. Without any of these, everything above still works.
+
+| Option | How | Cost |
+|---|---|---|
+| Groq (free tier) | `GROQ_API_KEY=...` in `.env` (key from console.groq.com) | free, rate limited |
+| OpenAI | `OPENAI_API_KEY=...` in `.env` | paid |
+| Local model, no key | `docker compose --profile local-ai up --build` | first run downloads ~4.5 GB (Ollama image 3.45 GB + model ~1 GB); ~3 s per sentence on a laptop CPU |
+
+To see what Munshi heard and understood for each sentence: `docker compose logs api | grep HEARD`.
+Stop the local model with `docker compose --profile local-ai down` (adding `-v` also deletes the model).
 
 ## How it works
 
 ```
-speech (Chrome Web Speech, ta-IN) -> normalise Tamil numbers and places -> rule parser (or LLM if a key is set)
-  -> fuzzy item match -> read back / "Edhu?" -> confirm -> one database transaction -> spoken reply
+speech (Chrome, ta-IN, top 3 guesses) -> Tamil script to English letters -> numbers, fractions, places
+  -> rule parser (spellings matched by sound) -> catalogue match -> optional model pick from the shortlist
+  -> read back / "Edhu?" -> confirm -> one database transaction -> spoken reply
 ```
 
 - `web/`: React + Vite + TypeScript, served by nginx on port 8080.

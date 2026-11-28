@@ -32,7 +32,7 @@ export default function Talk() {
     stopSpeaking()
   }, [])
 
-  function showSpeechResult(result: { text: string; error?: string }) {
+  function showSpeechResult(result: { text: string; alternatives?: string[]; error?: string }) {
     setRecording(false)
     if (result.error) {
       const failures = speechFailures + 1
@@ -42,7 +42,7 @@ export default function Talk() {
       return
     }
     setSpeechFailures(0)
-    void submit(result.text)
+    void submit(result.text, result.alternatives)
   }
 
   function startListening() {
@@ -81,13 +81,14 @@ export default function Talk() {
     }
   }
 
-  async function submit(value: string) {
+  async function submit(value: string, alternatives?: string[]) {
     const clean = value.trim()
     if (!clean) { setError('Please enter or say something first. Nothing was sent.'); return }
     if (busy.current) return
     busy.current = true; setTranscript(clean); setReply(null); setError(''); setLoading(true)
     try {
-      const result = await interpret(clean)
+      const result = alternatives?.length ? await interpret(clean, undefined, alternatives) : await interpret(clean)
+      if (result.heard) setTranscript(result.heard) // Chrome's guess that fit the shop; also re-sent after "Edhu?"
       setReply(result)
       if (result.saved_request_id) startUndoWindow()
       if (speaking && !result.proposal && !result.candidates) sayReply(result.reply_ta, result.reply_en)

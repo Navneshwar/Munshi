@@ -207,7 +207,7 @@ Team: the Tamil lines must be checked by a fluent speaker before the demo.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | `{ok, keys: {openai: bool, groq: bool, google_tts: bool}}` |
-| POST | `/interpret` | `{text}` -> `{reply_ta, reply_en, proposal?, candidates?, saved_request_id?}` |
+| POST | `/interpret` | `{text, item_id?, alternatives?}` -> `{reply_ta, reply_en, heard, proposal?, candidates?, saved_request_id?}` (alternatives = Chrome's other guesses; heard = the one used) |
 | POST | `/confirm` | `{proposal_id, idempotency_key}` -> result + new balances |
 | POST | `/cancel` | `{proposal_id}` |
 | POST | `/requests/{id}/undo` | Undo within 10 s |

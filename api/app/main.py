@@ -1,5 +1,6 @@
 import logging
 import os
+from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -36,6 +37,7 @@ def _bad_value(_, exc):
 class InterpretIn(BaseModel):
     text: str = Field(max_length=500)
     item_id: int | None = None  # set when the owner taps a candidate after "Edhu?"
+    alternatives: list[Annotated[str, Field(max_length=500)]] = Field(default=[], max_length=5)  # Chrome's other guesses
 
 
 class ConfirmIn(BaseModel):
@@ -65,7 +67,7 @@ def health():
 
 @api.post("/interpret")
 def interpret(body: InterpretIn, db: Session = Depends(get_db)):
-    return actions.interpret(db, body.text, body.item_id)
+    return actions.interpret(db, body.text, body.item_id, body.alternatives)
 
 
 @api.post("/confirm")

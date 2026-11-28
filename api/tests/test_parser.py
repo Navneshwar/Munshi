@@ -8,7 +8,10 @@ from app.parser_rules import parse
 
 CUSTOMERS = ["Murugan", "Senthil", "Karthik", "Pandi", "Arul"]
 SUPPLIERS = ["Ravi", "Selvam", "Kumar"]
-ROWS = list(csv.DictReader(open(Path(__file__).parent / "sentences.csv", encoding="utf-8")))
+# sentences.csv: the team's sentences. variants.csv: other spellings of them, as Chrome may write them,
+# plus sentences that must NOT trigger anything ("kaal inch" is 1/4, not "kaali" = empty).
+ROWS = [row for name in ("sentences.csv", "variants.csv")
+        for row in csv.DictReader(open(Path(__file__).parent / name, encoding="utf-8"))]
 
 
 @pytest.mark.parametrize("row", ROWS, ids=[r["text"] for r in ROWS])
@@ -66,3 +69,15 @@ def test_tamil_script_fields():
 
 def test_tamil_elbow_name_is_normalised():
     assert normalise("சிபிவிசி எல்போ") == "cpvc elbow"
+
+
+def test_sound_skeleton_merges_spellings():
+    from app.parser_rules import sound
+    assert sound("theernduchu") == sound("theernthuchu") == sound("thernduchu") == sound("theerndhuchu")
+    # "kaal" (1/4) sounds like "kaali" (empty), so "kaali" is only matched as an exact word.
+    assert parse("kaal inch tee evlo irukku")["intent"] == "ask_stock"
+
+
+def test_item_words_stay_out_of_triggers():
+    p = parse("Senthil fan belt kettaanga illa", customers=CUSTOMERS)
+    assert p["item"] == "fan belt"

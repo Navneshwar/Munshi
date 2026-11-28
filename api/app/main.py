@@ -1,3 +1,4 @@
+import logging
 import os
 
 import httpx
@@ -8,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from . import actions, briefing, replies, sample_data
 from .db import Base, engine, get_db
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")  # shows the "munshi" sentence log
 
 Base.metadata.create_all(engine)
 

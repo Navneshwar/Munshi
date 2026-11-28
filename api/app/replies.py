@@ -69,7 +69,8 @@ def key_missing() -> dict:
 
 def briefing_summary(low_count: int, waiting_count: int) -> dict:
     return _r(f"{low_count} item order pannanum. {waiting_count} customer kaathirukkaanga.",
-              f"{low_count} items to reorder. {waiting_count} customers waiting.")
+              f"{low_count} item{'' if low_count == 1 else 's'} to reorder. "
+              f"{waiting_count} customer{'' if waiting_count == 1 else 's'} waiting.")
 
 
 def order_ready(supplier: str) -> dict:
@@ -82,6 +83,14 @@ def nothing_to_order(supplier: str) -> dict:
 
 def no_pending() -> dict:
     return _r("Confirm panna edhuvum illa.", "Nothing waiting for confirmation.")
+
+
+def forgot(item: str) -> dict:
+    return _r(f"Seri, {item} note-a maranthutten.", f"OK, forgot the note about {item}.")
+
+
+def nothing_to_forget() -> dict:
+    return _r("Maraka edhuvum illa.", "Nothing recent to forget.")
 
 
 def not_supported_yet() -> dict:

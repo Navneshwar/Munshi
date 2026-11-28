@@ -1,0 +1,43 @@
+"""Nice-to-haves: "Idha maranthudu" (forget) and learning the owner's word after an "Edhu?" pick."""
+from sqlalchemy import select
+
+from app import actions
+from app.models import CustomerRequest, Item, ItemAlias, Proposal
+
+
+def ask(db, text, item_id=None):
+    return actions.interpret(db, text, item_id)
+
+
+def label_id(db, label):
+    return next(i.id for i in db.scalars(select(Item)) if i.label == label)
+
+
+def test_forget_undoes_the_last_request(db):
+    saved = ask(db, "Murugan truck air filter kettaaru, illa")["saved_request_id"]
+    out = ask(db, "Idha maranthudu")
+    assert out["reply_en"].startswith("OK, forgot")
+    assert db.get(CustomerRequest, saved).status == "undone"
+    assert ask(db, "Idha maranthudu")["reply_en"] == "Nothing recent to forget."
+
+
+def test_forget_cancels_a_pending_move(db):
+    proposal_id = ask(db, "Godown-la irundhu anju box anchor bolt 10 mm showcase-ku eduthutu vaa")["proposal"]["id"]
+    assert ask(db, "Idha maranthudu")["reply_ta"] == "Seri, vittudren."
+    assert db.get(Proposal, proposal_id).status == "cancelled"
+
+
+def test_edhu_pick_teaches_the_owners_word(db):
+    assert ask(db, "lorry filter evlo irukku")["reply_ta"] == "Edhu?"
+    oil = label_id(db, "Truck oil filter")
+    ask(db, "lorry filter evlo irukku", oil)
+    out = ask(db, "lorry filter evlo irukku")  # no question the second time
+    assert out["item"]["label"] == "Truck oil filter"
+
+
+def test_catalogue_words_are_never_learned(db):
+    # "bolt" is part of the name of all three anchor bolts: learning it would silently pick a size later.
+    ask(db, "bolt evlo irukku", label_id(db, "Anchor bolt 8 mm"))
+    ask(db, "anchor bolt evlo irukku", label_id(db, "Anchor bolt 8 mm"))
+    assert not db.scalar(select(ItemAlias).where(ItemAlias.alias.in_(["bolt", "anchor bolt"])))
+    assert ask(db, "bolt evlo irukku")["reply_ta"] == "Edhu?"

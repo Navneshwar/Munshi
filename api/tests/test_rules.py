@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app import actions, briefing, matcher
 from app.main import app
-from app.models import CustomerRequest, Item, StockMovement
+from app.models import Customer, CustomerRequest, Item, StockMovement
 
 
 def item(db, name, size=None):
@@ -181,3 +181,48 @@ def test_api_without_keys(db):
     assert client.post("/api/interpret", json={"text": "Anchor bolt 10 mm evlo irukku"}).status_code == 200
     assert client.post("/api/requests/9999/undo").status_code == 404
     assert len(client.get("/api/items", params={"q": "elbow"}).json()) == 3
+
+
+def test_customer_and_supplier_directories(db):
+    customer = db.scalar(select(Customer).where(Customer.name == "Murugan"))
+    air_filter = item(db, "Truck air filter")
+    db.add(CustomerRequest(customer_id=customer.id, item_id=air_filter.id, item_text=air_filter.label, count=2))
+    db.add(CustomerRequest(customer_id=customer.id, item_id=air_filter.id, item_text=air_filter.label, count=9,
+                           status="undone"))  # undone = never happened, so not in the history
+    db.commit()
+
+    client = TestClient(app)
+    customers = client.get("/api/customers").json()
+    murugan = next(row for row in customers if row["name"] == "Murugan")
+    assert murugan["phone"] == customer.phone
+    assert [(row["item"], row["count"]) for row in murugan["requests"]] == [("Truck air filter", 2)]
+
+    suppliers = client.get("/api/suppliers").json()
+    kumar = next(row for row in suppliers if row["name"] == "Kumar")
+    assert kumar["whatsapp"] and any(row["label"] == "Truck air filter" for row in kumar["items"])
+
+
+def test_insights_count_only_real_records(db):
+    murugan = db.scalar(select(Customer).where(Customer.name == "Murugan"))
+    filt = item(db, "Truck air filter")
+    db.add_all([CustomerRequest(customer_id=murugan.id, item_id=filt.id, item_text=filt.label, count=2, status="called"),
+                CustomerRequest(item_id=filt.id, item_text=filt.label, count=1),
+                CustomerRequest(item_id=filt.id, item_text=filt.label, count=5, status="undone"),
+                CustomerRequest(item_id=None, item_text="tractor seat", count=1)])
+    db.commit()
+    actions.receive(db, filt.id, 3, "godown")
+
+    data = TestClient(app).get("/api/insights").json()
+    price = filt.price_inr
+    assert data["turned_away_count"] == 3  # undone is left out
+    assert data["turned_away_value_inr"] == 3 * price
+    assert data["turned_away_unknown_count"] == 1  # unknown price is never guessed
+    assert (data["called_back_count"], data["called_back_value_inr"]) == (1, 2 * price)
+    assert data["most_asked"][0] == {"item": "Truck air filter", "count": 3}
+    assert data["deliveries"] == 1
+
+
+def test_briefing_english_uses_singular_for_one():
+    from app import replies
+    assert replies.briefing_summary(1, 1)["reply_en"] == "1 item to reorder. 1 customer waiting."
+    assert replies.briefing_summary(2, 0)["reply_en"] == "2 items to reorder. 0 customers waiting."

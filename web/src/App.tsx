@@ -4,12 +4,14 @@ import Today from './screens/Today'
 import Requests from './screens/Requests'
 import Stock from './screens/Stock'
 import Settings from './screens/Settings'
+import Business from './screens/Business'
 
 const tabs = [
   { name: 'Talk', icon: '◉', screen: <Talk /> },
   { name: 'Today', icon: '☼', screen: <Today /> },
   { name: 'Requests', icon: '♡', screen: <Requests /> },
   { name: 'Stock', icon: '▤', screen: <Stock /> },
+  { name: 'More', icon: '···', screen: <Business /> },
 ]
 
 export default function App() {

@@ -44,6 +44,6 @@ describe('Requests', () => {
     mocks.getRequests.mockReset().mockResolvedValueOnce([{ ...waiting, status: 'arrived', arrived_at: new Date().toISOString() }])
     render(<Requests />)
 
-    expect((await screen.findByRole('link', { name: 'Call customer' })).getAttribute('href')).toBe('tel:919800000001')
+    expect((await screen.findByRole('link', { name: 'Call customer' })).getAttribute('href')).toBe('tel:+919800000001')
   })
 })

@@ -94,6 +94,16 @@ def items(q: str = "", db: Session = Depends(get_db)):
     return actions.search_items(db, q)
 
 
+@api.get("/customers")
+def customers(db: Session = Depends(get_db)):
+    return briefing.customer_directory(db)
+
+
+@api.get("/suppliers")
+def suppliers(db: Session = Depends(get_db)):
+    return briefing.supplier_directory(db)
+
+
 @api.get("/briefing")
 def get_briefing(db: Session = Depends(get_db)):
     return briefing.get_briefing(db)

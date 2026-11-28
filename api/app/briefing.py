@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import replies
-from .models import CustomerRequest, Inventory, Item, Supplier
+from .models import Customer, CustomerRequest, Inventory, Item, Supplier
 
 
 def balances(db: Session, item_id: int) -> dict:
@@ -96,3 +96,25 @@ def order_draft(db: Session, supplier_id: int) -> dict | None:
     text = "\n".join([f"Vanakkam {supplier.name}, order:", *lines, "- Munshi"])
     return {"supplier": supplier.name, "text": text, "lines": group["lines"],
             "wa_link": f"https://wa.me/{supplier.whatsapp}?text={quote(text)}"}
+
+
+def customer_directory(db: Session) -> list[dict]:
+    requests: dict[int, list[dict]] = {}
+    rows = db.scalars(select(CustomerRequest).where(CustomerRequest.customer_id.is_not(None))
+                      .order_by(CustomerRequest.created_at.desc())).all()
+    for row in rows:
+        requests.setdefault(row.customer_id, []).append(request_view(row))
+    return [{"id": customer.id, "name": customer.name, "phone": customer.phone,
+             "requests": requests.get(customer.id, [])}
+            for customer in db.scalars(select(Customer).order_by(Customer.name)).all()]
+
+
+def supplier_directory(db: Session) -> list[dict]:
+    items = db.scalars(select(Item).order_by(Item.name, Item.id)).all()
+    by_supplier: dict[int, list[dict]] = {}
+    for item in items:
+        if item.supplier_id:
+            by_supplier.setdefault(item.supplier_id, []).append(item_view(db, item))
+    return [{"id": supplier.id, "name": supplier.name, "whatsapp": supplier.whatsapp,
+             "items": by_supplier.get(supplier.id, [])}
+            for supplier in db.scalars(select(Supplier).order_by(Supplier.name)).all()]

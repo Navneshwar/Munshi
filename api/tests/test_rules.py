@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app import actions, briefing, matcher
 from app.main import app
-from app.models import CustomerRequest, Item, StockMovement
+from app.models import Customer, CustomerRequest, Item, StockMovement
 
 
 def item(db, name, size=None):
@@ -181,3 +181,20 @@ def test_api_without_keys(db):
     assert client.post("/api/interpret", json={"text": "Anchor bolt 10 mm evlo irukku"}).status_code == 200
     assert client.post("/api/requests/9999/undo").status_code == 404
     assert len(client.get("/api/items", params={"q": "elbow"}).json()) == 3
+
+
+def test_customer_and_supplier_directories(db):
+    customer = db.scalar(select(Customer).where(Customer.name == "Murugan"))
+    air_filter = item(db, "Truck air filter")
+    db.add(CustomerRequest(customer_id=customer.id, item_id=air_filter.id, item_text=air_filter.label, count=2))
+    db.commit()
+
+    client = TestClient(app)
+    customers = client.get("/api/customers").json()
+    murugan = next(row for row in customers if row["name"] == "Murugan")
+    assert murugan["phone"] == customer.phone
+    assert [(row["item"], row["count"]) for row in murugan["requests"]] == [("Truck air filter", 2)]
+
+    suppliers = client.get("/api/suppliers").json()
+    kumar = next(row for row in suppliers if row["name"] == "Kumar")
+    assert kumar["whatsapp"] and any(row["label"] == "Truck air filter" for row in kumar["items"])

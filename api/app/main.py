@@ -51,7 +51,8 @@ class ReceiveIn(BaseModel):
 
 
 def _keys() -> dict:
-    return {"openai": bool(os.environ.get("OPENAI_API_KEY")), "google_tts": bool(os.environ.get("GOOGLE_TTS_API_KEY"))}
+    return {"openai": bool(os.environ.get("OPENAI_API_KEY")), "groq": bool(os.environ.get("GROQ_API_KEY")),
+            "google_tts": bool(os.environ.get("GOOGLE_TTS_API_KEY"))}
 
 
 @api.get("/health")

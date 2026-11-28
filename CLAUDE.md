@@ -50,7 +50,8 @@ Core promise: every "illa" at the counter becomes a sale the shop can win back.
   Optional = OpenAI Whisper via `/api/stt` when `OPENAI_API_KEY` is set.
 - **Understanding:** default = rule-based keyword parser (`api/app/parser_rules.py`), no key needed.
   The rule parser runs first and matches spelling variants by sound ("theernduchu" = "theernthuchu").
-  Optional = LLM parser, only for sentences the rules do not understand, when `OPENAI_API_KEY` is set.
+  Optional = LLM parser, only for sentences the rules do not understand: Groq (`GROQ_API_KEY`, free tier)
+  if set, else OpenAI (`OPENAI_API_KEY`).
   Both return the same JSON shape. If the LLM call fails, the rule answer stands.
 - **Voice replies:** default = browser `speechSynthesis` (Tamil voice if available, else en-IN).
   Optional = Google Cloud TTS when `GOOGLE_TTS_API_KEY` is set.
@@ -205,7 +206,7 @@ Team: the Tamil lines must be checked by a fluent speaker before the demo.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | `{ok, keys: {openai: bool, google_tts: bool}}` |
+| GET | `/health` | `{ok, keys: {openai: bool, groq: bool, google_tts: bool}}` |
 | POST | `/interpret` | `{text}` -> `{reply_ta, reply_en, proposal?, candidates?, saved_request_id?}` |
 | POST | `/confirm` | `{proposal_id, idempotency_key}` -> result + new balances |
 | POST | `/cancel` | `{proposal_id}` |

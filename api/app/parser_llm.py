@@ -1,4 +1,5 @@
-"""Optional LLM parser (needs OPENAI_API_KEY). Returns the same JSON as parser_rules, or None on any failure."""
+"""Optional LLM parser (needs GROQ_API_KEY or OPENAI_API_KEY). Returns the same JSON as parser_rules,
+or None on any failure."""
 import json
 import os
 
@@ -17,16 +18,33 @@ from/to: "godown" or "showcase" (store = godown, munnadi = showcase).
 customer/supplier: only a name from the given lists. Any value not clearly said must be null. Never guess."""
 
 
+# Both speak the same chat-completions format. First key that is set wins: Groq has a free tier.
+# (key variable, address, model variable, default model). Change the model in .env if one is retired.
+PROVIDERS = [
+    ("GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "GROQ_MODEL", "llama-3.3-70b-versatile"),
+    ("OPENAI_API_KEY", "https://api.openai.com/v1/chat/completions", "OPENAI_MODEL", "gpt-4o-mini"),
+]
+
+
+def provider() -> tuple[str, str, str] | None:
+    """(key, address, model) of the first provider whose key is set, else None."""
+    for key_var, url, model_var, default_model in PROVIDERS:
+        if key := os.environ.get(key_var):
+            return key, url, os.environ.get(model_var, default_model)
+    return None
+
+
 def parse(text: str, pending: bool, customers: list[str], suppliers: list[str]) -> dict | None:
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
+    chosen = provider()
+    if not chosen:
         return None
+    key, url, model = chosen
     try:
         r = httpx.post(
-            "https://api.openai.com/v1/chat/completions",
+            url,
             headers={"Authorization": f"Bearer {key}"},
             json={
-                "model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+                "model": model,
                 "temperature": 0,
                 "response_format": {"type": "json_object"},
                 "messages": [

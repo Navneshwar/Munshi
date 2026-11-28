@@ -20,7 +20,7 @@ export type ReceiveResult = {
   balances: { showcase: number; godown: number; total: number }
   callbacks: (RequestItem & Reply)[]
 }
-export type Health = { ok: boolean; keys: { openai: boolean; google_tts: boolean } }
+export type Health = { ok: boolean; keys: { openai: boolean; groq: boolean; google_tts: boolean } }
 export type CustomerProfile = { id: number; name: string; phone: string | null; requests: RequestItem[] }
 export type Insights = { days: number; turned_away_count: number; turned_away_value_inr: number; turned_away_unknown_count: number; called_back_count: number; called_back_value_inr: number; most_asked: { item: string; count: number }[]; shortages: number; deliveries: number }
 export type SupplierProfile = { id: number; name: string; whatsapp: string; items: StockItem[] }

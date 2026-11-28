@@ -85,5 +85,13 @@ def no_pending() -> dict:
     return _r("Confirm panna edhuvum illa.", "Nothing waiting for confirmation.")
 
 
+def forgot(item: str) -> dict:
+    return _r(f"Seri, {item} note-a maranthutten.", f"OK, forgot the note about {item}.")
+
+
+def nothing_to_forget() -> dict:
+    return _r("Maraka edhuvum illa.", "Nothing recent to forget.")
+
+
 def not_supported_yet() -> dict:
     return _r("Idhu innum ready illa.", "This is not ready yet.")

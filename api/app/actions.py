@@ -10,11 +10,12 @@ from sqlalchemy.orm import Session
 from . import briefing, matcher, parser_llm, parser_rules, replies
 from .briefing import balances, request_view
 from .db import now
-from .models import Customer, CustomerRequest, Inventory, Item, Operation, Proposal, StockMovement, Supplier
+from .models import Customer, CustomerRequest, Inventory, Item, ItemAlias, Operation, Proposal, StockMovement, Supplier
 
 LOCATIONS = ("showcase", "godown")
 PROPOSAL_TTL = timedelta(minutes=10)
 UNDO_WINDOW = timedelta(seconds=10)
+FORGET_WINDOW = timedelta(minutes=10)
 BIG_QTY = 50
 FOLLOW_UP_TTL = timedelta(minutes=2)
 ITEM_INTENTS = ("refused", "move", "shortage", "ask_stock")
@@ -120,7 +121,9 @@ def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None)
         return briefing.get_briefing(db)
     if intent == "send_order":
         return _send_order(db, p["supplier"]) or _ask(p, replies.did_not_hear())
-    if intent in ("add_item", "forget"):
+    if intent == "forget":
+        return cancel(db, pending.id) if pending else forget_last_request(db)
+    if intent == "add_item":
         return replies.not_supported_yet()
     if intent not in ITEM_INTENTS:
         return replies.did_not_hear()
@@ -150,6 +153,7 @@ def _resolve_item(db: Session, p: dict, item_id: int | None) -> tuple[Item | Non
         item = db.get(Item, item_id)
         if item is None:
             raise NotFound("item not found")
+        _learn_alias(db, item, p["item"], p["size"])
         return item, None
     status, item, candidates = matcher.match(db, p["item"], p["size"])
     if status == "auto":
@@ -157,6 +161,19 @@ def _resolve_item(db: Session, p: dict, item_id: int | None) -> tuple[Item | Non
     if status == "choose":
         return None, {**replies.which_one(), "candidates": [{"item_id": c.id, "label": c.label} for c in candidates]}
     return None, replies.not_in_catalogue()
+
+
+def _learn_alias(db: Session, item: Item, phrase: str | None, size: str | None) -> None:
+    """After an "Edhu?" pick, remember the owner's own word so the next time needs no question."""
+    phrase = (phrase or "").lower().strip()
+    # Only words of the owner's own ("lorry filter"), never plain catalogue words ("bolt") or sizes:
+    # those would silently pick one size the next time.
+    if not phrase or size or set(phrase.split()) <= set(item.name.lower().split()):
+        return
+    if db.scalar(select(ItemAlias).where(ItemAlias.alias == phrase)) or             db.scalar(select(Item).where(func.lower(Item.name) == phrase)):
+        return
+    db.add(ItemAlias(item_id=item.id, alias=phrase))
+    db.commit()
 
 
 def _save_request(db: Session, p: dict, item: Item | None) -> dict:
@@ -283,6 +300,19 @@ def undo_request(db: Session, request_id: int) -> dict:
     r.status = "undone"
     db.commit()
     return request_view(r)
+
+
+def forget_last_request(db: Session) -> dict:
+    """"Idha maranthudu": undo the latest waiting request from the last few minutes.
+    shortcut: requests only; saved stock moves are not reversed, add that if owners ask for it."""
+    r = db.scalars(select(CustomerRequest)
+                   .where(CustomerRequest.status == "waiting", CustomerRequest.created_at >= now() - FORGET_WINDOW)
+                   .order_by(CustomerRequest.created_at.desc(), CustomerRequest.id.desc())).first()
+    if r is None:
+        return replies.nothing_to_forget()
+    r.status = "undone"
+    db.commit()
+    return {**replies.forgot(r.item_text), "undone_request_id": r.id}
 
 
 def mark_called(db: Session, request_id: int) -> dict:

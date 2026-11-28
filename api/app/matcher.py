@@ -20,6 +20,9 @@ def match(db: Session, text: str, size: str | None = None) -> tuple[str, Item | 
         items = [i for i in items if _size_key(i.size) == _size_key(size)]
 
     query = text.lower()
+    exact = [i for i in items if query in (i.name.lower(), *(a.alias for a in i.aliases))]
+    if len(exact) == 1:
+        return "auto", exact[0], []  # e.g. an alias learned after an "Edhu?" pick
     scored = sorted(
         ((max(fuzz.token_set_ratio(query, c) for c in [i.name.lower(), *[a.alias for a in i.aliases]]), i) for i in items),
         key=lambda pair: pair[0],

@@ -5,6 +5,9 @@ services:
       - "8000" # reached by web via /api; no host port, so it never clashes
     environment:
       DATABASE_URL: sqlite:////data/munshi.db
+      # Used only when started with --profile local-ai; otherwise the API finds nothing there and uses the rules.
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
     env_file:
       - path: .env
         required: false # app must start with no keys at all
@@ -17,5 +20,25 @@ services:
     depends_on:
       - api
 
+  # Optional local AI model, no key: `docker compose --profile local-ai up --build`.
+  # Plain `docker compose up` does not start or download any of this.
+  ollama:
+    image: ollama/ollama:0.9.6
+    profiles: [local-ai]
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h # keep the model loaded so answers stay fast after the first one
+    volumes:
+      - ollama-models:/root/.ollama
+  ollama-pull: # downloads the model once (kept in the ollama-models volume), then exits
+    image: ollama/ollama:0.9.6
+    profiles: [local-ai]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["sh", "-c", "sleep 3 && ollama pull ${OLLAMA_MODEL:-qwen2.5:1.5b}"]
+    depends_on:
+      - ollama
+    restart: on-failure
+
 volumes:
   munshi-data:
+  ollama-models:

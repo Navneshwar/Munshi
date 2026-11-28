@@ -4,6 +4,7 @@ import os
 import uuid
 from datetime import timedelta
 
+from rapidfuzz import fuzz
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session
 from . import briefing, matcher, parser_llm, parser_rules, replies
 from .briefing import balances, request_view
 from .db import now
+from .normalise import normalise
 from .models import Customer, CustomerRequest, Inventory, Item, ItemAlias, Operation, Proposal, StockMovement, Supplier
 
 log = logging.getLogger("munshi")
@@ -212,7 +214,7 @@ def _resolve_item(db: Session, p: dict, item_id: int | None, heard: str = "") ->
         # Optional, with a key: the LLM may pick one item from the closest few (never anything else).
         nearby = matcher.shortlist(db, p["item"], p["size"])
         picked = parser_llm.pick_item(heard or p["item"], nearby) if nearby else None
-        if picked:
+        if picked and _told_apart(heard or p["item"], picked, nearby):
             return picked, None
     if status == "choose":
         return None, {**replies.which_one(), "candidates": [{"item_id": c.id, "label": c.label} for c in candidates]}
@@ -231,6 +233,24 @@ def _learn_alias(db: Session, item: Item, phrase: str | None, size: str | None) 
         return
     db.add(ItemAlias(item_id=item.id, alias=phrase))
     db.commit()
+
+
+def _told_apart(heard: str, picked: Item, nearby: list[Item]) -> bool:
+    """Accept the LLM's pick only if the sentence has a word that tells it apart from every other nearby item.
+    "hand belt 838" has 38 (A38, not A42); "fan belt" has nothing, so Munshi asks "Edhu?" instead of guessing.
+    The same keeps a size that was not said from being picked."""
+    said = normalise(heard).lower().split()
+    digits = "".join(c for c in normalise(heard) if c.isdigit())
+
+    def was_said(word: str) -> bool:
+        code_digits = "".join(c for c in word if c.isdigit())
+        if code_digits and len(code_digits) >= 2 and code_digits in digits:
+            return True  # "838" heard for "A38"
+        return any(w == word or (len(word) >= 4 and fuzz.ratio(w, word) >= 75) for w in said)
+
+    mine = set(picked.label.lower().split())
+    return all(any(was_said(w) for w in mine - set(other.label.lower().split()))
+               for other in nearby if other.id != picked.id)
 
 
 def _save_request(db: Session, p: dict, item: Item | None) -> dict:

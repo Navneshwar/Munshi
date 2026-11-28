@@ -73,3 +73,14 @@ def test_pick_item_rejects_ids_not_on_the_shortlist(db, monkeypatch):
     assert parser_llm.pick_item("anything", items) is None
     monkeypatch.setattr(parser_llm, "_chat", lambda system, payload: {"item_id": items[1].id})
     assert parser_llm.pick_item("anything", items) == items[1]
+
+
+# Found with the local model on 28 Nov: it picked Fan belt A38 for "fan belt evlo irukku".
+def test_llm_guess_without_a_telling_word_is_refused(db, monkeypatch):
+    fake_llm(monkeypatch, lambda items: next(i for i in items if i.label == "Fan belt A38"))
+    assert actions.interpret(db, "fan belt evlo irukku")["reply_ta"] == "Edhu?"  # A38 or A42 was never said
+
+
+def test_llm_never_picks_a_size_that_was_not_said(db, monkeypatch):
+    fake_llm(monkeypatch, lambda items: next(i for i in items if i.label == "CPVC elbow 1 inch"))
+    assert actions.interpret(db, "CPVC elbow evlo irukku")["reply_ta"] == "Edhu?"

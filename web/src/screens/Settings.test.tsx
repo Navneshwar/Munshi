@@ -8,7 +8,7 @@ vi.mock('../api', () => ({ getHealth: mocks.getHealth, loadSampleData: mocks.loa
 
 describe('Settings', () => {
   beforeEach(() => {
-    mocks.getHealth.mockReset().mockResolvedValue({ ok: true, keys: { openai: false, groq: true, google_tts: false } })
+    mocks.getHealth.mockReset().mockResolvedValue({ ok: true, keys: { openai: false, groq: true, local_ai: true, google_tts: false } })
     mocks.loadSampleData.mockReset().mockResolvedValue({ loaded: true, items: 29 })
   })
 
@@ -16,6 +16,7 @@ describe('Settings', () => {
     render(<Settings onBack={() => {}} />)
     expect(await screen.findByText(/API key is not set/)).toBeTruthy()
     expect(screen.getByText(/Groq key is set/)).toBeTruthy()
+    expect(screen.getByText(/Local model is ready/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Load sample shop' }))
 
     await waitFor(() => expect(mocks.loadSampleData).toHaveBeenCalledOnce())

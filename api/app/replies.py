@@ -67,10 +67,18 @@ def key_missing() -> dict:
     return _r("Indha feature-ku key set pannala.", "Key not set for this feature.")
 
 
-def briefing_summary(low_count: int, waiting_count: int) -> dict:
-    return _r(f"{low_count} item order pannanum. {waiting_count} customer kaathirukkaanga.",
-              f"{low_count} item{'' if low_count == 1 else 's'} to reorder. "
-              f"{waiting_count} customer{'' if waiting_count == 1 else 's'} waiting.")
+def briefing_summary(low_count: int, waiting_count: int, value_inr: int = 0, callers: list[str] = ()) -> dict:
+    """value_inr: known value of turned-away requests. callers: names of customers whose item has arrived."""
+    ta = f"{low_count} item order pannanum. {waiting_count} customer kaathirukkaanga."
+    en = (f"{low_count} item{'' if low_count == 1 else 's'} to reorder. "
+          f"{waiting_count} customer{'' if waiting_count == 1 else 's'} waiting.")
+    if value_inr:
+        ta += f" {value_inr} rupees sales thirumbi varalaam."
+        en += f" ₹{value_inr} of sales can be won back."
+    if callers:
+        ta += f" {', '.join(callers)}-ku call pannunga."
+        en += f" Call {', '.join(callers)}."
+    return _r(ta, en)
 
 
 def order_ready(supplier: str) -> dict:

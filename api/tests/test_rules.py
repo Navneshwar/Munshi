@@ -226,3 +226,25 @@ def test_briefing_english_uses_singular_for_one():
     from app import replies
     assert replies.briefing_summary(1, 1)["reply_en"] == "1 item to reorder. 1 customer waiting."
     assert replies.briefing_summary(2, 0)["reply_en"] == "2 items to reorder. 0 customers waiting."
+
+
+def test_briefing_speaks_lost_value_and_who_to_call(db):
+    air = item(db, "Truck air filter")
+    murugan = db.scalar(select(Customer).where(Customer.name == "Murugan"))
+    actions.interpret(db, "Senthil truck air filter kettaaru illa")
+    actions.interpret(db, "Truck oil filter kettaanga illa")
+    actions.interpret(db, "tractor seat kettaanga illa")  # not in catalogue: value unknown, never guessed
+    db.add(CustomerRequest(customer_id=murugan.id, item_id=air.id, item_text=air.label, count=1, status="arrived"))
+    db.commit()
+
+    b = briefing.get_briefing(db)
+    value = air.price_inr + item(db, "Truck oil filter").price_inr
+    assert f"{value} rupees sales thirumbi varalaam." in b["reply_ta"]
+    assert f"₹{value} of sales can be won back." in b["reply_en"]
+    assert b["reply_ta"].endswith("Murugan-ku call pannunga.")
+    assert b["reply_en"].endswith("Call Murugan.")
+
+
+def test_briefing_stays_short_when_nothing_is_lost(db):
+    b = briefing.get_briefing(db)
+    assert "rupees" not in b["reply_ta"] and "call" not in b["reply_ta"]

@@ -83,10 +83,11 @@ def test_fragment_without_a_question_is_not_heard(db):
 
 
 def test_no_cancels_an_open_question(db):
-    assert "thaan irukku" in ask(db, "Godown-la irundhu aimbadhu box anchor bolt 10 mm showcase-ku eduthutu vaa")["reply_ta"]
-    out = ask(db, "venaam")
-    assert out["reply_ta"] == "Seri, vittudren." and "proposal" not in out
-    assert ask(db, "anju box")["reply_ta"].startswith("Sariya kekkala")  # the question is gone
+    for no in ("venaam", "venaam pa", "vendaam anna"):  # polite filler words must not count as an answer
+        assert "thaan irukku" in ask(db, "Godown-la irundhu aimbadhu box anchor bolt 10 mm showcase-ku eduthutu vaa")["reply_ta"]
+        out = ask(db, no)
+        assert out["reply_ta"] == "Seri, vittudren." and "proposal" not in out, no
+        assert ask(db, "anju box")["reply_ta"].startswith("Sariya kekkala")  # the question is gone
 
 
 def test_thappu_with_a_number_still_answers_the_question(db):

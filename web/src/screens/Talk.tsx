@@ -11,7 +11,7 @@ export default function Talk() {
   const [text, setText] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [speaking, setSpeaking] = useState(false)
+  const [speaking, setSpeaking] = useState(() => 'speechSynthesis' in window) // voice first: replies are spoken unless turned off
   const [speakingNow, setSpeakingNow] = useState(false)
   const [undoBusy, setUndoBusy] = useState(false)
   const [undoUntil, setUndoUntil] = useState(0)
@@ -123,7 +123,7 @@ export default function Talk() {
         {reply.candidates?.map(candidate => <button className="candidate" key={candidate.item_id} disabled={loading} onClick={() => void chooseCandidate(candidate.item_id)}>{candidate.label}</button>)}
       </>}
     </div>
-    {typing && <form className="type-form" onSubmit={event => { event.preventDefault(); void submit(text); setTyping(false) }}><label htmlFor="typed-message">Type what happened</label><div><input id="typed-message" autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="e.g. 5 box anchor bolt move" /><button type="submit" disabled={loading || !text.trim()}>Send</button></div></form>}
+    {typing && <form className="type-form" onSubmit={event => { event.preventDefault(); void submit(text); setText(''); setTyping(false) }}><label htmlFor="typed-message">Type what happened</label><div><input id="typed-message" autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="e.g. 5 box anchor bolt move" /><button type="submit" disabled={loading || !text.trim()}>Send</button></div></form>}
     <div className="talk-controls"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label="Hold to speak" aria-pressed={recording} disabled={loading} onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); startListening() }} onPointerUp={() => recognition.current?.stop()} onPointerCancel={() => recognition.current?.stop()} onKeyDown={event => { if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) { event.preventDefault(); startListening() } }} onKeyUp={event => { if (event.key === ' ' || event.key === 'Enter') recognition.current?.stop() }}><MicIcon /></button><p>{recording ? 'Listening… release to finish' : 'Hold to speak'}</p><button className="type-link" onClick={() => setTyping(value => !value)}>{typing ? 'Close typing' : 'Type instead'}</button></div>
   </section>
 

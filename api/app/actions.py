@@ -166,11 +166,12 @@ def _resolve_item(db: Session, p: dict, item_id: int | None) -> tuple[Item | Non
 def _learn_alias(db: Session, item: Item, phrase: str | None, size: str | None) -> None:
     """After an "Edhu?" pick, remember the owner's own word so the next time needs no question."""
     phrase = (phrase or "").lower().strip()
-    # Only words of the owner's own ("lorry filter"), never plain catalogue words ("bolt") or sizes:
-    # those would silently pick one size the next time.
-    if not phrase or size or set(phrase.split()) <= set(item.name.lower().split()):
+    # Only a short phrase of the owner's own ("lorry filter"). Never a whole sentence, plain catalogue
+    # words ("bolt") or sizes: those would silently pick one size the next time.
+    if not phrase or size or len(phrase.split()) > 3 or set(phrase.split()) <= set(item.name.lower().split()):
         return
-    if db.scalar(select(ItemAlias).where(ItemAlias.alias == phrase)) or             db.scalar(select(Item).where(func.lower(Item.name) == phrase)):
+    if db.scalar(select(ItemAlias).where(ItemAlias.alias == phrase)) or \
+            db.scalar(select(Item).where(func.lower(Item.name) == phrase)):
         return
     db.add(ItemAlias(item_id=item.id, alias=phrase))
     db.commit()

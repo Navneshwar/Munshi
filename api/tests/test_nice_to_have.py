@@ -41,3 +41,10 @@ def test_catalogue_words_are_never_learned(db):
     ask(db, "anchor bolt evlo irukku", label_id(db, "Anchor bolt 8 mm"))
     assert not db.scalar(select(ItemAlias).where(ItemAlias.alias.in_(["bolt", "anchor bolt"])))
     assert ask(db, "bolt evlo irukku")["reply_ta"] == "Edhu?"
+
+
+def test_long_sentences_are_never_learned(db):
+    # Two messages run together must not become a "word" for an item.
+    junk = "Murugan truck air filter kettaaru, illaIdha maranthuduGodown-la irundhu anju box anchor bolt showcase-ku eduthutu vaa"
+    ask(db, junk, label_id(db, "Anchor bolt 10 mm"))
+    assert db.scalar(select(ItemAlias).where(ItemAlias.alias.contains("maranthudu"))) is None

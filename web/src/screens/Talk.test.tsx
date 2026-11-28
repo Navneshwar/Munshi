@@ -27,6 +27,37 @@ describe('Talk follow-up input', () => {
     expect(await screen.findByText('Showcase 2, godown 8.')).toBeTruthy()
   })
 
+  it('clears the typed box after sending', async () => {
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Idha maranthudu' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('Showcase 2, godown 8.')
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+
+    expect((screen.getByLabelText('Type what happened') as HTMLInputElement).value).toBe('')
+  })
+
+  it('speaks replies by default when the browser can speak', async () => {
+    const speak = vi.fn((utterance: { onend?: () => void }) => utterance.onend?.())
+    Object.assign(window, {
+      speechSynthesis: { speak, cancel: vi.fn(), getVoices: () => [] },
+      SpeechSynthesisUtterance: class { text: string; constructor(text: string) { this.text = text } },
+    })
+    try {
+      render(<Talk />)
+      fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+      fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'anchor bolt evlo irukku' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+      expect(await screen.findByRole('button', { name: '🔊 Voice on' })).toBeTruthy()
+      expect(speak).toHaveBeenCalledTimes(1)
+    } finally {
+      Reflect.deleteProperty(window, 'speechSynthesis')
+      Reflect.deleteProperty(window, 'SpeechSynthesisUtterance')
+    }
+  })
+
   it('keeps empty input from being sent', () => {
     render(<Talk />)
     fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))

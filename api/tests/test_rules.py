@@ -271,3 +271,14 @@ def test_llm_failure_keeps_the_rule_answer(db, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
     monkeypatch.setattr(actions.parser_llm, "parse", lambda *a: None)  # LLM down
     assert actions.parse(db, "pathu mm bolt nilamai sollu", False)["intent"] == "unknown"
+
+
+def test_every_sentence_is_logged_with_what_was_understood(db, caplog):
+    caplog.set_level("INFO", logger="munshi")
+    actions.interpret(db, "Mukkal inch CPVC elbow theernduchu")
+    actions.interpret(db, "hmm")
+    lines = [r.getMessage() for r in caplog.records if r.name == "munshi"]
+    assert len(lines) == 2
+    assert "Mukkal inch CPVC elbow theernduchu" in lines[0] and "intent=shortage" in lines[0]
+    assert "size=3/4 inch" in lines[0] and "Noted." in lines[0]
+    assert "'hmm'" in lines[1] and "didn't hear" in lines[1]

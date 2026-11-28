@@ -1,4 +1,5 @@
 """Business rules and transactions. Routes and React never change stock directly."""
+import logging
 import os
 import uuid
 from datetime import timedelta
@@ -12,6 +13,7 @@ from .briefing import balances, request_view
 from .db import now
 from .models import Customer, CustomerRequest, Inventory, Item, ItemAlias, Operation, Proposal, StockMovement, Supplier
 
+log = logging.getLogger("munshi")
 LOCATIONS = ("showcase", "godown")
 PROPOSAL_TTL = timedelta(minutes=10)
 UNDO_WINDOW = timedelta(seconds=10)
@@ -69,21 +71,36 @@ def parse(db: Session, text: str, pending: bool) -> dict:
 
 def interpret(db: Session, text: str, item_id: int | None = None) -> dict:
     """item_id is sent when the owner taps a candidate after "Edhu?"."""
-    text = (text or "").strip()
+    out, understood = _interpret(db, (text or "").strip(), item_id)
+    _log_sentence(text, understood, out)
+    return out
+
+
+def _log_sentence(text: str, understood: dict | None, out: dict) -> None:
+    """One line per sentence in `docker compose logs api`: what was heard, understood and replied.
+    Used to find parser mistakes from real speech. Stays on this machine."""
+    fields = " ".join(f"{k}={v}" for k, v in (understood or {}).items() if v is not None)
+    picked = (out.get("proposal") or {}).get("item_label") or (out.get("item") or {}).get("label")
+    choices = [c["label"] for c in out.get("candidates", [])]
+    log.info("HEARD %r | %s | %s%s -> %s", text, fields or "intent=unknown",
+             f"item={picked} " if picked else "", f"choices={choices} " if choices else "", out.get("reply_en"))
+
+
+def _interpret(db: Session, text: str, item_id: int | None) -> tuple[dict, dict | None]:
     pending = _pending(db)
     question = _open_question()
     # One word is fine for "sari" or for answering Munshi's question; otherwise under 2 words = did not hear.
     if len(text.split()) < (1 if pending or question else 2):
-        return {"intent": "unknown", **replies.did_not_hear()}  # the question stays open for a retry
+        return {"intent": "unknown", **replies.did_not_hear()}, None  # the question stays open for a retry
     p = parse(db, text, pending is not None or question is not None)
     _question.clear()
     if p["intent"] == "no" and question and not pending:
         if not any(p[k] for k in ("qty", "size", "from", "to")):  # "pa", "anna" are not answers
-            return {"intent": "no", **replies.cancelled()}  # bare "venaam": drop Munshi's question
+            return {"intent": "no", **replies.cancelled()}, p  # bare "venaam": drop Munshi's question
         p = {**p, "intent": "unknown"}  # "thappu, moonu box": the new value answers the question
     if p["intent"] == "unknown" and question:
         p = _answer(db, question, p)
-    return {"intent": p["intent"], **_handle(db, p, pending, item_id)}
+    return {"intent": p["intent"], **_handle(db, p, pending, item_id)}, p
 
 
 def _ask(p: dict, reply: dict) -> dict:

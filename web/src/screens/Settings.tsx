@@ -1,0 +1,58 @@
+import { useEffect, useState } from 'react'
+import { getHealth, loadSampleData, type Health } from '../api'
+import { speechRecognitionSupported } from '../voice/stt'
+
+export default function Settings({ onBack }: { onBack: () => void }) {
+  const [health, setHealth] = useState<Health | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [savingSample, setSavingSample] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  async function refresh() {
+    setLoading(true)
+    setError('')
+    try { setHealth(await getHealth()) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not check service status.') }
+    finally { setLoading(false) }
+  }
+
+  useEffect(() => { void refresh() }, [])
+
+  async function loadSample() {
+    setSavingSample(true)
+    setError('')
+    setMessage('')
+    try {
+      const result = await loadSampleData()
+      setMessage(result.loaded ? `Sample shop loaded with ${result.items ?? 'the available'} items.` : 'Sample shop is already loaded.')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not load the sample shop.')
+    } finally { setSavingSample(false) }
+  }
+
+  const ttsAvailable = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window
+
+  return <section className="data-screen settings-screen">
+    <div className="screen-heading"><div><span className="eyebrow">PREFERENCES & STATUS</span><h2>Settings</h2></div><button className="refresh" onClick={onBack}>Back to shop</button></div>
+
+    <section className="data-section"><h3>Voice on this device</h3>
+      <div className="data-row"><strong>Speech input</strong><span>{speechRecognitionSupported() ? 'Browser speech recognition is available. Tamil is tried first, with English as a fallback.' : 'Browser speech recognition is unavailable. Use Type instead.'}</span></div>
+      <div className="data-row"><strong>Spoken replies</strong><span>{ttsAvailable ? 'Browser speech is available. A Tamil voice is used when the device provides one; otherwise Munshi uses an English voice.' : 'Browser speech is unavailable. Munshi will show written replies instead.'}</span></div>
+    </section>
+
+    <section className="data-section"><h3>Optional services</h3>
+      {loading && <p className="status-card">Checking service status…</p>}
+      {error && <p className="error-card" role="alert">{error} <button className="small-action" onClick={() => void refresh()}>Try again</button></p>}
+      {health && <>
+        <div className="data-row"><strong>OpenAI features</strong><span>{health.keys.openai ? 'API key is configured. Optional backend speech and language features may use it.' : 'API key is not set. The key-free parser and browser speech input remain available.'}</span></div>
+        <div className="data-row"><strong>Google TTS key</strong><span>{health.keys.google_tts ? 'Key is configured. Spoken replies in this screen use voices available in your browser.' : 'Not configured. Browser speech remains available where supported.'}</span></div>
+      </>}
+    </section>
+
+    <section className="data-section"><h3>Demo shop</h3><p className="settings-description">Load the fictional sample catalogue and stock when the database is empty. Existing shop data is kept when the sample shop is already loaded.</p>
+      <button className="primary-action" disabled={savingSample} onClick={() => void loadSample()}>{savingSample ? 'Loading sample shop…' : 'Load sample shop'}</button>
+      {message && <p className="success-card" role="status">{message}</p>}
+    </section>
+  </section>
+}

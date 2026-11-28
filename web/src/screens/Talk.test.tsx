@@ -1,0 +1,75 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import Talk from './Talk'
+
+const mocks = vi.hoisted(() => ({ interpret: vi.fn() }))
+
+vi.mock('../api', () => ({
+  interpret: mocks.interpret,
+  cancel: vi.fn(),
+  confirm: vi.fn(),
+  undoRequest: vi.fn(),
+}))
+
+describe('Talk follow-up input', () => {
+  beforeEach(() => {
+    mocks.interpret.mockReset()
+    mocks.interpret.mockResolvedValue({ reply_ta: 'Showcase-la 2, godown-la 8.', reply_en: 'Showcase 2, godown 8.' })
+  })
+
+  it('sends a one-word answer to the backend', async () => {
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: '8mm' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    await waitFor(() => expect(mocks.interpret).toHaveBeenCalledWith('8mm'))
+    expect(await screen.findByText('Showcase 2, godown 8.')).toBeTruthy()
+  })
+
+  it('keeps empty input from being sent', () => {
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+
+    expect(screen.getByRole('button', { name: 'Send' }).hasAttribute('disabled')).toBe(true)
+    expect(mocks.interpret).not.toHaveBeenCalled()
+  })
+
+  it('shows backend errors and clears the loading state', async () => {
+    mocks.interpret.mockRejectedValueOnce(new Error('Service unavailable'))
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Anchor bolt evlo irukku' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Service unavailable')
+  })
+
+  it('starts the request undo countdown from the response time', async () => {
+    const time = vi.spyOn(Date, 'now').mockReturnValueOnce(0).mockReturnValue(100000)
+    mocks.interpret.mockResolvedValueOnce({ reply_ta: 'Noted.', reply_en: 'Request saved.', saved_request_id: 1 })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Truck air filter illa' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findByRole('button', { name: 'Undo (10s)' })).toBeTruthy()
+    time.mockRestore()
+  })
+
+  it('shows Undo when choosing an item saves a refused request', async () => {
+    const time = vi.spyOn(Date, 'now').mockReturnValueOnce(0).mockReturnValue(100000)
+    mocks.interpret
+      .mockResolvedValueOnce({ reply_ta: 'Edhu?', reply_en: 'Which one?', candidates: [{ item_id: 7, label: 'Truck oil filter' }] })
+      .mockResolvedValueOnce({ reply_ta: 'Noted.', reply_en: 'Request saved.', saved_request_id: 1 })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Customer asked for truck oil filter but illa' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Truck oil filter' }))
+
+    expect(await screen.findByRole('button', { name: 'Undo (10s)' })).toBeTruthy()
+    expect(mocks.interpret).toHaveBeenLastCalledWith('Customer asked for truck oil filter but illa', 7)
+    time.mockRestore()
+  })
+})

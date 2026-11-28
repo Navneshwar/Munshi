@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from app.normalise import find_locations
+from app.normalise import find_locations, normalise
 from app.parser_rules import parse
 
 CUSTOMERS = ["Murugan", "Senthil", "Karthik", "Pandi", "Arul"]
@@ -62,3 +62,7 @@ def test_tamil_script_fields():
     p = parse("முருகன் ட்ரக் ஏர் ஃபில்டர் கேட்டாரு இல்லை", customers=CUSTOMERS)
     assert (p["customer"], p["item"]) == ("Murugan", "truck air filter")
     assert parse("ரவிக்கு அனுப்பு", suppliers=SUPPLIERS)["supplier"] == "Ravi"
+
+
+def test_tamil_elbow_name_is_normalised():
+    assert normalise("சிபிவிசி எல்போ") == "cpvc elbow"

@@ -246,10 +246,11 @@ def _told_apart(heard: str, picked: Item, nearby: list[Item]) -> bool:
         code_digits = "".join(c for c in word if c.isdigit())
         if code_digits and len(code_digits) >= 2 and code_digits in digits:
             return True  # "838" heard for "A38"
-        return any(w == word or (len(word) >= 4 and fuzz.ratio(w, word) >= 75) for w in said)
+        return any(w == word or (len(word) >= 4 and fuzz.ratio(w, word) >= 80) for w in said)  # belt/bolt = 75
 
-    mine = set(picked.label.lower().split())
-    return all(any(was_said(w) for w in mine - set(other.label.lower().split()))
+    # name, not label: a spoken size already narrows the shortlist; a quantity ("12 box") must not pass as 12 mm.
+    mine = set(picked.name.lower().split())
+    return all(any(was_said(w) for w in mine - set(other.name.lower().split()))
                for other in nearby if other.id != picked.id)
 
 

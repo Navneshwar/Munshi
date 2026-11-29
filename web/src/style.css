@@ -74,6 +74,9 @@ button:disabled { opacity: .6; cursor: wait; }
 .metric strong { display:block; font-size:22px; margin-top:6px; }
 .data-section { margin:24px 0; }
 .data-section h3 { font-size:22px; margin:0 0 10px; }
+.stock-screen > .data-section:not(:last-child) { display:flex; flex-direction:column; }
+.stock-screen .settings-description { min-height:52px; }
+.stock-screen .receive-form { flex:1; align-content:start; }
 .data-row { display:flex; flex-direction:column; gap:5px; background:#fff; border:1px solid #e2e4dc; border-radius:14px; padding:14px 16px; margin:8px 0; font-size:18px; }
 .data-row span { color:#59675e; font-size:18px; }
 .small-action { align-self:flex-start; margin-top:6px; }
@@ -227,6 +230,7 @@ button:disabled { opacity: .6; cursor: wait; }
   .talk-open .talk-overlay { top:158px; right:auto; bottom:0; left:0; width:50%; border-right:1px solid #164b38; }
   .talk-open .talk-overlay .conversation { max-width:900px; }
   .talk-open .data-screen { padding:22px; }
+  .talk-open .stock-screen { grid-template-columns:1fr; }
   .talk-open .dashboard-sales { grid-template-columns:1fr; gap:12px; }
   .talk-open .dashboard-tabs button { justify-content:center; flex-direction:column; padding:8px; text-align:center; font-size:16px; }
   .talk-open .billing-screen { display:block; }

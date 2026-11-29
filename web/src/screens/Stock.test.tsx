@@ -61,4 +61,12 @@ describe('Stock receiving', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Invalid quantity')
     expect(screen.getAllByRole('option', { name: 'Truck air filter' }).length).toBeGreaterThan(0)
   })
+
+  it('explains both stock actions beside their aligned forms', async () => {
+    render(<Stock />)
+    expect(await screen.findByText(/Add arriving stock at a location/)).toBeTruthy()
+    expect(screen.getByText('Move stock between the showcase and godown.')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Receive stock' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Move between locations' })).toBeTruthy()
+  })
 })

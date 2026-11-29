@@ -8,11 +8,16 @@ vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof impo
 describe('Home dashboard', () => {
   beforeEach(() => {
     mocks.getBriefing.mockReset().mockResolvedValue({
-      reply_ta: '', reply_en: '', low_stock: [], turned_away: [], turned_away_value_inr: 0,
-      turned_away_unknown_count: 0, callbacks: [], reorder: [], sales_today_inr: 8450,
+      reply_ta: '', reply_en: '', low_stock: [], turned_away: [{ id: 2, customer: 'Murugan', customer_phone: null, item_id: 12, item: 'CPVC pipe', size: null, count: 1, value_inr: 160, status: 'waiting', created_at: '2026-11-30T10:00:00', arrived_at: null, called_at: null }], turned_away_value_inr: 0,
+      turned_away_unknown_count: 0, callbacks: [{ id: 3, customer: 'Ravi', customer_phone: '9876543210', item_id: 13, item: 'Teflon tape', size: null, count: 2, value_inr: 20, status: 'arrived', created_at: '2026-11-30T10:00:00', arrived_at: '2026-11-30T10:01:00', called_at: null, reply_ta: '', reply_en: '' }], reorder: [], sales_today_inr: 8450,
       sales_yesterday_inr: 7000, sales_change_percent: 21,
       sales_last_7_days: [{ date: '2026-11-30', sales_inr: 8450 }],
-      recent_activity: [{ type: 'bill', description: 'Billed 2 × CPVC pipe', created_at: '2026-11-30T10:00:00', total_inr: 320 }],
+      recent_activity: [
+        { type: 'bill', description: 'Billed 2 × CPVC pipe', created_at: '2026-11-30T10:00:00', total_inr: 320 },
+        { type: 'bill', description: 'Billed 1 × Teflon tape', created_at: '2026-11-30T10:01:00', total_inr: 10 },
+        { type: 'receive', description: 'Received 4 × Anchor bolt', created_at: '2026-11-30T10:02:00' },
+        { type: 'move', description: 'Moved 2 × Engine oil', created_at: '2026-11-30T10:03:00' },
+      ],
     })
     mocks.getInventoryAttention.mockReset().mockResolvedValue([{ id: 1, name: 'CPVC pipe', size: null, label: 'CPVC pipe', unit: 'pcs', price_inr: 160, reorder_level: 3, supplier: null, showcase: 1, godown: 0, total: 1, low: true, showcase_restock: false, supplier_reorder: true, showcase_restock_qty: 0, supplier_reorder_qty: 5, recommended_action: 'reorder_from_supplier' }])
     mocks.onNavigate.mockReset(); mocks.onTalk.mockReset()
@@ -34,5 +39,20 @@ describe('Home dashboard', () => {
     render(<Dashboard onNavigate={mocks.onNavigate} onTalk={mocks.onTalk} />)
     expect((await screen.findByRole('alert')).textContent).toContain('Service unavailable')
     await waitFor(() => expect(mocks.getBriefing).toHaveBeenCalledOnce())
+  })
+
+  it('uses equal follow-up tabs and reveals longer lists on demand', async () => {
+    render(<Dashboard onNavigate={mocks.onNavigate} onTalk={mocks.onTalk} />)
+    expect(await screen.findByRole('tab', { name: /Stock actions/ })).toBeTruthy()
+    expect(screen.getAllByRole('tab')).toHaveLength(3)
+    expect(screen.getByText('Reorder 5 from supplier')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'View more (1)' }))
+    expect(await screen.findByText('Billed 1 × Teflon tape')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('tab', { name: /Waiting customers/ }))
+    expect(await screen.findByRole('heading', { name: 'Customer requests' })).toBeTruthy()
+    expect(screen.getByText('Murugan · CPVC pipe')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: /Callbacks/ }))
+    expect(await screen.findByText('Ravi · Teflon tape')).toBeTruthy()
   })
 })

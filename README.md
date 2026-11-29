@@ -1,0 +1,187 @@
+# Munshi
+
+Munshi is a voice-first stock and customer-request assistant for small hardware and truck spare-parts shops. A shop owner can speak in Tamil, English or Tanglish to record stock movements, shortages and customer requests the shop could not fulfil. Munshi also provides a daily stock briefing, supplier-wise WhatsApp order drafts and customer callback reminders.
+
+The default application is designed to run without API keys.
+
+## Core capabilities
+
+- Record turned-away customer requests, with a short Undo window.
+- Propose stock movements between the showcase and godown; read back and confirm before writing.
+- Record shortages and answer stock-balance questions.
+- Match spoken item names and aliases against the shop catalogue.
+- Ask the owner to choose when the item or model is ambiguous.
+- Show low-stock items, waiting requests and callback reminders.
+- Prepare supplier-specific WhatsApp click-to-chat drafts.
+- Receive stock and move waiting requests to `arrived` when the item becomes available.
+
+## Technology
+
+| Layer | Implementation |
+|---|---|
+| Frontend | React, TypeScript, Vite, Tailwind CSS |
+| Web server | Nginx |
+| Backend | Python 3.12, FastAPI |
+| ORM / persistence | SQLAlchemy and SQLite |
+| Default speech input | Browser Web Speech API (`ta-IN`; `en-IN` fallback when Tamil is unsupported) |
+| Language processing | Tamil/Tanglish normalization and rule-based parser |
+| Catalogue matching | RapidFuzz |
+| Optional language model | Groq, OpenAI or local Ollama |
+| Spoken replies | Browser Speech Synthesis |
+| Supplier order handoff | WhatsApp click-to-chat URL |
+
+## Architecture and developer documentation
+
+- [System architecture and end-to-end flow](docs/architecture.md)
+- [Voice pipeline](docs/features/voice-pipeline.md)
+- [Parser and normalization](docs/features/parser-and-normalization.md)
+- [Catalogue matching](docs/features/catalogue-matching.md)
+- [Inventory and stock operations](docs/features/inventory-and-stock.md)
+- [Customer requests and callbacks](docs/features/customer-requests-and-callbacks.md)
+- [Briefing and WhatsApp orders](docs/features/briefing-and-whatsapp-orders.md)
+- [Optional AI providers and local model](docs/features/optional-ai.md)
+- [Screen and frontend flow](docs/features/frontend-screens.md)
+- [Database schema](docs/development/database-schema.md)
+- [API reference](docs/development/api-reference.md)
+- [Docker and local setup](docs/development/docker-and-setup.md)
+- [Testing](docs/development/testing.md)
+- [Coding conventions and safe changes](docs/development/coding-conventions.md)
+- [Architecture diagrams](docs/diagrams/README.md)
+
+## Prerequisites
+
+- Docker Desktop (Windows/macOS) or Docker Engine with the Docker Compose plugin (Linux).
+- Docker engine must be running before executing Compose commands.
+- Chrome is recommended for the browser speech-recognition experience.
+- Microphone access for voice input. Typed input remains available.
+
+## Run with Docker Compose
+
+From a terminal:
+
+```bash
+git clone https://github.com/Navneshwar/Munshi.git
+cd Munshi
+docker compose up --build
+```
+
+Wait for both services to start, then open:
+
+```text
+http://localhost:8080
+```
+
+No `.env` file or API keys are required for the default application.
+
+### First-time sample-shop setup
+
+1. Open **Settings** in the application.
+2. Select **Load sample shop**.
+3. Return to **Talk**.
+4. Allow microphone access in Chrome.
+5. Hold the microphone button to speak, or select **Type instead**.
+
+The sample loader is idempotent. If supplier data already exists, it reports that the sample shop is already loaded rather than inserting it again. The sample names, phone numbers and catalogue values are fictional.
+
+### Try the core flow
+
+| Say / do | Expected result |
+|---|---|
+| `Murugan truck air filter kettaaru, illa` | Records a turned-away request; offers Undo for 10 seconds |
+| `Godown-la irundhu anju box anchor bolt 10 mm showcase-ku eduthutu vaa` | Reads back a proposed movement; confirm with `Sari` |
+| `Mukkal inch CPVC elbow theernduchu` | Sets showcase stock to zero and reports godown stock |
+| `Anchor bolt 10 mm evlo irukku` | Reports showcase, godown and total |
+| `Innaikku enna order pannanum` | Shows low-stock items, waiting requests and callback information |
+| `Ravi-ku anuppu` | Prepares a WhatsApp order draft for Ravi; the owner sends it |
+| **Stock → Receive stock** | Receiving an item that had zero total stock can trigger waiting customer requests to become arrived |
+
+For the full ordered demo, see [docs/demo-script.md](docs/demo-script.md) in the handoff documentation.
+
+## Optional language-model enhancement
+
+The rule-based parser is the default and runs without a key. Optional language models are consulted only when the rule parser returns `unknown`; they do not bypass catalogue validation or stock confirmation.
+
+### Cloud providers
+
+Create a local `.env` file from `.env.example` and set one of the supported keys:
+
+```bash
+cp .env.example .env
+```
+
+- `GROQ_API_KEY` takes precedence over OpenAI.
+- `OPENAI_API_KEY` is used when Groq is not configured.
+- Do not commit `.env`.
+
+### Local model (no API key)
+
+The repository includes an optional Ollama Compose profile:
+
+```bash
+docker compose --profile local-ai up --build
+```
+
+The profile starts Ollama and a one-shot model-pull service for `qwen2.5:1.5b` by default. The model and Ollama data are persisted in a separate Docker volume. The first run downloads the model and can take time and disk space.
+
+To stop the optional profile:
+
+```bash
+docker compose --profile local-ai down
+```
+
+The current application does **not** provide an in-app model download popup or download-progress interface. Settings reports whether the local model is ready and displays the Compose command. The default no-key rule-parser experience remains available without starting the profile.
+
+## Logs and troubleshooting
+
+```bash
+docker compose ps
+docker compose logs -f api
+docker compose logs -f web
+```
+
+The API logs a `HEARD` line containing the transcript, parsed fields, selected item/candidates and reply. Use this to investigate speech/parser mismatches:
+
+```bash
+docker compose logs api | grep HEARD
+```
+
+If the browser cannot use speech recognition, check microphone permissions and use **Type instead**.
+
+## Reset local sample data
+
+**Destructive:** this removes the application data volume.
+
+```bash
+docker compose down -v
+docker compose up --build
+```
+
+Then load the sample shop again from Settings.
+
+## Tests
+
+Backend:
+
+```bash
+cd api
+pip install -r requirements.txt
+pytest
+```
+
+Frontend:
+
+```bash
+cd web
+npm ci
+npm test
+```
+
+## Scope and current limitations
+
+- The backend has an optional `/api/stt` Whisper endpoint when `OPENAI_API_KEY` is configured, but the current Talk screen uses browser Web Speech API rather than calling that endpoint.
+- Browser Speech Synthesis is the current spoken-reply implementation. A Google TTS key is exposed in configuration/status, but Google TTS is not wired into the current frontend voice path.
+- `add_item` is recognized by the parser but the action currently returns a not-supported-yet reply.
+- Munshi tracks turned-away request values using catalogue prices; it does not record actual sales, bills or GST transactions.
+- Login, multi-shop hosting, offline synchronization, billing/GST and demand forecasting are outside the current prototype scope.
+
+All sample shop names, people and phone numbers are fictional.

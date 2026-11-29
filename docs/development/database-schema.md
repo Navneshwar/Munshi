@@ -15,6 +15,10 @@ The SQLAlchemy models are defined in `api/app/models.py`. The database is SQLite
 | `customer_requests` | Turned-away demand and callback lifecycle | `item_id`, `item_text`, `customer_id`, `count`, `status`, timestamps |
 | `proposals` | Pending stock-operation proposals | `action` JSON, `status`, `created_at`, `expires_at` |
 | `operations` | Idempotent operation result | `idempotency_key`, `proposal_id`, `result` JSON |
+| `bills` | Draft/completed bill header | Optional customer, unique idempotency key, status, total and timestamps |
+| `bill_lines` | Immutable bill line snapshot | Product reference plus saved name, size, unit, quantity, unit price and amount |
+| `customer_request_history` | Request status transitions | Request FK, previous/new status and timestamp |
+| `shop_settings` | Single-shop settings | Shop name, phone, address, language and units JSON |
 
 ## Relationships and constraints
 
@@ -26,6 +30,8 @@ The SQLAlchemy models are defined in `api/app/models.py`. The database is SQLite
 - `proposals` are referenced by `operations`.
 - Inventory uses a check constraint `qty >= 0`.
 - `operations.idempotency_key` is the primary key.
+- Bill creation keys are unique. Bill line snapshots preserve historical labels and prices.
+- New tables are additive. Startup `create_all` creates missing tables and does not alter or drop existing tables.
 
 ## Important business semantics
 
@@ -33,9 +39,14 @@ The SQLAlchemy models are defined in `api/app/models.py`. The database is SQLite
 - Total stock is derived; it is not stored as a separate inventory column.
 - Request statuses are `waiting`, `arrived`, `called`, `undone`.
 - Proposal statuses include `awaiting_confirmation`, `committed`, `cancelled`.
-- Movement reasons used in code include `move`, `shortage`, `receive`, `adjust`.
+- Movement reasons used in code include `move`, `shortage`, `receive`, `adjust`, and `sale`.
 - Prices are nullable. A missing price must remain unknown.
+- Bills require known prices and sufficient showcase stock at completion; completed bill deductions and stock movement rows are written in the same database transaction.
 - Timestamps are generated as UTC and stored as naive datetimes for SQLite compatibility.
+
+## Upgrade compatibility
+
+The current schema change adds only four tables and does not rename or alter existing columns. SQLAlchemy `create_all` is sufficient for this additive change because it creates missing tables; it is not used as a column migration mechanism. The backend test suite creates the existing table set first, inserts a customer record, applies `create_all`, and checks that the record remains and the new tables exist.
 
 ## Persistence configuration
 

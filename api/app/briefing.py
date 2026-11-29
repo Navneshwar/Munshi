@@ -1,5 +1,5 @@
 """Read side: stock balances, request views, morning briefing, supplier orders."""
-from datetime import timedelta
+from datetime import timedelta, timezone
 from urllib.parse import quote
 
 from sqlalchemy import select
@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from . import replies
 from .db import now
-from .models import Customer, CustomerRequest, Inventory, Item, StockMovement, Supplier
+from .models import Bill, Customer, CustomerRequest, Inventory, Item, StockMovement, Supplier
 
 
 def balances(db: Session, item_id: int) -> dict:
@@ -42,7 +42,8 @@ def item_view(db: Session, item: Item) -> dict:
     b = balances(db, item.id)
     return {
         "id": item.id, "name": item.name, "size": item.size, "label": item.label, "unit": item.unit,
-        "price_inr": item.price_inr, "reorder_level": item.reorder_level,
+        "brand": item.brand, "price_inr": item.price_inr, "reorder_level": item.reorder_level,
+        "supplier_id": item.supplier_id, "aliases": [alias.alias for alias in item.aliases],
         "supplier": item.supplier.name if item.supplier else None,
         **b, "low": b["total"] <= item.reorder_level,
     }
@@ -82,6 +83,37 @@ def get_briefing(db: Session) -> dict:
                                                          r.item.label if r.item else r.item_text)}
                  for r in _requests(db, "arrived")]
     known = [r["value_inr"] for r in waiting if r["value_inr"] is not None]
+    # India has no daylight-saving changes; a fixed offset avoids requiring OS tzdata in the slim API image.
+    india_tz = timezone(timedelta(hours=5, minutes=30))
+    local_today = now().replace(tzinfo=timezone.utc).astimezone(india_tz).date()
+    daily_sales = {local_today - timedelta(days=offset): 0 for offset in range(6, -1, -1)}
+    completed = db.scalars(select(Bill).where(Bill.status == "completed")).all()
+    for bill in completed:
+        if bill.completed_at:
+            local_date = bill.completed_at.replace(tzinfo=timezone.utc).astimezone(india_tz).date()
+            if local_date in daily_sales:
+                daily_sales[local_date] += bill.total_inr
+    today_sales = daily_sales[local_today]
+    yesterday_sales = daily_sales.get(local_today - timedelta(days=1), 0)
+    change = round((today_sales - yesterday_sales) * 100 / yesterday_sales) if yesterday_sales else None
+    recent_bills = db.scalars(select(Bill).where(Bill.status == "completed")
+                              .order_by(Bill.completed_at.desc(), Bill.id.desc()).limit(5)).all()
+    recent_movements = db.scalars(select(StockMovement)
+                                  .order_by(StockMovement.created_at.desc(), StockMovement.id.desc()).limit(5)).all()
+    recent_activity = [
+        {"type": "bill", "bill_id": bill.id,
+         "description": "Billed " + ", ".join(f"{line.qty} × {line.item_name}" for line in bill.lines),
+         "total_inr": bill.total_inr, "created_at": bill.completed_at.isoformat()}
+        for bill in recent_bills if bill.completed_at
+    ]
+    recent_activity.extend(
+        {"type": movement.reason, "item_id": movement.item_id,
+         "description": f"{movement.reason.title()} {movement.qty} × {db.get(Item, movement.item_id).label}",
+         "qty": movement.qty, "from": movement.from_location, "to": movement.to_location,
+         "created_at": movement.created_at.isoformat()}
+        for movement in recent_movements
+    )
+    recent_activity.sort(key=lambda event: event["created_at"], reverse=True)
     return {
         **replies.briefing_summary(len(low), len(waiting), sum(known), _callers(callbacks)),
         "low_stock": low,
@@ -90,6 +122,13 @@ def get_briefing(db: Session) -> dict:
         "turned_away_unknown_count": len(waiting) - len(known),
         "callbacks": callbacks,
         "reorder": reorder_by_supplier(db),
+        "sales_today_inr": today_sales,
+        "sales_yesterday_inr": yesterday_sales,
+        "sales_change_percent": change,
+        "sales_last_7_days": [{"date": date.isoformat(), "sales_inr": amount} for date, amount in daily_sales.items()],
+        "recent_bills": [{"id": bill.id, "total_inr": bill.total_inr, "customer": bill.customer.name if bill.customer else None,
+                          "completed_at": bill.completed_at.isoformat() if bill.completed_at else None} for bill in recent_bills],
+        "recent_activity": recent_activity[:10],
     }
 
 

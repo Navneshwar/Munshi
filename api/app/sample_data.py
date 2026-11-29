@@ -1,8 +1,10 @@
 """Sample hardware + truck-parts shop. All names and numbers are fictional."""
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import Customer, Inventory, Item, ItemAlias, Supplier
+from .db import now
+from .models import (Bill, BillLine, Customer, CustomerRequest, CustomerRequestHistory, Inventory,
+                     Item, ItemAlias, Operation, Proposal, ShopSettings, StockMovement, Supplier)
 
 SUPPLIERS = {"Ravi": "919000000001", "Selvam": "919000000002", "Kumar": "919000000003"}
 
@@ -44,19 +46,71 @@ ITEMS = [
 ]
 
 
-def load(db: Session) -> dict:
-    """Idempotent: does nothing if a shop is already loaded."""
-    if db.scalar(select(Supplier.id).limit(1)) is not None:
-        return {"loaded": False}
+def load(db: Session, include_requests: bool = True) -> dict:
+    """Load demo records only into a database with no shop data; never merge into a real shop."""
+    existing_shop = any(db.scalar(select(model).limit(1)) is not None for model in
+                        (Supplier, Customer, Item, ItemAlias, Inventory, StockMovement, CustomerRequest,
+                         Proposal, Operation, Bill, BillLine, ShopSettings))
+    if existing_shop:
+        return {"status": "already_loaded", "loaded": False, "counts": _counts(db)}
+    try:
+        return _load_empty(db, include_requests)
+    except Exception:
+        db.rollback()
+        return {"status": "failed", "loaded": False, "detail": "Sample Store could not be loaded.",
+                "counts": _counts(db)}
+
+
+def _load_empty(db: Session, include_requests: bool) -> dict:
     suppliers = {name: Supplier(name=name, whatsapp=num) for name, num in SUPPLIERS.items()}
     db.add_all(suppliers.values())
+    db.add(ShopSettings(id=1, shop_name="Munshi Auto Spares", phone="+91 98765 43210",
+                        address="Coimbatore, Tamil Nadu", language="Tamil",
+                        units={"quantity": "pcs", "currency": "INR"}))
     db.add_all(Customer(name=n, phone=p) for n, p in CUSTOMERS)
+    db.flush()
+    customers = {c.name: c for c in db.scalars(select(Customer)).all()}
+    items_by_label: dict[str, Item] = {}
     for name, size, unit, price, reorder, sup, showcase, godown, aliases in ITEMS:
         item = Item(name=name, size=size, unit=unit, price_inr=price, reorder_level=reorder,
                     supplier=suppliers[sup], aliases=[ItemAlias(alias=a) for a in aliases])
         db.add(item)
         db.flush()
+        items_by_label[item.label] = item
         db.add_all([Inventory(item_id=item.id, location="showcase", qty=showcase),
                     Inventory(item_id=item.id, location="godown", qty=godown)])
+    # A spread of waiting, arrived and called requests makes the request and callback views useful on first load.
+    samples = [
+        ("Murugan", "Fan belt A42", 1, "waiting"),
+        ("Senthil", "Truck air filter", 1, "arrived"),
+        ("Arul", "CPVC elbow 3/4 inch", 2, "called"),
+        ("Karthik", "GI clamp 1 inch", 1, "waiting"),
+    ]
+    requests = []
+    for customer_name, label, qty, status in (samples if include_requests else []):
+        product = items_by_label[label]
+        request = CustomerRequest(customer_id=customers[customer_name].id, item_id=product.id,
+                                  item_text=product.label, count=qty, status=status,
+                                  arrived_at=now() if status in ("arrived", "called") else None,
+                                  called_at=now() if status == "called" else None)
+        db.add(request)
+        requests.append((request, status))
+    db.flush()
+    for request, status in requests:
+        db.add(CustomerRequestHistory(request_id=request.id, from_status=None, to_status="waiting"))
+        if status != "waiting":
+            db.add(CustomerRequestHistory(request_id=request.id, from_status="waiting", to_status="arrived"))
+        if status == "called":
+            db.add(CustomerRequestHistory(request_id=request.id, from_status="arrived", to_status="called"))
     db.commit()
-    return {"loaded": True, "items": len(ITEMS)}
+    return {"status": "loaded", "loaded": True, "counts": _counts(db)}
+
+
+def _counts(db: Session) -> dict:
+    return {
+        "items": db.scalar(select(func.count()).select_from(Item)) or 0,
+        "aliases": db.scalar(select(func.count()).select_from(ItemAlias)) or 0,
+        "customers": db.scalar(select(func.count()).select_from(Customer)) or 0,
+        "suppliers": db.scalar(select(func.count()).select_from(Supplier)) or 0,
+        "requests": db.scalar(select(func.count()).select_from(CustomerRequest)) or 0,
+    }

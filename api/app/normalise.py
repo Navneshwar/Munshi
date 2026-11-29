@@ -25,6 +25,8 @@ TAMIL = {
     # refused
     "கேட்டாரு": "kettaaru", "கேட்டார்": "kettaar", "கேட்டாங்க": "kettaanga",
     "கேக்குறாங்க": "kekkuraanga", "கேக்கறாங்க": "kekkuraanga", "இல்லை": "illai", "இல்ல": "illa",
+    "விற்றேன்": "vithen", "விற்றோம்": "vithom", "விற்றது": "vithathu",
+    "வாடிக்கையாளர்": "customer", "சப்ளையர்": "supplier", "புது": "pudhu",
     # move
     "எடுத்துட்டு வா": "eduthutu vaa", "எடுத்துட்டு வாங்க": "eduthutu vaa",
     "கொண்டு வா": "kondu vaa", "கொண்டு வாங்க": "kondu vaa",
@@ -37,7 +39,7 @@ TAMIL = {
     # briefing / send_order
     "இன்னைக்கு": "innaikku", "என்ன": "enna", "ஆர்டர்": "order", "பண்ணணும்": "pannanum",
     "அனுப்பு": "anuppu", "அனுப்புங்க": "anuppu",
-    # add_item / yes / no / forget
+    # add_item / sale / contacts / yes / no / forget
     "புது ஐட்டம்": "pudhu item", "ஆட் பண்ணு": "add pannu",
     "சரி": "sari", "சரியா": "sariya", "ஆமா": "aama", "ஓகே": "ok",
     "வேணாம்": "venaam", "வேண்டாம்": "vendam", "தப்பு": "thappu", "மறந்துடு": "maranthudu",

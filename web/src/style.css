@@ -229,6 +229,7 @@ button:disabled { opacity: .6; cursor: wait; }
 @media (min-width:900px) {
   .talk-open .screen-content { width:50%; margin-left:50%; flex:1 1 50%; }
   .talk-open .talk-overlay { top:158px; right:auto; bottom:0; left:0; width:50%; border-right:1px solid #164b38; }
+  .talk-open .people-add { left:auto; right:24px; transform:none; }
   .talk-open .talk-overlay .conversation { max-width:900px; }
   .talk-open .data-screen { padding:22px; }
   .talk-open .stock-screen { grid-template-columns:1fr; }

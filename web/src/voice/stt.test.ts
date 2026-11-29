@@ -41,6 +41,7 @@ describe('browser speech recognition', () => {
     expect(recognitions[1].lang).toBe('en-IN')
     recognitions[1].onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: '8mm' } }] })
     time.mockReturnValue(1200)
+    speech.stop()
     recognitions[1].onend?.()
 
     expect(onResult).toHaveBeenCalledOnce()
@@ -51,12 +52,14 @@ describe('browser speech recognition', () => {
     Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: RecordingRecognition })
     const onResult = vi.fn()
     const time = vi.spyOn(Date, 'now').mockReturnValue(0)
-    createSpeechRecognition(onResult).start()
+    const speech = createSpeechRecognition(onResult)
+    speech.start()
 
     expect((recognitions[0] as MockRecognition & { maxAlternatives?: number }).maxAlternatives).toBe(3)
     const result = { isFinal: true, length: 3, 0: { transcript: 'hand belt 838' }, 1: { transcript: 'fan belt a38' }, 2: { transcript: 'hand belt 838' } }
     recognitions[0].onresult?.({ resultIndex: 0, results: [result] })
     time.mockReturnValue(1500)
+    speech.stop()
     recognitions[0].onend?.()
 
     expect(onResult).toHaveBeenCalledWith({ text: 'hand belt 838', alternatives: ['fan belt a38'] })
@@ -68,6 +71,7 @@ describe('browser speech recognition', () => {
     const onInterim = vi.fn()
     const speech = createSpeechRecognition(onResult, onInterim)
     speech.start()
+    expect(recognitions[0].continuous).toBe(true)
     const interim = { isFinal: false, 0: { transcript: 'anchor bolt' } }
     recognitions[0].onresult?.({ resultIndex: 0, results: [interim] })
 
@@ -83,10 +87,31 @@ describe('browser speech recognition', () => {
     const speech = createSpeechRecognition(onResult)
     speech.start()
     time.mockReturnValue(500)
+    speech.stop()
     recognitions[0].onend?.()
     recognitions[0].onend?.()
 
     expect(onResult).toHaveBeenCalledOnce()
     expect(onResult).toHaveBeenCalledWith({ text: '', error: 'Please speak for at least one second.' })
+  })
+
+  it('keeps listening through silence until the owner stops the recording', () => {
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: RecordingRecognition })
+    const onResult = vi.fn()
+    const time = vi.spyOn(Date, 'now').mockReturnValue(0)
+    const speech = createSpeechRecognition(onResult)
+    speech.start()
+    recognitions[0].onerror?.({ error: 'no-speech' })
+    recognitions[0].onend?.()
+
+    expect(onResult).not.toHaveBeenCalled()
+    expect(recognitions).toHaveLength(2)
+    expect(recognitions[1].start).toHaveBeenCalledOnce()
+
+    recognitions[1].onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'anchor bolt' } }] })
+    time.mockReturnValue(1500)
+    speech.stop()
+    recognitions[1].onend?.()
+    expect(onResult).toHaveBeenCalledWith({ text: 'anchor bolt' })
   })
 })

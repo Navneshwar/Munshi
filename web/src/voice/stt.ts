@@ -39,19 +39,22 @@ export function createSpeechRecognition(onResult: (result: SpeechResult) => void
   let transcript = ''
   let alternatives: string[] = []
   let finished = false
+  let listening = false
+  let language: 'ta-IN' | 'en-IN' = 'ta-IN'
 
   function finish(result: SpeechResult) {
     if (finished) return
     finished = true
+    listening = false
     onResult(result)
   }
 
-  function create(language: 'ta-IN' | 'en-IN') {
+  function create() {
     const instance = new Constructor()
     recognition = instance
     instance.lang = language
     instance.interimResults = true
-    instance.continuous = false
+    instance.continuous = true
     instance.maxAlternatives = 3 // Chrome's other guesses; the backend keeps the one that fits the shop
     instance.onresult = event => {
       if (finished || recognition !== instance) return
@@ -68,19 +71,24 @@ export function createSpeechRecognition(onResult: (result: SpeechResult) => void
     instance.onerror = event => {
       if (finished || recognition !== instance) return
       if (event.error === 'language-not-supported' && language === 'ta-IN') {
-        create('en-IN')
+        language = 'en-IN'
+        create()
         try { recognition?.start() } catch { finish({ text: '', error: 'Could not start speech recognition. Please try again.' }) }
         return
       }
+      if (event.error === 'no-speech') return
       const message = event.error === 'not-allowed' || event.error === 'service-not-allowed'
         ? 'Microphone permission was denied. Allow microphone access and try again.'
-        : event.error === 'no-speech'
-          ? 'I didn’t hear anything. Please try again.'
-          : 'Speech recognition had a problem. Please try again.'
+        : 'Speech recognition had a problem. Please try again.'
       finish({ text: '', error: message })
     }
     instance.onend = () => {
       if (finished || recognition !== instance) return
+      if (listening) {
+        create()
+        try { recognition?.start() } catch { finish({ text: '', error: 'Speech recognition could not continue. Please try again.' }) }
+        return
+      }
       if (Date.now() - startedAt < 1000) return finish({ text: '', error: 'Please speak for at least one second.' })
       if (!transcript.trim()) return finish({ text: '', error: 'I didn’t hear anything. Please try again.' })
       const text = transcript.trim()
@@ -94,15 +102,19 @@ export function createSpeechRecognition(onResult: (result: SpeechResult) => void
       transcript = ''
       alternatives = []
       finished = false
+      listening = true
+      language = 'ta-IN'
       startedAt = Date.now()
-      create('ta-IN')
+      create()
       try { recognition?.start() } catch { finish({ text: '', error: 'Speech recognition could not start. Please try again.' }) }
     },
     stop() {
       if (!recognition || finished) return
+      listening = false
       try { recognition.stop() } catch { finish({ text: '', error: 'Speech recognition could not stop. Please try again.' }) }
     },
     cancel() {
+      listening = false
       finished = true
       try { recognition?.abort() } catch { /* Recognition may already have ended. */ }
     },

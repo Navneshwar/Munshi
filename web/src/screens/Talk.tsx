@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { cancel, confirm, getBills, getCustomers, getItems, getSuppliers, interpret, undoRequest, type Reply } from '../api'
-import { createSpeechRecognition, speechRecognitionSupported } from '../voice/stt'
+import { createSpeechRecognition } from '../voice/stt'
 import { speak, stopSpeaking } from '../voice/tts'
 
 type Turn = { transcript: string; reply: Reply | null }
@@ -20,13 +20,10 @@ export default function Talk({ active = true }: { active?: boolean }) {
   const [undoUntil, setUndoUntil] = useState(0)
   const [now, setNow] = useState(Date.now())
   const [editTranscript, setEditTranscript] = useState(false)
-  const [speechFailures, setSpeechFailures] = useState(0)
+  const [stopping, setStopping] = useState(false)
   const busy = useRef(false)
   const recognition = useRef<ReturnType<typeof createSpeechRecognition> | null>(null)
   const confirmationKey = useRef<{ proposalId: number; key: string } | null>(null)
-  const gesture = useRef({ startX: 0, startY: 0, locked: false, pointerDown: false })
-  const [locked, setLocked] = useState(false)
-  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 })
 
   useEffect(() => {
     if (!undoUntil) return
@@ -43,33 +40,27 @@ export default function Talk({ active = true }: { active?: boolean }) {
     if (active) return
     recognition.current?.cancel()
     setRecording(false)
-    setLocked(false)
-    gesture.current.locked = false; gesture.current.pointerDown = false
-    setDragOffset({ x: 0, y: 0 })
+    setStopping(false)
     stopSpeaking()
     setSpeakingNow(false)
   }, [active])
 
   function showSpeechResult(result: { text: string; alternatives?: string[]; error?: string }) {
     setRecording(false)
-    setLocked(false)
-    gesture.current.locked = false; gesture.current.pointerDown = false
-    setDragOffset({ x: 0, y: 0 })
+    setStopping(false)
     setInterim('')
     if (result.error) {
-      const failures = speechFailures + 1
-      setSpeechFailures(failures)
       setError(result.error)
-      if (failures >= 2) setTyping(true)
       return
     }
-    setSpeechFailures(0)
     void submit(result.text, result.alternatives)
   }
 
   function startListening() {
     if (recording || loading) return
     setError('')
+    setInterim('')
+    setStopping(false)
     recognition.current?.cancel()
     const speech = createSpeechRecognition(showSpeechResult, setInterim)
     recognition.current = speech
@@ -78,11 +69,15 @@ export default function Talk({ active = true }: { active?: boolean }) {
     speech.start()
   }
 
+  function stopListening() {
+    if (!recording || stopping) return
+    setStopping(true)
+    recognition.current?.stop()
+  }
+
   function cancelRecording(message: string) {
     recognition.current?.cancel()
-    gesture.current.locked = false
-    gesture.current.pointerDown = false
-    setRecording(false); setLocked(false); setInterim(''); setDragOffset({ x: 0, y: 0 }); setError(message)
+    setRecording(false); setStopping(false); setInterim(''); setError(message)
   }
 
   function sayReply(tamil: string, english: string) {
@@ -162,7 +157,7 @@ export default function Talk({ active = true }: { active?: boolean }) {
       </>}
     </div>
     {typing && <form className="type-form" onSubmit={event => { event.preventDefault(); void submit(text); setText(''); setTyping(false) }}><label htmlFor="typed-message">Type what happened</label><div><input id="typed-message" autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="e.g. 5 box anchor bolt move" /><button type="submit" disabled={loading || !text.trim()}>Send</button></div></form>}
-    <div className="talk-controls"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label={recording && locked ? 'Recording locked' : 'Drag microphone to centre'} aria-pressed={recording} disabled={loading} style={{ transform: `translate(${dragOffset.x}px, ${dragOffset.y}px)`, touchAction: 'none', zIndex: recording ? 3 : undefined }} onPointerDown={event => { event.preventDefault(); gesture.current = { startX: event.clientX, startY: event.clientY, locked: false, pointerDown: true }; event.currentTarget.setPointerCapture(event.pointerId); setDragOffset({ x: 0, y: 0 }); setError('') }} onPointerMove={event => { if (!gesture.current.pointerDown) return; const dx = event.clientX - gesture.current.startX; if (!gesture.current.locked) setDragOffset({ x: dx, y: gesture.current.startY - event.clientY }); if (dx > 80) { cancelRecording('Recording cancelled. Nothing was sent.'); return } if (!gesture.current.locked && event.clientY <= window.innerHeight / 2) { if (!speechRecognitionSupported()) { startListening(); gesture.current.locked = true; gesture.current.pointerDown = false; setDragOffset({ x: 0, y: 0 }); return } startListening(); gesture.current.locked = true; setLocked(true) } }} onPointerUp={event => { gesture.current.pointerDown = false; if (gesture.current.locked) return; setDragOffset({ x: 0, y: 0 }); setError(event.pointerType === 'touch' ? 'Recording discarded. Drag the microphone to the centre to start.' : 'Drag the microphone to the centre to start a voice command.') }} onPointerCancel={() => cancelRecording('Recording cancelled. Nothing was sent.')} onKeyDown={event => { if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) { event.preventDefault(); startListening() } }} onKeyUp={event => { if (event.key === ' ' || event.key === 'Enter') recognition.current?.stop() }}><MicIcon /></button><p>{recording ? locked ? 'Recording locked · tap Stop when ready' : 'Listening…' : 'Drag microphone to centre'}</p>{recording && locked && <button className="small-action" onClick={() => { setLocked(false); gesture.current.locked = false; gesture.current.pointerDown = false; setDragOffset({ x: 0, y: 0 }); recognition.current?.stop() }}>Stop recording</button>}<button className="type-link" onClick={() => setTyping(value => !value)}>{typing ? 'Close typing' : 'Type instead'}</button></div>
+    <div className="talk-controls"><div className="talk-recording-actions"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label={recording ? (stopping ? 'Finishing recording' : 'Stop recording') : 'Start recording'} aria-pressed={recording} disabled={loading || stopping} onClick={recording ? stopListening : startListening}><MicIcon /></button>{recording && <button className="cancel-recording" onClick={() => cancelRecording('Recording cancelled. Nothing was sent.')}>Cancel</button>}</div><p>{recording ? stopping ? 'Finishing your recording…' : 'Recording · click the microphone to stop' : 'Tap the microphone to speak'}</p><button className="type-link" onClick={() => setTyping(value => !value)}>{typing ? 'Close typing' : 'Type instead'}</button></div>
   </section>
 
   async function chooseCandidate(itemId: number) {

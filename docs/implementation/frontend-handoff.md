@@ -21,7 +21,7 @@ This is the integration guide for building the UI against the backend on final/b
 | Stock | GET /inventory?q=..., GET /inventory/attention, GET /inventory/movements | Create/update product, receive stock, or prepare and confirm a showcase/godown transfer. |
 | Billing | GET /items?q=..., GET /customers?q=..., GET /bills | Save draft, inspect it, complete it, and reload bill history/inventory. |
 | Requests | GET /requests?status=... | Create request, change supported status, mark called, undo a recent request, inspect history. |
-| People | GET /customers?q=..., GET /suppliers?q=... | Create or update a customer/supplier; open contact details and request/product history. |
+| People | GET /customers?q=..., GET /suppliers?q=... | Create, update or delete a customer/supplier; open contact details and request/product history. |
 | Settings | GET /settings | PATCH /settings; load the sample store and display returned status and counts. |
 
 The current frontend source has Today, Talk, Stock, Requests, Business and Settings screens. The provided layout board has a dedicated Billing screen and separate People views; these are frontend additions. Existing Today/Business screens can reuse the corresponding briefing and people endpoints.
@@ -145,12 +145,12 @@ After receive, status, call or undo actions, refresh the list and relevant brief
 
 - GET /customers?q=... returns matching customer profiles. Profiles include id, name, phone, and requests[].
 - POST /customers: {"name":"Murugan","phone":"919800000001"}.
-- GET/PATCH /customers/{id}: detail/update; PATCH includes only changed fields.
+- GET/PATCH/DELETE /customers/{id}: detail/update/delete; PATCH includes only changed fields. Delete unlinks the customer from requests and bills while retaining those records.
 - GET /suppliers?q=... returns supplier profiles with linked items[].
 - POST /suppliers: {"name":"Ravi","whatsapp":"919000000001"}.
-- GET/PATCH /suppliers/{id}: detail/update.
+- GET/PATCH/DELETE /suppliers/{id}: detail/update/delete. Delete unlinks products from the supplier while retaining products and stock.
 
-No delete/archive routes exist. Duplicate names return 409.
+Delete returns `deleted`, the contact kind and id, and the counts of detached records. Deleting an unknown contact returns 404. Duplicate names return 409.
 
 ## Settings and sample data
 

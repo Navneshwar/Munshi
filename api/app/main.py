@@ -267,6 +267,11 @@ def update_customer(customer_id: int, body: CustomerUpdateIn, db: Session = Depe
     return management.update_contact(db, "customer", customer_id, body.model_dump(exclude_unset=True))
 
 
+@api.delete("/customers/{customer_id}")
+def delete_customer(customer_id: int, db: Session = Depends(get_db)):
+    return management.delete_contact(db, "customer", customer_id)
+
+
 @api.get("/suppliers")
 def suppliers(q: str = "", db: Session = Depends(get_db)):
     if not q:
@@ -287,6 +292,11 @@ def supplier_detail(supplier_id: int, db: Session = Depends(get_db)):
 @api.patch("/suppliers/{supplier_id}")
 def update_supplier(supplier_id: int, body: SupplierUpdateIn, db: Session = Depends(get_db)):
     return management.update_contact(db, "supplier", supplier_id, body.model_dump(exclude_unset=True))
+
+
+@api.delete("/suppliers/{supplier_id}")
+def delete_supplier(supplier_id: int, db: Session = Depends(get_db)):
+    return management.delete_contact(db, "supplier", supplier_id)
 
 
 @api.get("/settings")

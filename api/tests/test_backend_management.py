@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app import actions, briefing, management, sample_data
 from app.db import Base
-from app.models import Bill, Customer, Inventory, Item, StockMovement
+from app.models import Bill, Customer, CustomerRequest, Inventory, Item, StockMovement
 
 
 def _item(db: Session, label: str) -> Item:
@@ -182,6 +182,44 @@ def test_http_inventory_product_and_transfer_routes(db):
     assert confirmed.json()["balances"] == {"showcase": 3, "godown": 2, "total": 5}
     movements = client.get("/api/inventory/movements", params={"item_id": item["id"]}).json()
     assert movements[0]["reason"] == "move"
+
+
+def test_contact_delete_routes_preserve_related_records_and_unlink_contacts(db):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    product = _item(db, "CPVC pipe 3/4 inch")
+    customer = management.create_contact(db, "customer", {"name": "Delete Me Customer"})
+    request = management.create_request(db, {"customer_id": customer["id"], "item_id": product.id, "count": 2})
+    bill = management.create_bill(db, {
+        "idempotency_key": "delete-contact-bill", "customer_id": customer["id"],
+        "lines": [{"item_id": product.id, "qty": 1}],
+    })
+
+    response = client.delete(f"/api/customers/{customer['id']}")
+    assert response.status_code == 200
+    assert response.json() == {"deleted": True, "kind": "customer", "id": customer["id"],
+                               "detached": {"requests": 1, "bills": 1}}
+    assert client.get(f"/api/customers/{customer['id']}").status_code == 404
+    db.expire_all()
+    assert db.get(CustomerRequest, request["id"]).customer_id is None
+    assert db.get(Bill, bill["id"]).customer_id is None
+
+    supplier = management.create_contact(db, "supplier", {"name": "Delete Me Supplier"})
+    linked_item = management.create_item(db, {
+        "name": "Supplier linked product", "supplier_id": supplier["id"],
+        "showcase": 2, "godown": 3,
+    })
+    response = client.delete(f"/api/suppliers/{supplier['id']}")
+    assert response.status_code == 200
+    assert response.json() == {"deleted": True, "kind": "supplier", "id": supplier["id"],
+                               "detached": {"items": 1}}
+    assert client.get(f"/api/suppliers/{supplier['id']}").status_code == 404
+    db.expire_all()
+    saved_item = db.get(Item, linked_item["id"])
+    assert saved_item.supplier_id is None
+    assert briefing.balances(db, saved_item.id) == {"showcase": 2, "godown": 3, "total": 5}
 
 
 def test_sample_store_is_safe_and_returns_actual_counts(db):

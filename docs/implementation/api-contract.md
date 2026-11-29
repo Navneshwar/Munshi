@@ -30,9 +30,9 @@ For screen-by-screen UI mapping, mutation refresh guidance and proposal renderin
 | POST | `/requests/{request_id}/undo` | Undo a recent waiting request within the existing time limit. |
 | POST | `/requests/{request_id}/called` | Mark a waiting or arrived request called. |
 | GET/POST | `/customers` | List/search or create customers. |
-| GET/PATCH | `/customers/{customer_id}` | Read or update a customer. |
+| GET/PATCH/DELETE | `/customers/{customer_id}` | Read, update, or delete a customer. Delete preserves requests and bills but unlinks their customer references. |
 | GET/POST | `/suppliers` | List/search or create suppliers. |
-| GET/PATCH | `/suppliers/{supplier_id}` | Read or update a supplier. |
+| GET/PATCH/DELETE | `/suppliers/{supplier_id}` | Read, update, or delete a supplier. Delete preserves products and stock but unlinks their supplier references. |
 | GET/PATCH | `/settings` | Read or update shop details, language and units/defaults. |
 | GET | `/orders/{supplier_id}/draft` | Prepare a supplier order draft from current reorder calculations. Does not send it. |
 | GET | `/bills` | List completed bills, newest first. |
@@ -86,7 +86,7 @@ The response includes bill `id`, `status: "draft"`, customer, line snapshots (`i
 
 ## Customer, supplier and request payloads
 
-Customer example: `{"name":"Murugan","phone":"919800000001"}`. Supplier example: `{"name":"Ravi","whatsapp":"919000000001"}`. Names are required; phone and WhatsApp values may be omitted. Duplicate names return `409`.
+Customer example: `{"name":"Murugan","phone":"919800000001"}`. Supplier example: `{"name":"Ravi","whatsapp":"919000000001"}`. Names are required; phone and WhatsApp values may be omitted. Duplicate names return `409`. Delete returns `{"deleted":true,"kind":"customer|supplier","id":1,"detached":{"requests":2,"bills":1}}` for customers or `{"detached":{"items":2}}` for suppliers. Deleting an unknown contact returns `404`.
 
 Settings use `{"shop_name":"Munshi Auto Spares","phone":"+91 98765 43210","address":"Coimbatore, Tamil Nadu","language":"Tamil","units":{"quantity":"pcs"}}`. PATCH only changes supplied fields.
 
@@ -103,7 +103,7 @@ The endpoint returns `{"status":"loaded"|"already_loaded"|"failed","loaded":true
 | Product create/update | Required name and unit; quantities, price and reorder level cannot be negative. Missing item/supplier is 404; duplicate name+size is 409; invalid fields are 422. |
 | Receive/transfer | Quantity must be positive and location must be showcase or godown. Unknown item is 404. A transfer from an insufficient source returns a normal interpretation response without a proposal; otherwise it returns a proposal for confirmation. |
 | Requests | Count must be positive and a valid customer/product reference must exist. Unknown request is 404; unsupported status transition is 409; the existing undo endpoint enforces its short undo window. |
-| Customers/suppliers | Name is required. Unknown record is 404; duplicate name is 409; invalid fields are 422. No delete/archive endpoints are provided. |
+| Customers/suppliers | Name is required. Unknown record is 404; duplicate name is 409; invalid fields are 422. Delete unlinks dependent records but preserves requests, bills, products and stock. |
 | Bills | Lines are required, quantities must be positive, customer/product references must exist, and each product must have a known nonnegative price. Reusing a draft key with different contents is 409. Insufficient showcase stock during completion is 409 and leaves the draft, stock, and movement history unchanged. |
 | Talk/confirmation | Invalid proposal IDs are 404; expired or cancelled proposals are 409; validation conflicts never write stock. Confirmation is idempotent by key and proposal. |
 

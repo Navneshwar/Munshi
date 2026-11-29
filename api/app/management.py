@@ -288,6 +288,36 @@ def update_contact(db: Session, kind: str, contact_id: int, changes: dict) -> di
     return _contact_view(row)
 
 
+def delete_contact(db: Session, kind: str, contact_id: int) -> dict:
+    model = Customer if kind == "customer" else Supplier
+    row = db.get(model, contact_id)
+    if row is None:
+        raise actions.NotFound(f"{kind} not found")
+
+    detached = {}
+    if kind == "customer":
+        requests = db.scalars(select(CustomerRequest).where(CustomerRequest.customer_id == contact_id)).all()
+        bills = db.scalars(select(Bill).where(Bill.customer_id == contact_id)).all()
+        for request in requests:
+            request.customer_id = None
+        for bill in bills:
+            bill.customer_id = None
+        detached = {"requests": len(requests), "bills": len(bills)}
+    else:
+        items = db.scalars(select(Item).where(Item.supplier_id == contact_id)).all()
+        for item in items:
+            item.supplier_id = None
+        detached = {"items": len(items)}
+
+    try:
+        db.delete(row)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"deleted": True, "kind": kind, "id": contact_id, "detached": detached}
+
+
 def get_settings(db: Session) -> dict:
     row = db.get(ShopSettings, 1)
     if row is None:

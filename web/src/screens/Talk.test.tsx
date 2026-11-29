@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Talk from './Talk'
 
-const mocks = vi.hoisted(() => ({ interpret: vi.fn() }))
+const mocks = vi.hoisted(() => ({ interpret: vi.fn(), createSpeechRecognition: vi.fn() }))
 
 vi.mock('../api', () => ({
   interpret: mocks.interpret,
@@ -11,10 +11,13 @@ vi.mock('../api', () => ({
   undoRequest: vi.fn(),
 }))
 
+vi.mock('../voice/stt', () => ({ createSpeechRecognition: mocks.createSpeechRecognition, speechRecognitionSupported: () => true }))
+
 describe('Talk follow-up input', () => {
   beforeEach(() => {
     mocks.interpret.mockReset()
     mocks.interpret.mockResolvedValue({ reply_ta: 'Showcase-la 2, godown-la 8.', reply_en: 'Showcase 2, godown 8.' })
+    mocks.createSpeechRecognition.mockReset().mockReturnValue({ supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() })
   })
 
   it('sends a one-word answer to the backend', async () => {
@@ -81,6 +84,31 @@ describe('Talk follow-up input', () => {
     await waitFor(() => expect(mocks.interpret).toHaveBeenCalledTimes(2))
     expect(screen.getAllByText('anchor bolt evlo irukku').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Showcase 2, godown 8.').length).toBeGreaterThan(0)
+  })
+
+  it('starts voice only after dragging the mic to the screen centre and keeps the lock until Stop', async () => {
+    const original = HTMLElement.prototype.setPointerCapture
+    Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', { configurable: true, value: vi.fn() })
+    const recognition = { supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }
+    mocks.createSpeechRecognition.mockReturnValue(recognition)
+    try {
+      render(<Talk />)
+      const mic = screen.getByRole('button', { name: 'Drag microphone to centre' })
+      fireEvent.pointerDown(mic, { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 700 })
+      fireEvent.pointerMove(mic, { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 500 })
+      expect(mocks.createSpeechRecognition).not.toHaveBeenCalled()
+      fireEvent.pointerMove(mic, { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 300 })
+
+      expect(mocks.createSpeechRecognition).toHaveBeenCalledOnce()
+      expect(await screen.findByRole('button', { name: 'Stop recording' })).toBeTruthy()
+      fireEvent.pointerUp(mic, { pointerId: 1, pointerType: 'touch' })
+      expect(recognition.stop).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }))
+      expect(recognition.stop).toHaveBeenCalledOnce()
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', { configurable: true, value: original })
+      else Reflect.deleteProperty(HTMLElement.prototype, 'setPointerCapture')
+    }
   })
 
   it('keeps empty input from being sent', () => {

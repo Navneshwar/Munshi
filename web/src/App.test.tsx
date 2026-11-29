@@ -44,6 +44,15 @@ describe('main navigation', () => {
     expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
   })
 
+  it('opens Talk from the navigation as a split panel without replacing the current page', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Talk' }))
+    expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
+    expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Talk' }).getAttribute('aria-current')).toBe('page')
+  })
+
   it('shows Settings from the main navigation', async () => {
     render(<App />)
     fireEvent.click(screen.getAllByRole('button', { name: 'Settings' })[0])

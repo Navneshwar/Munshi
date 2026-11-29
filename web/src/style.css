@@ -124,6 +124,7 @@ button:disabled { opacity: .6; cursor: wait; }
 .contacts-heading { margin-bottom:12px; }
 .contacts-heading h3 { margin:0; font-size:22px; }
 .contact-card .card-top a { min-height:48px; display:inline-flex; align-items:center; padding:8px 14px; border-radius:12px; background:#edf3ed; color:#164b38; font-size:18px; font-weight:700; text-decoration:none; }
+.contact-card .contact-delete { border-color:#e6c9c5; background:#fbefed; color:#9b3e36; }
 .contact-history { margin-top:12px; border-top:1px solid #e7e5de; padding-top:8px; }
 .contact-history p { margin:7px 0; }
 @media (max-width:520px) { .receive-form { grid-template-columns:1fr; } .receive-form .primary-action { width:100%; } .row-actions { flex-wrap:wrap; } }

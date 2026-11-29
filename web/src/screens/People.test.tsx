@@ -1,27 +1,31 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import People from './People'
 
-const mocks = vi.hoisted(() => ({ getCustomers: vi.fn(), getSuppliers: vi.fn(), createCustomer: vi.fn(), createSupplier: vi.fn(), updateCustomer: vi.fn(), updateSupplier: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getCustomers: vi.fn(), getSuppliers: vi.fn(), createCustomer: vi.fn(), createSupplier: vi.fn(), updateCustomer: vi.fn(), updateSupplier: vi.fn(), deleteCustomer: vi.fn(), deleteSupplier: vi.fn() }))
 vi.mock('../api', async importOriginal => ({
   ...await importOriginal<typeof import('../api')>(),
   getCustomers: mocks.getCustomers, getSuppliers: mocks.getSuppliers,
   createCustomer: mocks.createCustomer, createSupplier: mocks.createSupplier,
   updateCustomer: mocks.updateCustomer, updateSupplier: mocks.updateSupplier,
+  deleteCustomer: mocks.deleteCustomer, deleteSupplier: mocks.deleteSupplier,
 }))
 
 describe('People directory', () => {
+  afterEach(() => vi.restoreAllMocks())
+
   beforeEach(() => {
     mocks.getCustomers.mockReset().mockResolvedValue([]); mocks.getSuppliers.mockReset().mockResolvedValue([])
     mocks.createCustomer.mockReset().mockResolvedValue({ id: 2, name: 'Murugan', phone: '919800000001', requests: [] })
     mocks.createSupplier.mockReset().mockResolvedValue({ id: 3, name: 'Ravi', whatsapp: '919000000001', items: [] })
     mocks.updateCustomer.mockReset(); mocks.updateSupplier.mockReset()
+    mocks.deleteCustomer.mockReset().mockResolvedValue({ deleted: true })
+    mocks.deleteSupplier.mockReset().mockResolvedValue({ deleted: true })
   })
 
-  it('adds customers through the customer API and displays the no-delete contract limit', async () => {
+  it('adds customers through the customer API', async () => {
     render(<People />)
     await screen.findByText('No customers found.')
-    expect(screen.getByText(/no customer or supplier delete endpoint/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '＋ Add customer' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Murugan' } })
     fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '919800000001' } })
@@ -41,5 +45,26 @@ describe('People directory', () => {
 
     await waitFor(() => expect(mocks.createSupplier).toHaveBeenCalledWith({ name: 'Ravi', whatsapp: '919000000001' }))
     expect(mocks.createCustomer).not.toHaveBeenCalled()
+  })
+
+  it('confirms customer deletion and removes the deleted contact from the list', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    mocks.getCustomers.mockResolvedValue([{ id: 2, name: 'Murugan', phone: null, requests: [] }])
+    render(<People />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Murugan' }))
+    await waitFor(() => expect(mocks.deleteCustomer).toHaveBeenCalledWith(2))
+    expect(await screen.findByText('Murugan deleted. Their requests and bills will remain, but will no longer show this customer.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Delete Murugan' })).toBeNull()
+  })
+
+  it('confirms supplier deletion and removes the supplier from the list', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    mocks.getSuppliers.mockResolvedValue([{ id: 3, name: 'Ravi', whatsapp: '', items: [] }])
+    render(<People />)
+    fireEvent.click(screen.getByRole('button', { name: 'Suppliers' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Ravi' }))
+    await waitFor(() => expect(mocks.deleteSupplier).toHaveBeenCalledWith(3))
+    expect(await screen.findByText('Ravi deleted. Their products and stock will remain, but will no longer be linked to this supplier.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Delete Ravi' })).toBeNull()
   })
 })

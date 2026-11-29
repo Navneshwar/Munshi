@@ -62,6 +62,20 @@ describe('browser speech recognition', () => {
     expect(onResult).toHaveBeenCalledWith({ text: 'hand belt 838', alternatives: ['fan belt a38'] })
   })
 
+  it('exposes interim words while listening without submitting them', () => {
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: RecordingRecognition })
+    const onResult = vi.fn()
+    const onInterim = vi.fn()
+    const speech = createSpeechRecognition(onResult, onInterim)
+    speech.start()
+    const interim = { isFinal: false, 0: { transcript: 'anchor bolt' } }
+    recognitions[0].onresult?.({ resultIndex: 0, results: [interim] })
+
+    expect(recognitions[0].interimResults).toBe(true)
+    expect(onInterim).toHaveBeenCalledWith('anchor bolt')
+    expect(onResult).not.toHaveBeenCalled()
+  })
+
   it('reports a short recording once and ignores a later end event', () => {
     Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: RecordingRecognition })
     const onResult = vi.fn()

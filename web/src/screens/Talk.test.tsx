@@ -50,7 +50,7 @@ describe('Talk follow-up input', () => {
       fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'anchor bolt evlo irukku' } })
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
-      expect(await screen.findByRole('button', { name: '🔊 Voice on' })).toBeTruthy()
+      expect(await screen.findByRole('button', { name: 'Voice on' })).toBeTruthy()
       expect(speak).toHaveBeenCalledTimes(1)
     } finally {
       Reflect.deleteProperty(window, 'speechSynthesis')
@@ -66,6 +66,21 @@ describe('Talk follow-up input', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
     expect(await screen.findByText('fan belt a38')).toBeTruthy()
+  })
+
+  it('keeps earlier turns visible when a new command is sent', async () => {
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'anchor bolt evlo irukku' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('Showcase 2, godown 8.')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Murugan filter kettaaru' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(mocks.interpret).toHaveBeenCalledTimes(2))
+    expect(screen.getAllByText('anchor bolt evlo irukku').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Showcase 2, godown 8.').length).toBeGreaterThan(0)
   })
 
   it('keeps empty input from being sent', () => {

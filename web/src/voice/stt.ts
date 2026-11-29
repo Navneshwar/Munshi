@@ -29,7 +29,7 @@ export function speechRecognitionSupported(): boolean {
   return Boolean(speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition)
 }
 
-export function createSpeechRecognition(onResult: (result: SpeechResult) => void): SpeechRecognitionController {
+export function createSpeechRecognition(onResult: (result: SpeechResult) => void, onInterim?: (text: string) => void): SpeechRecognitionController {
   const SpeechRecognition = (window as SpeechWindow).SpeechRecognition ?? (window as SpeechWindow).webkitSpeechRecognition
   if (!SpeechRecognition) return { supported: false, start() {}, stop() {}, cancel() {} }
   const Constructor = SpeechRecognition
@@ -50,18 +50,20 @@ export function createSpeechRecognition(onResult: (result: SpeechResult) => void
     const instance = new Constructor()
     recognition = instance
     instance.lang = language
-    instance.interimResults = false
+    instance.interimResults = true
     instance.continuous = false
     instance.maxAlternatives = 3 // Chrome's other guesses; the backend keeps the one that fits the shop
     instance.onresult = event => {
       if (finished || recognition !== instance) return
+      let interim = ''
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const result = event.results[i]
-        if (!result.isFinal) continue
+        if (!result.isFinal) { interim += result[0].transcript; continue }
         const before = transcript
         transcript += result[0].transcript
         alternatives = Array.from({ length: Math.max(0, (result.length ?? 1) - 1) }, (_, j) => before + result[j + 1].transcript)
       }
+      onInterim?.(interim.trim())
     }
     instance.onerror = event => {
       if (finished || recognition !== instance) return

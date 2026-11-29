@@ -1,26 +1,37 @@
 import { useState } from 'react'
 import Talk from './screens/Talk'
-import Today from './screens/Today'
+import Dashboard from './screens/Dashboard'
 import Requests from './screens/Requests'
 import Stock from './screens/Stock'
+import People from './screens/People'
+import Billing from './screens/Billing'
 import Settings from './screens/Settings'
-import Business from './screens/Business'
 
-const tabs = [
-  { name: 'Talk', icon: '◉', screen: <Talk /> },
-  { name: 'Today', icon: '☼', screen: <Today /> },
-  { name: 'Requests', icon: '♡', screen: <Requests /> },
-  { name: 'Stock', icon: '▤', screen: <Stock /> },
-  { name: 'More', icon: '···', screen: <Business /> },
+type Page = 'Home' | 'Talk' | 'Billing' | 'Stock' | 'Requests' | 'People' | 'Settings'
+const tabs: { name: Exclude<Page, 'Today'>; icon: string }[] = [
+  { name: 'Home', icon: '⌂' }, { name: 'Talk', icon: '◉' }, { name: 'Billing', icon: '▤' },
+  { name: 'Stock', icon: '▥' }, { name: 'Requests', icon: '♡' }, { name: 'People', icon: '♧' }, { name: 'Settings', icon: '⚙' },
 ]
 
 export default function App() {
-  const [active, setActive] = useState('Talk')
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const tab = tabs.find(item => item.name === active)!
+  const [active, setActive] = useState<Page>('Home')
+  const [talkOpen, setTalkOpen] = useState(false)
+  const page = active === 'Home' ? <Dashboard onNavigate={setActive} onTalk={() => setTalkOpen(true)} />
+    : active === 'Talk' ? <Talk />
+    : active === 'Billing' ? <Billing />
+    : active === 'Stock' ? <Stock />
+    : active === 'Requests' ? <Requests />
+    : active === 'People' ? <People /> : <Settings onBack={() => setActive('Home')} />
+
   return <main className="app-shell">
-    <header className="app-header"><div className="brand-mark">ம</div><div><h1>Munshi</h1><p>Your shop, in your words</p></div><button className="header-settings" aria-label={settingsOpen ? 'Close settings' : 'Open settings'} onClick={() => setSettingsOpen(value => !value)}>{settingsOpen ? 'Back' : 'Settings'}</button></header>
-    <div className="screen-content" key={settingsOpen ? 'settings' : tab.name}>{settingsOpen ? <Settings onBack={() => setSettingsOpen(false)} /> : tab.screen}</div>
-    <nav className="bottom-nav" aria-label="Main navigation">{tabs.map(item => <button key={item.name} className={active === item.name && !settingsOpen ? 'active' : ''} aria-current={active === item.name && !settingsOpen ? 'page' : undefined} onClick={() => { setSettingsOpen(false); setActive(item.name) }}><span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.name}</span></button>)}</nav>
+    <header className="app-header">
+      <div className="brand-mark" aria-hidden="true">ம</div>
+      <div className="brand-copy"><h1>Munshi</h1><p>Your shop, in your words</p></div>
+      <button className="header-talk" onClick={() => setTalkOpen(true)} aria-label="Open Talk with Munshi">Talk to Munshi</button>
+      <button className="header-settings" aria-current={active === 'Settings' ? 'page' : undefined} onClick={() => setActive('Settings')}>Settings</button>
+    </header>
+    <div className="screen-content" key={active}>{page}</div>
+    <nav className="bottom-nav" aria-label="Main navigation">{tabs.map(item => <button key={item.name} className={active === item.name ? 'active' : ''} aria-current={active === item.name ? 'page' : undefined} onClick={() => setActive(item.name)}><span className="nav-icon" aria-hidden="true">{item.icon}</span><span>{item.name}</span></button>)}</nav>
+    <div className="talk-overlay" role="dialog" aria-modal="false" hidden={!talkOpen} aria-label="Talk to Munshi"><div className="overlay-heading"><strong>Talk to Munshi</strong><button onClick={() => setTalkOpen(false)} aria-label="Close Talk">Close</button></div><Talk active={talkOpen} /></div>
   </main>
 }

@@ -84,3 +84,15 @@ def test_llm_guess_without_a_telling_word_is_refused(db, monkeypatch):
 def test_llm_never_picks_a_size_that_was_not_said(db, monkeypatch):
     fake_llm(monkeypatch, lambda items: next(i for i in items if i.label == "CPVC elbow 1 inch"))
     assert actions.interpret(db, "CPVC elbow evlo irukku")["reply_ta"] == "Edhu?"
+
+
+# Review of PR #19: a spoken quantity ("12 box") must not count as the size 12 mm.
+def test_a_quantity_is_not_taken_for_a_size(db, monkeypatch):
+    fake_llm(monkeypatch, lambda items: next(i for i in items if i.label == "Anchor bolt 12 mm"))
+    assert actions.interpret(db, "12 box anchor bolt evlo irukku")["reply_ta"] == "Edhu?"
+
+
+# Review of PR #19: "belt" vs "bolt" scores exactly 75, so a near-miss word must not count as said.
+def test_bolt_is_not_heard_as_belt():
+    picked, other = Item(id=1, name="V belt"), Item(id=2, name="Hose pipe")
+    assert not actions._told_apart("bolt evlo irukku", picked, [picked, other])

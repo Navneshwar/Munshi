@@ -28,6 +28,8 @@ describe('Talk follow-up input', () => {
 
     await waitFor(() => expect(mocks.interpret).toHaveBeenCalledWith('8mm'))
     expect(await screen.findByText('Showcase 2, godown 8.')).toBeTruthy()
+    expect(screen.getByText('8mm').closest('.user-message')).toBeTruthy()
+    expect(screen.getByText('Showcase 2, godown 8.').closest('.munshi-message')).toBeTruthy()
   })
 
   it('clears the typed box after sending', async () => {

@@ -59,3 +59,15 @@ def test_misheard_word_never_picks_a_size_later(db):
 
 def test_plain_screw_asks_which_one(db):
     assert ask(db, "screw evlo irukku")["reply_ta"] == "Edhu?"
+
+
+def _choices(db, text):
+    return [c["label"] for c in ask(db, text)["candidates"]]
+
+
+def test_edhu_never_drops_an_equal_match(db):
+    # Owner testing: "cpvc" showed only the elbows; every equally good item must be offered.
+    cpvc = _choices(db, "cpvc evlo irukku")
+    assert {"CPVC tee 1 inch", "CPVC pipe 3/4 inch", "CPVC elbow 1 inch"} <= set(cpvc)
+    assert {"Anchor bolt 8 mm", "Anchor bolt 10 mm", "Anchor bolt 12 mm"} <= set(_choices(db, "bolt evlo irukku"))
+    assert len(_choices(db, "tee evlo irukku")) == 3

@@ -48,3 +48,14 @@ def test_long_sentences_are_never_learned(db):
     junk = "Murugan truck air filter kettaaru, illaIdha maranthuduGodown-la irundhu anju box anchor bolt showcase-ku eduthutu vaa"
     ask(db, junk, label_id(db, "Anchor bolt 10 mm"))
     assert db.scalar(select(ItemAlias).where(ItemAlias.alias.contains("maranthudu"))) is None
+
+
+def test_misheard_word_never_picks_a_size_later(db):
+    # Chrome heard "anchor pole"; picking 10 mm once must not make "anchor pole" mean 10 mm forever.
+    ask(db, "anchor pole evlo irukku", label_id(db, "Anchor bolt 10 mm"))
+    assert not db.scalar(select(ItemAlias).where(ItemAlias.alias == "anchor pole"))
+    assert ask(db, "anchor pole evlo irukku")["reply_ta"] == "Edhu?"
+
+
+def test_plain_screw_asks_which_one(db):
+    assert ask(db, "screw evlo irukku")["reply_ta"] == "Edhu?"

@@ -158,6 +158,14 @@ docker compose up --build
 
 Then load the sample shop again from Settings.
 
+## Deploy on Render (optional)
+
+`render.yaml` describes two free Docker services. In Render: **New → Blueprint** → this repo.
+When asked for `API_URL` (on `munshi-web`), enter the `munshi-api` URL, e.g. `https://munshi-api.onrender.com`
+(check the real one on its Render page; no trailing slash). Optional keys go in `munshi-api` → Environment.
+Free services sleep after about 15 idle minutes and the SQLite data resets on every restart or deploy,
+so load the sample shop again after a deploy.
+
 ## Tests
 
 Backend:

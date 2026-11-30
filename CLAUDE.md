@@ -264,7 +264,7 @@ All names and numbers are fictional.
       test_parser.py    # runs tests/sentences.csv
       sentences.csv     # the team's 20 real test sentences + expected intent
   web/
-    Dockerfile, nginx.conf
+    Dockerfile, default.conf.template   # nginx; API_URL filled in at start
     src/
       screens/ Talk.tsx Today.tsx Requests.tsx Stock.tsx
       voice/ stt.ts tts.ts

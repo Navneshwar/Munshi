@@ -1,0 +1,19 @@
+# Template: the nginx image fills in ${API_URL} at start (only that variable, see NGINX_ENVSUBST_FILTER).
+# docker compose: http://api:8000 (default in Dockerfile). Render: the API service's https URL.
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    location /api/ {
+        proxy_pass ${API_URL}/api/;
+        proxy_set_header Host $proxy_host;      # Render routes by host name, so send the API's own host
+        proxy_ssl_server_name on;               # needed for an https API_URL; ignored for http
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

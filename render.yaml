@@ -1,0 +1,33 @@
+# Render Blueprint: Dashboard -> New -> Blueprint -> this repo. docker compose does not read this file.
+# Free plan: services sleep after ~15 min idle, and the SQLite data resets on every restart or deploy
+# (press "Load sample shop" again). Keys are optional and are entered in the Render dashboard, never here.
+services:
+  - type: web
+    name: munshi-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./api/Dockerfile
+    dockerContext: ./api
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GOOGLE_TTS_API_KEY
+        sync: false
+
+  - type: web
+    name: munshi-web
+    runtime: docker
+    plan: free
+    dockerfilePath: ./web/Dockerfile
+    dockerContext: ./web
+    envVars:
+      - key: PORT
+        value: "80"
+      # The munshi-api URL from its Render page, e.g. https://munshi-api.onrender.com (no trailing slash).
+      - key: API_URL
+        sync: false

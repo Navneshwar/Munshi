@@ -6,6 +6,8 @@ COPY . .
 RUN npm run build
 
 FROM nginx:alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY default.conf.template /etc/nginx/templates/default.conf.template
+# Default for docker compose; Render sets API_URL to the API service's URL.
+ENV API_URL=http://api:8000 NGINX_ENVSUBST_FILTER=^API_URL$
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

@@ -7,6 +7,7 @@ from .models import Item
 from .normalise import sound
 
 AUTO_SCORE, AUTO_GAP, MIN_SCORE = 85, 10, 60
+MAX_CHOICES = 8  # "Edhu?" buttons; more than this is not readable on a phone
 SHORTLIST_SIZE, SHORTLIST_SCORE = 10, 40  # wider net for the optional LLM pick
 
 
@@ -59,4 +60,6 @@ def match(db: Session, text: str, size: str | None = None) -> tuple[str, Item | 
     second = scored[1][0] if len(scored) > 1 else 0
     if best >= AUTO_SCORE and best - second >= AUTO_GAP:
         return "auto", scored[0][1], []
-    return "choose", None, [i for _, i in scored[:3]]
+    # Top 3, plus any item as good as the 3rd: "cpvc" must offer tees and the pipe too, not only elbows.
+    cut = scored[min(3, len(scored)) - 1][0]
+    return "choose", None, [i for s, i in scored if s >= cut][:MAX_CHOICES]

@@ -4,7 +4,7 @@ Munshi is a voice-first stock and customer-request assistant for small hardware 
 
 The default application is designed to run without API keys.
 
-**Live demo:** https://munshi-web.onrender.com. Use Chrome. The first visit can take up to a minute while the free server wakes up.
+**Live demo:** https://munshi-web.onrender.com. Use Chrome. The first visit can take up to a minute while the free server wakes up. The demo has no login, so use it with the fictional sample shop only (see [limitations](#scope-and-current-limitations)).
 If the shop is empty, open **Settings → Load sample shop**. The microphone works there because the site uses HTTPS.
 
 ## Core capabilities
@@ -194,6 +194,7 @@ npm test
 - Browser Speech Synthesis is the current spoken-reply implementation. A Google TTS key is exposed in configuration/status, but Google TTS is not wired into the current frontend voice path.
 - `add_item` is recognized by the parser but the action currently returns a not-supported-yet reply.
 - Munshi tracks turned-away request values using catalogue prices; it does not record actual sales, bills or GST transactions.
+- **No login.** Anyone with the link can read and change all data through the app or the `/api` routes. Use only the fictional sample shop; never enter real customer, supplier or stock data. Login and per-shop data separation are the next step before real use.
 - Login, multi-shop hosting, offline synchronization, billing/GST and demand forecasting are outside the current prototype scope.
 
 All sample shop names, people and phone numbers are fictional.

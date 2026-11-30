@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Talk from './Talk'
 
-const mocks = vi.hoisted(() => ({ interpret: vi.fn() }))
+const mocks = vi.hoisted(() => ({ interpret: vi.fn(), createSpeechRecognition: vi.fn() }))
 
 vi.mock('../api', () => ({
   interpret: mocks.interpret,
@@ -11,10 +11,13 @@ vi.mock('../api', () => ({
   undoRequest: vi.fn(),
 }))
 
+vi.mock('../voice/stt', () => ({ createSpeechRecognition: mocks.createSpeechRecognition, speechRecognitionSupported: () => true }))
+
 describe('Talk follow-up input', () => {
   beforeEach(() => {
     mocks.interpret.mockReset()
     mocks.interpret.mockResolvedValue({ reply_ta: 'Showcase-la 2, godown-la 8.', reply_en: 'Showcase 2, godown 8.' })
+    mocks.createSpeechRecognition.mockReset().mockReturnValue({ supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() })
   })
 
   it('sends a one-word answer to the backend', async () => {
@@ -25,6 +28,8 @@ describe('Talk follow-up input', () => {
 
     await waitFor(() => expect(mocks.interpret).toHaveBeenCalledWith('8mm'))
     expect(await screen.findByText('Showcase 2, godown 8.')).toBeTruthy()
+    expect(screen.getByText('8mm').closest('.user-message')).toBeTruthy()
+    expect(screen.getByText('Showcase 2, godown 8.').closest('.munshi-message')).toBeTruthy()
   })
 
   it('clears the typed box after sending', async () => {
@@ -50,7 +55,7 @@ describe('Talk follow-up input', () => {
       fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'anchor bolt evlo irukku' } })
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
-      expect(await screen.findByRole('button', { name: '🔊 Voice on' })).toBeTruthy()
+      expect(await screen.findByRole('button', { name: 'Voice on' })).toBeTruthy()
       expect(speak).toHaveBeenCalledTimes(1)
     } finally {
       Reflect.deleteProperty(window, 'speechSynthesis')
@@ -66,6 +71,43 @@ describe('Talk follow-up input', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
     expect(await screen.findByText('fan belt a38')).toBeTruthy()
+  })
+
+  it('keeps earlier turns visible when a new command is sent', async () => {
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'anchor bolt evlo irukku' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('Showcase 2, godown 8.')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Murugan filter kettaaru' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(mocks.interpret).toHaveBeenCalledTimes(2))
+    expect(screen.getAllByText('anchor bolt evlo irukku').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Showcase 2, godown 8.').length).toBeGreaterThan(0)
+  })
+
+  it('starts and stops recording with the microphone button and supports cancel', async () => {
+    const recognition = { supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }
+    mocks.createSpeechRecognition.mockReturnValue(recognition)
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    expect(recognition.start).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }))
+    expect(recognition.stop).toHaveBeenCalledOnce()
+  })
+
+  it('cancels a recording without sending it', () => {
+    const recognition = { supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }
+    mocks.createSpeechRecognition.mockReturnValue(recognition)
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(recognition.cancel).toHaveBeenCalledOnce()
+    expect(mocks.interpret).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toContain('Nothing was sent')
   })
 
   it('keeps empty input from being sent', () => {

@@ -11,7 +11,10 @@ RULES = [
     ("shortage", r"\b(theerndhu pochu|khatam|finished|out of stock|stock illa|kaali)\b"),
     ("ask_stock", r"\b(evlo|evvalo|evalo|evvalavu|evalavu|ethana|ethanai|irukka|how many|how much|stock enna)\b"),
     ("briefing", r"\b(enna order|order pannanum|briefing|innaikku enna)"),
+    ("add_customer", r"\b(add|new|pudhu)\s+(?:a\s+)?customer\b"),
+    ("add_supplier", r"\b(add|new|pudhu)\s+(?:a\s+)?supplier\b"),
     ("add_item", r"\b(pudhu item|new item|add pannu|add panu)"),
+    ("sale", r"\b(sold|sell|sale|bill podu|bill pannu?|vithen|vithom)\b"),
 ]
 REFUSED_ASK = r"\b(kettaar|kettaanga|kekkuraanga|asked)"
 REFUSED_NO = r"\b(illa|illai)\b"
@@ -53,7 +56,7 @@ irundhu eduthutu vaa kondu la le ku kku from to the a an of and
 evlo irukku irukka how many stock enna illa illai asked
 theernduchu theerndhu pochu khatam finished out kaali aayiduchu much
 sari seri aama aamaa ama aamam ok okay confirm venaam venam vendam venda thappu cancel
-pudhu item new add pannu panu move shift please for but in customer per
+pudhu item new add pannu panu move shift please for but in customer per sold sell sale bill podu pann pannu pannitten pannen vithen vithom
 evvalavu evalavu ethana ethanai evvalo evalo
 """.split()) | set(LOCATION_WORDS)
 STOP_PREFIXES = ("kett", "kekk")
@@ -101,7 +104,13 @@ def _intent(low: str, supplier: str | None, pending: bool) -> str:
     if re.search(RULES[3][1], low) or ("order" in words and (re.search(TODAY, low) or _heard(words, "today"))):
         return "briefing"
     if re.search(RULES[4][1], low):
+        return "add_customer"
+    if re.search(RULES[5][1], low):
+        return "add_supplier"
+    if re.search(RULES[6][1], low):
         return "add_item"
+    if re.search(RULES[7][1], low):
+        return "sale"
     if re.search(YES, low):
         return "yes"
     if pending and (re.search(NO, low) or _heard(words, "no")):
@@ -131,7 +140,22 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
     qty_match = re.search(r"\b(\d+)\b", rest)
     drop = {w.lower() for w in re.findall(r"[A-Za-z]+", rest)
             if any(_is_name(w, n) for n in (customer, supplier) if n)}
-    item = _item_text(rest, drop) if intent not in ("briefing", "send_order", "yes", "forget") else None
+    item = _item_text(rest, drop) if intent not in ("briefing", "send_order", "yes", "forget", "add_customer", "add_supplier") else None
+    contact_name = phone = whatsapp = None
+    if intent in ("add_customer", "add_supplier"):
+        kind = "customer" if intent == "add_customer" else "supplier"
+        phrase = re.search(rf"\b(?:add|new|pudhu)\s+(?:a\s+)?{kind}\s*(.*)$", norm, re.IGNORECASE)
+        details = phrase.group(1) if phrase else ""
+        number = re.search(r"\+?\d[\d -]{6,18}\d", details)
+        if number:
+            clean_number = re.sub(r"\D", "", number.group(0))
+            if kind == "customer":
+                phone = clean_number
+            else:
+                whatsapp = clean_number
+            details = details[:number.start()] + " " + details[number.end():]
+        details = re.sub(r"\b(phone|number|whatsapp|wa)\b", " ", details, flags=re.IGNORECASE)
+        contact_name = " ".join(details.split()).strip(" ,.-").title() or None
 
     return {
         "intent": intent,
@@ -142,4 +166,7 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
         "to": to if intent == "move" else None,
         "customer": customer,
         "supplier": supplier,
+        "contact_name": contact_name,
+        "phone": phone,
+        "whatsapp": whatsapp,
     }

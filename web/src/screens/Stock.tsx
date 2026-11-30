@@ -1,58 +1,89 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { getItems, receiveStock, type ReceiveResult, type StockItem } from '../api'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { cancel, confirm, createItem, getInventory, getInventoryAttention, getMovements, getSuppliers, receiveStock, transferStock, updateItem, type AttentionItem, type Movement, type ReceiveResult, type Reply, type StockItem, type SupplierProfile } from '../api'
 
 export default function Stock() {
   const [items, setItems] = useState<StockItem[]>([])
+  const [attention, setAttention] = useState<AttentionItem[]>([])
+  const [suppliers, setSuppliers] = useState<SupplierProfile[]>([])
+  const [movements, setMovements] = useState<Movement[]>([])
   const [query, setQuery] = useState('')
+  const [showAttention, setShowAttention] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [receipt, setReceipt] = useState<ReceiveResult | null>(null)
   const [itemId, setItemId] = useState('')
   const [quantity, setQuantity] = useState('')
   const [location, setLocation] = useState<'showcase' | 'godown'>('godown')
+  const [adding, setAdding] = useState(false)
+  const [editing, setEditing] = useState<StockItem | null>(null)
+  const [proposal, setProposal] = useState<Reply['proposal'] | null>(null)
+  const [moveFrom, setMoveFrom] = useState<'showcase' | 'godown'>('godown')
+  const [moveQty, setMoveQty] = useState('')
+  const [moveItemId, setMoveItemId] = useState('')
+  const [saved, setSaved] = useState('')
+  const transferKey = useRef<{ proposalId: number; key: string } | null>(null)
 
   async function refresh(search = query) {
-    setBusy(true)
-    setError('')
-    try { setItems(await getItems(search)) }
+    setBusy(true); setError('')
+    try { const [rows, needsAttention, history] = await Promise.all([getInventory(search), getInventoryAttention(), getMovements()]); setItems(rows); setAttention(needsAttention); setMovements(history) }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load stock.') }
     finally { setBusy(false) }
   }
+  useEffect(() => { void refresh(''); void getSuppliers().then(setSuppliers).catch(() => undefined) }, [])
 
   async function receive(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const qty = Number(quantity)
-    if (!itemId || !Number.isInteger(qty) || qty <= 0) {
-      setError('Choose an item and enter a whole quantity greater than zero.')
-      return
-    }
-
-    setBusy(true)
-    setError('')
-    setReceipt(null)
+    event.preventDefault(); const qty = Number(quantity)
+    if (!itemId || !Number.isInteger(qty) || qty <= 0) { setError('Choose an item and enter a whole quantity greater than zero.'); return }
+    setBusy(true); setError(''); setReceipt(null)
+    try { const result = await receiveStock(Number(itemId), qty, location); setReceipt(result); setQuantity(''); await refresh() }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not receive this stock.') }
+    finally { setBusy(false) }
+  }
+  async function saveItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setError(''); setSaved('')
+    const form = new FormData(event.currentTarget)
+    const name = String(form.get('name') ?? '').trim()
+    const size = String(form.get('size') ?? '').trim() || null
+    const priceValue = String(form.get('price') ?? '').trim()
+    const reorder = Number(form.get('reorder') || 0)
+    const aliases = String(form.get('aliases') ?? '').split(',').map(value => value.trim()).filter(Boolean)
+    if (!name || !Number.isInteger(reorder) || reorder < 0 || (priceValue && (!Number.isInteger(Number(priceValue)) || Number(priceValue) < 0))) { setError('Enter a name, a whole nonnegative reorder level, and a valid optional price.'); setBusy(false); return }
+    const data = { name, size, unit: String(form.get('unit') || 'pcs'), price_inr: priceValue ? Number(priceValue) : null, reorder_level: reorder, supplier_id: String(form.get('supplier') || '') ? Number(form.get('supplier')) : null, aliases, ...(editing ? {} : { showcase: 0, godown: 0 }) }
+    try { if (editing) await updateItem(editing.id, data); else await createItem(data); setAdding(false); setEditing(null); setSaved(editing ? 'Product updated.' : 'Product added with zero starting stock.'); await refresh() }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save the product.') }
+    finally { setBusy(false) }
+  }
+  async function prepareTransfer(event: FormEvent) {
+    event.preventDefault(); const qty = Number(moveQty)
+    if (!moveItemId || !Number.isInteger(qty) || qty < 1) { setError('Choose an item and a positive whole quantity.'); return }
+    setBusy(true); setError('')
+    try { const result = await transferStock(Number(moveItemId), qty, moveFrom, moveFrom === 'godown' ? 'showcase' : 'godown'); if (!result.proposal) setError(result.reply_en || 'The backend did not prepare a transfer.'); else setProposal(result.proposal) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the transfer.') }
+    finally { setBusy(false) }
+  }
+  async function resolveTransfer(accept: boolean) {
+    if (!proposal) return
+    setBusy(true); setError('')
     try {
-      const result = await receiveStock(Number(itemId), qty, location)
-      setReceipt(result)
-      setQuantity('')
-      try { setItems(await getItems(query)) }
-      catch { setError('Stock was received, but the updated inventory could not be loaded. Use Refresh to try again.') }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not receive this stock.')
-    } finally { setBusy(false) }
+      if (accept && transferKey.current?.proposalId !== proposal.id) transferKey.current = { proposalId: proposal.id, key: crypto.randomUUID() }
+      const result = accept ? await confirm(proposal.id, transferKey.current!.key) : await cancel(proposal.id)
+      if (!accept || result.ok !== false) { setProposal(null); transferKey.current = null; setSaved(accept ? result.reply_en : 'Transfer cancelled.'); await refresh() }
+      else setError(result.reply_en || 'The transfer could not be completed.')
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not complete the transfer.') }
+    finally { setBusy(false) }
   }
 
-  useEffect(() => { void refresh('') }, [])
-  return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">SHOP INVENTORY</span><h2>Stock</h2></div><button className="refresh" onClick={() => void refresh()} disabled={busy}>Refresh</button></div><form className="stock-search" onSubmit={e => { e.preventDefault(); void refresh() }}><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search items" aria-label="Search stock"/><button disabled={busy}>Search</button></form>
-    <section className="data-section receive-section"><h3>Receive stock</h3><p>Add arriving stock to an item and location. Munshi will show any customer callbacks triggered by the backend.</p>
-      <form className="receive-form" onSubmit={event => void receive(event)}>
-        <label>Item<select required value={itemId} onChange={event => setItemId(event.target.value)}><option value="">Choose an item</option>{items.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-        <label>Quantity<input required type="number" min="1" step="1" inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)} /></label>
-        <label>Location<select value={location} onChange={event => setLocation(event.target.value as 'showcase' | 'godown')}><option value="godown">Godown</option><option value="showcase">Showcase</option></select></label>
-        <button className="primary-action" disabled={busy || !items.length}>{busy ? 'Saving…' : 'Receive stock'}</button>
-      </form>
-    </section>
-    {receipt && <article className="success-card" role="status"><strong>Stock received</strong><p>Showcase: {receipt.balances.showcase} · Godown: {receipt.balances.godown} · Total: {receipt.balances.total}</p>{receipt.callbacks.length > 0 && <><h3>Customers to call</h3>{receipt.callbacks.map(callback => <p key={callback.id}>{callback.customer || 'Customer'} · {callback.item}: {callback.reply_en}</p>)}</>}</article>}
-    {busy && !items.length && <p className="status-card">Loading stock…</p>}{error && <p className="error-card" role="alert">{error}</p>}{!busy && !error && !items.length && <p className="empty-card">No inventory items found.</p>}
-    {items.map(item => <article className={`data-card ${item.low ? 'low-stock' : ''}`} key={item.id}><div className="card-top"><strong>{item.label}</strong>{item.low && <span className="status-chip waiting">Low stock</span>}</div><p>Showcase <b>{item.showcase}</b> · Godown <b>{item.godown}</b></p><span>Total {item.total} {item.unit} · Reorder level {item.reorder_level}</span><small>{item.supplier ? `Supplier: ${item.supplier}` : 'No supplier listed'}</small></article>)}
+  const visibleItems = showAttention ? attention : items
+  return <section className="data-screen stock-screen"><div className="screen-heading"><div><span className="eyebrow">SHOP INVENTORY</span><h2>Stock</h2></div><div className="row-actions"><button className="refresh" onClick={() => void refresh()} disabled={busy}>Refresh</button><button className="primary-action" onClick={() => { setAdding(true); setEditing(null) }}>Add product</button></div></div>
+    <form className="stock-search" onSubmit={event => { event.preventDefault(); void refresh() }}><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search items" aria-label="Search stock"/><button disabled={busy}>Search</button><button type="button" className="refresh" aria-pressed={showAttention} onClick={() => setShowAttention(value => !value)}>{showAttention ? 'All stock' : `Needs action (${attention.length})`}</button></form>
+    {(adding || editing) && <form className="receive-form contact-form product-form" onSubmit={event => void saveItem(event)}><h3>{editing ? `Edit ${editing.label}` : 'Add product'}</h3><label>Name<input name="name" required defaultValue={editing?.name ?? ''} /></label><label>Size<input name="size" defaultValue={editing?.size ?? ''} /></label><label>Unit<input name="unit" defaultValue={editing?.unit ?? 'pcs'} /></label><label>Price (₹, optional)<input name="price" type="number" min="0" step="1" defaultValue={editing?.price_inr ?? ''} /></label><label>Reorder level<input name="reorder" type="number" min="0" step="1" defaultValue={editing?.reorder_level ?? 0} /></label><label>Supplier<select name="supplier" defaultValue={editing?.supplier_id ?? ''}><option value="">No supplier</option>{suppliers.map(supplier => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label><label>Aliases, comma separated<input name="aliases" defaultValue={editing?.aliases?.join(', ') ?? ''} /></label><div className="row-actions"><button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save product'}</button><button type="button" className="refresh" onClick={() => { setAdding(false); setEditing(null) }}>Cancel</button></div></form>}
+    <section className="data-section"><h3>Receive stock</h3><p className="settings-description">Add arriving stock at a location. Customer callbacks are returned by the backend when applicable.</p><form className="receive-form" onSubmit={event => void receive(event)}><label>Item<select required value={itemId} onChange={event => setItemId(event.target.value)}><option value="">Choose an item</option>{items.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><label>Quantity<input required type="number" min="1" step="1" inputMode="numeric" value={quantity} onChange={event => setQuantity(event.target.value)} /></label><label>Location<select value={location} onChange={event => setLocation(event.target.value as 'showcase' | 'godown')}><option value="godown">Godown</option><option value="showcase">Showcase</option></select></label><button className="primary-action" disabled={busy || !items.length}>{busy ? 'Saving…' : 'Receive stock'}</button></form></section>
+    <section className="data-section"><h3>Move between locations</h3><p className="settings-description">Move stock between the showcase and godown.</p><form className="receive-form" onSubmit={event => void prepareTransfer(event)}><label>Item<select required value={moveItemId} onChange={event => setMoveItemId(event.target.value)}><option value="">Choose an item</option>{items.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><label>Quantity<input required min="1" step="1" type="number" value={moveQty} onChange={event => setMoveQty(event.target.value)} /></label><label>Move from<select value={moveFrom} onChange={event => setMoveFrom(event.target.value as 'showcase' | 'godown')}><option value="godown">Godown → Showcase</option><option value="showcase">Showcase → Godown</option></select></label><button className="primary-action" disabled={busy}>Prepare transfer</button></form></section>
+    {proposal && <article className="confirm-card"><p>Move {proposal.qty} {proposal.unit} {proposal.item_label}</p><p className="confirm-route">{proposal.from} → {proposal.to}</p><div className="actions"><button disabled={busy} onClick={() => void resolveTransfer(true)}>Confirm move</button><button className="cancel" disabled={busy} onClick={() => void resolveTransfer(false)}>Cancel</button></div></article>}
+    {receipt && <article className="success-card" role="status"><strong>Stock received</strong><p>Showcase: {receipt.balances.showcase} · Godown: {receipt.balances.godown} · Total: {receipt.balances.total}</p>{receipt.callbacks.length > 0 && <><h3>Customers to call</h3>{receipt.callbacks.map(callback => <p key={callback.id}>{callback.customer || 'Customer'} · {callback.item}: {callback.reply_en}</p>)}</>}</article>}{saved && <p className="success-card" role="status">{saved}</p>}
+    {busy && !items.length && <p className="status-card">Loading stock…</p>}{error && <p className="error-card" role="alert">{error}</p>}{!busy && !error && !visibleItems.length && <p className="empty-card">No {showAttention ? 'stock actions' : 'inventory items'} found.</p>}
+    <div className="stock-table-wrap"><table className="stock-table"><thead><tr><th>ID</th><th>Product</th><th>Showcase</th><th>Godown</th><th>Total</th><th>Price</th><th>Supplier</th><th>Reorder level</th><th>Suggested action</th><th>Manage</th></tr></thead><tbody>{visibleItems.map(item => <tr key={item.id}><td>{item.id}</td><th scope="row">{item.label}<small>{item.unit}</small></th><td>{item.showcase}</td><td>{item.godown}</td><td>{item.total}</td><td>{item.price_inr == null ? 'Unknown' : `₹${item.price_inr}`}</td><td>{item.supplier || '—'}</td><td>{item.reorder_level}</td><td>{'recommended_action' in item && typeof item.recommended_action === 'string' ? item.recommended_action.replaceAll('_', ' ') : item.low ? 'Low stock' : '—'}</td><td><button className="small-action" onClick={() => { setEditing(item); setAdding(false) }}>Edit</button></td></tr>)}</tbody></table></div>
+    <div className="stock-mobile">{visibleItems.map(item => <article className={`data-card ${item.low ? 'low-stock' : ''}`} key={item.id}><div className="card-top"><strong>{item.label}</strong><div className="row-actions"><button onClick={() => { setEditing(item); setAdding(false) }}>Edit</button>{item.low && <span className="status-chip waiting">Low stock</span>}</div></div><p>Showcase <b>{item.showcase}</b> · Godown <b>{item.godown}</b></p><span>Total {item.total} {item.unit} · Reorder level {item.reorder_level}</span><small>{item.price_inr == null ? 'Price unknown' : `₹${item.price_inr}`} · {item.supplier ? `Supplier: ${item.supplier}` : 'No supplier listed'}</small>{'recommended_action' in item && typeof item.recommended_action === 'string' && <small>Action: {item.recommended_action.replaceAll('_', ' ')}</small>}</article>)}</div>
+    <section className="data-section"><h3>Recent stock movements</h3>{movements.length ? movements.slice(0, 10).map(row => <article className="data-row" key={row.id}><strong>{row.reason} · {row.item}</strong><span>{row.qty} · {row.from || 'New'} → {row.to || 'Recorded'} · {new Date(`${row.created_at}Z`).toLocaleString('en-IN')}</span></article>) : <p className="empty-note">No stock movements recorded.</p>}</section>
   </section>
 }

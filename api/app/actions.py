@@ -5,7 +5,7 @@ import uuid
 from datetime import timedelta
 
 from rapidfuzz import fuzz
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -13,7 +13,8 @@ from . import briefing, matcher, parser_llm, parser_rules, replies
 from .briefing import balances, request_view
 from .db import now
 from .normalise import normalise
-from .models import Customer, CustomerRequest, Inventory, Item, ItemAlias, Operation, Proposal, StockMovement, Supplier
+from .models import (Bill, Customer, CustomerRequest, CustomerRequestHistory, Inventory, Item, ItemAlias,
+                     Operation, Proposal, StockMovement, Supplier)
 
 log = logging.getLogger("munshi")
 LOCATIONS = ("showcase", "godown")
@@ -56,6 +57,16 @@ def _by_name(db: Session, model, name: str | None):
 def _pending(db: Session) -> Proposal | None:
     return db.scalar(select(Proposal).where(Proposal.status == "awaiting_confirmation", Proposal.expires_at > now())
                      .order_by(Proposal.id.desc()))
+
+
+def _cancel_pending_proposals(db: Session) -> None:
+    pending = db.scalars(select(Proposal).where(Proposal.status == "awaiting_confirmation")).all()
+    for proposal in pending:
+        if proposal.action.get("type") == "bill":
+            bill = db.get(Bill, proposal.action["bill_id"])
+            if bill is not None and bill.status == "draft":
+                db.delete(bill)
+        proposal.status = "cancelled"
 
 
 def parse(db: Session, text: str, pending: bool) -> dict:
@@ -163,7 +174,7 @@ def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None,
     if intent == "yes":
         return confirm(db, pending.id, str(uuid.uuid4())) if pending else replies.no_pending()
     # "thappu, moonu box", or just "moonu box" / "anju" after "Anju-va, aimbadhu-va?": change only the quantity.
-    if pending and p["qty"] and (intent == "no" or (intent == "unknown" and not p["item"])):
+    if pending and pending.action.get("type") == "move" and p["qty"] and (intent == "no" or (intent == "unknown" and not p["item"])):
         a = pending.action
         return _propose_move(db, db.get(Item, a["item_id"]), p["qty"], a["from"], a["to"],
                              checked=p["qty"] == a["qty"])  # same number said again = the big number is right
@@ -176,7 +187,11 @@ def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None,
     if intent == "forget":
         return cancel(db, pending.id) if pending else forget_last_request(db)
     if intent == "add_item":
-        return replies.not_supported_yet()
+        return _propose_add_item(db, p)
+    if intent in ("add_customer", "add_supplier"):
+        return _propose_contact(db, p, "customer" if intent == "add_customer" else "supplier")
+    if intent == "sale":
+        return _propose_sale(db, p, item_id, heard)
     if intent not in ITEM_INTENTS:
         return replies.did_not_hear()
     if not (p["item"] or item_id):
@@ -198,6 +213,95 @@ def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None,
         return shortage(db, item.id)
     b = balances(db, item.id)
     return {**replies.stock_answer(b["showcase"], b["godown"]), "item": briefing.item_view(db, item)}
+
+
+def _propose_add_item(db: Session, p: dict) -> dict:
+    name = (p.get("item") or "").strip()
+    if not name:
+        return _ask(p, replies.did_not_hear())
+    size = p.get("size")
+    existing = db.scalar(select(Item).where(func.lower(Item.name) == name.casefold(), Item.size == size))
+    if existing:
+        return {"reply_ta": f"{existing.label} catalogue-la irukku.",
+                "reply_en": f"{existing.label} is already in the catalogue.", "item": briefing.item_view(db, existing)}
+    action = {"type": "add_item", "name": name, "size": size, "unit": "pcs",
+              "brand": None, "price_inr": None, "reorder_level": 0, "supplier_id": None,
+              "aliases": [], "showcase": 0, "godown": 0}
+    proposal = Proposal(action=action, expires_at=now() + PROPOSAL_TTL)
+    _cancel_pending_proposals(db)
+    db.add(proposal)
+    db.commit()
+    label = f"{name} {size}" if size else name
+    return {"intent": "add_item", "confirmation_required": True,
+            "reply_ta": f"{label}-a price set pannama add pannattuma? Sariya?",
+            "reply_en": f"Add {label} with unknown price and zero stock? Please confirm.",
+            "proposal": {"id": proposal.id, "type": "add_item", "item_label": label}}
+
+
+def _propose_contact(db: Session, p: dict, kind: str) -> dict:
+    name = (p.get("contact_name") or p.get("item") or "").strip()
+    if not name:
+        return _ask(p, replies.did_not_hear())
+    model = Customer if kind == "customer" else Supplier
+    existing = _by_name(db, model, name)
+    if existing:
+        return {"reply_ta": f"{existing.name} already contact list-la irukkaaru.",
+                "reply_en": f"{existing.name} is already in the {kind} list."}
+    action = {"type": "add_contact", "kind": kind, "name": name,
+              "phone": p.get("phone") if kind == "customer" else None,
+              "whatsapp": p.get("whatsapp") if kind == "supplier" else None}
+    proposal = Proposal(action=action, expires_at=now() + PROPOSAL_TTL)
+    _cancel_pending_proposals(db)
+    db.add(proposal)
+    db.commit()
+    contact = f"{kind.title()} {name}"
+    detail = action["phone"] if kind == "customer" else action["whatsapp"]
+    response_detail = f", number {detail}" if detail else ", no number"
+    return {"intent": f"add_{kind}", "confirmation_required": True,
+            "reply_ta": f"{contact}{response_detail}. Add pannattuma? Sariya?",
+            "reply_en": f"Add {contact}{response_detail}? Please confirm.",
+            "proposal": {"id": proposal.id, "type": "add_contact", "kind": kind, "name": name}}
+
+
+def _propose_sale(db: Session, p: dict, item_id: int | None, heard: str, matched: Item | None = None) -> dict:
+    from . import management
+
+    item = matched
+    if item is None:
+        if not (p.get("item") or item_id):
+            return _ask(p, replies.did_not_hear())
+        item, early = _resolve_item(db, p, item_id, heard)
+        if early:
+            return _ask(p, early)
+    if item is None:
+        return _ask(p, replies.did_not_hear())
+    if not p.get("qty"):
+        return _ask(p, replies.did_not_hear())
+    if item.price_inr is None:
+        return {"reply_ta": f"{item.label}-oda vilai theriyala. Mudhala price set pannunga.",
+                "reply_en": f"Price is not set for {item.label}. Set a price before billing."}
+    available = balances(db, item.id)["showcase"]
+    if available < p["qty"]:
+        return {"reply_ta": f"Showcase-la {available} thaan irukku. Godown-la irundhu maathunga.",
+                "reply_en": f"Only {available} in the showcase; move stock from the godown first."}
+    customer = _by_name(db, Customer, p.get("customer"))
+    bill = management.create_bill(db, {
+        "idempotency_key": str(uuid.uuid4()), "customer_id": customer.id if customer else None,
+        "lines": [{"item_id": item.id, "qty": p["qty"]}],
+    })
+    proposal = Proposal(action={"type": "bill", "bill_id": bill["id"], "item_id": item.id,
+                                "qty": p["qty"]}, expires_at=now() + PROPOSAL_TTL)
+    _cancel_pending_proposals(db)
+    db.add(proposal)
+    db.commit()
+    line = bill["lines"][0]
+    return {"intent": "sale", "confirmation_required": True,
+            "reply_ta": f"{p['qty']} {item.unit} {item.label}, ₹{line['amount_inr']}. Bill confirm pannattuma?",
+            "reply_en": f"Bill {p['qty']} {item.unit} {item.label} for ₹{line['amount_inr']}? Please confirm.",
+            "proposal": {"id": proposal.id, "type": "bill", "bill_id": bill["id"],
+                         "item_id": item.id, "item_label": item.label, "qty": p["qty"],
+                         "unit": item.unit, "amount_inr": line["amount_inr"]},
+            "bill": bill}
 
 
 def _resolve_item(db: Session, p: dict, item_id: int | None, heard: str = "") -> tuple[Item | None, dict | None]:
@@ -260,6 +364,8 @@ def _save_request(db: Session, p: dict, item: Item | None) -> dict:
     req = CustomerRequest(item_id=item.id if item else None, item_text=text,
                           customer_id=customer.id if customer else None, count=p["qty"] or 1)
     db.add(req)
+    db.flush()
+    db.add(CustomerRequestHistory(request_id=req.id, from_status=None, to_status="waiting"))
     db.commit()
     return {**replies.refused_saved(customer.name if customer else None, text), "saved_request_id": req.id}
 
@@ -268,7 +374,7 @@ def _propose_move(db: Session, item: Item, qty: int, frm: str, to: str, checked:
     have = balances(db, item.id)[frm]
     if qty > have:
         return replies.not_enough(frm, have)
-    db.execute(update(Proposal).where(Proposal.status == "awaiting_confirmation").values(status="cancelled"))
+    _cancel_pending_proposals(db)
     action = {"type": "move", "item_id": item.id, "qty": qty, "from": frm, "to": to}
     prop = Proposal(action=action, expires_at=now() + PROPOSAL_TTL)
     db.add(prop)
@@ -306,6 +412,36 @@ def confirm(db: Session, proposal_id: int, idempotency_key: str) -> dict:
         raise Conflict("proposal is cancelled or expired")
 
     a = prop.action
+    if a.get("type") in ("bill", "add_item", "add_contact"):
+        from . import management
+
+        if a["type"] == "bill":
+            bill = management.complete_bill(db, a["bill_id"], commit=False)
+            result = {"ok": True, "intent": "sale", "bill": bill,
+                      "reply_ta": f"Bill mudinjiduchu. Total ₹{bill['total_inr']}.",
+                      "reply_en": f"Bill completed. Total ₹{bill['total_inr']}."}
+        elif a["type"] == "add_item":
+            item = management.create_item(db, a, commit=False)
+            result = {"ok": True, "intent": "add_item", "item": item,
+                      "reply_ta": f"{item['label']} catalogue-la add pannitten.",
+                      "reply_en": f"Added {item['label']} to the catalogue."}
+        else:
+            contact = management.create_contact(db, a["kind"], a, commit=False)
+            result = {"ok": True, "intent": f"add_{a['kind']}", "contact": contact,
+                      "reply_ta": f"{contact['name']} contact list-la add pannitten.",
+                      "reply_en": f"Added {contact['name']} to the {a['kind']} list."}
+        prop.status = "committed"
+        db.add(Operation(idempotency_key=idempotency_key, proposal_id=prop.id, result=result))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            existing = db.get(Operation, idempotency_key)
+            if existing:
+                return existing.result
+            raise
+        return result
+
     src, dst = _inv(db, a["item_id"], a["from"]), _inv(db, a["item_id"], a["to"])
     if src.qty < a["qty"]:  # recheck at confirm time, stock may have changed
         return {"ok": False, **replies.not_enough(a["from"], src.qty)}
@@ -329,6 +465,10 @@ def cancel(db: Session, proposal_id: int) -> dict:
     if prop is None:
         raise NotFound("proposal not found")
     if prop.status == "awaiting_confirmation":
+        if prop.action.get("type") == "bill":
+            bill = db.get(Bill, prop.action["bill_id"])
+            if bill is not None and bill.status == "draft":
+                db.delete(bill)
         prop.status = "cancelled"
         db.commit()
     return replies.cancelled()
@@ -359,6 +499,7 @@ def receive(db: Session, item_id: int, qty: int, location: str) -> dict:
         for r in db.scalars(select(CustomerRequest).where(CustomerRequest.item_id == item_id,
                                                           CustomerRequest.status == "waiting")).all():
             r.status, r.arrived_at = "arrived", now()
+            db.add(CustomerRequestHistory(request_id=r.id, from_status="waiting", to_status="arrived"))
             callbacks.append({**request_view(r), **replies.callback(r.customer.name if r.customer else None, r.item.label)})
     db.commit()
     return {"item_id": item_id, "balances": balances(db, item_id), "callbacks": callbacks}
@@ -375,6 +516,7 @@ def undo_request(db: Session, request_id: int) -> dict:
     r = _request(db, request_id)
     if r.status != "waiting" or now() - r.created_at > UNDO_WINDOW:
         raise Conflict("undo is only possible within 10 seconds")
+    db.add(CustomerRequestHistory(request_id=r.id, from_status=r.status, to_status="undone"))
     r.status = "undone"
     db.commit()
     return request_view(r)
@@ -388,6 +530,7 @@ def forget_last_request(db: Session) -> dict:
                    .order_by(CustomerRequest.created_at.desc(), CustomerRequest.id.desc())).first()
     if r is None:
         return replies.nothing_to_forget()
+    db.add(CustomerRequestHistory(request_id=r.id, from_status=r.status, to_status="undone"))
     r.status = "undone"
     db.commit()
     return {**replies.forgot(r.item_text), "undone_request_id": r.id}
@@ -397,6 +540,7 @@ def mark_called(db: Session, request_id: int) -> dict:
     r = _request(db, request_id)
     if r.status not in ("waiting", "arrived"):
         raise Conflict(f"request is {r.status}")
+    db.add(CustomerRequestHistory(request_id=r.id, from_status=r.status, to_status="called"))
     r.status, r.called_at = "called", now()
     db.commit()
     return request_view(r)

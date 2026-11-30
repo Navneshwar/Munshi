@@ -176,7 +176,9 @@ def test_send_order_by_voice(db):
 def test_api_without_keys(db):
     client = TestClient(app)
     assert client.get("/api/health").json() == {"ok": True, "keys": {"openai": False, "groq": False, "local_ai": False, "google_tts": False}}
-    assert client.post("/api/sample-data").json() == {"loaded": False}  # idempotent
+    sample = client.post("/api/sample-data").json()
+    assert sample["status"] == "already_loaded" and sample["loaded"] is False  # idempotent
+    assert sample["counts"]["items"] > 0 and sample["counts"]["suppliers"] == 3
     assert client.post("/api/stt", content=b"x").status_code == 501
     assert client.post("/api/interpret", json={"text": "Anchor bolt 10 mm evlo irukku"}).status_code == 200
     assert client.post("/api/requests/9999/undo").status_code == 404
@@ -282,3 +284,10 @@ def test_every_sentence_is_logged_with_what_was_understood(db, caplog):
     assert "Mukkal inch CPVC elbow theernduchu" in lines[0] and "intent=shortage" in lines[0]
     assert "size=3/4 inch" in lines[0] and "Noted." in lines[0]
     assert "'hmm'" in lines[1] and "didn't hear" in lines[1]
+
+
+def test_sale_phrases():
+    from app import parser_rules
+    assert parser_rules.parse("bill pannu rendu anchor bolt")["intent"] == "sale"
+    p = parser_rules.parse("sell pannitten anju screw")
+    assert (p["intent"], p["item"], p["qty"]) == ("sale", "screw", 5)

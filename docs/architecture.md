@@ -37,7 +37,8 @@ The optional `local-ai` Compose profile adds `ollama` and `ollama-pull` services
 ### Backend (`api/app`)
 
 - `main.py`: FastAPI application, request schemas, HTTP routes and error handlers.
-- `actions.py`: interpretation orchestration and write-side business operations.
+- `actions.py`: interpretation orchestration and validated voice/write-side business operations.
+- `management.py`: validated catalogue, inventory, contact, request, settings and billing operations.
 - `normalise.py`: Tamil-script replacement/transliteration, number/fraction, size and location normalization, sound skeleton.
 - `parser_rules.py`: default keyword/sound-based intent and entity parser.
 - `matcher.py`: RapidFuzz catalogue matching and candidate selection.
@@ -53,13 +54,15 @@ The optional `local-ai` Compose profile adds `ollama` and `ollama-pull` services
 1. Docker Compose starts the API and web containers.
 2. The API imports its SQLAlchemy models and runs `Base.metadata.create_all(engine)` at startup.
 3. Nginx serves the built React application at `http://localhost:8080`.
-4. The user loads sample data through Settings. `POST /api/sample-data` calls `sample_data.load()`. It does nothing if a supplier already exists; otherwise it inserts suppliers, customers, catalogue items, aliases and showcase/godown balances.
+4. The user loads sample data through Settings. `POST /api/sample-data` calls `sample_data.load()`. It only inserts the fictional dataset if no shop data exists; the all-or-nothing load includes suppliers, customers, catalogue items, aliases, inventory and requests, and returns actual counts.
 5. The owner speaks through the browser recognition interface or types a sentence.
 6. The frontend calls `POST /api/interpret`.
 7. The backend selects the best browser transcript alternative, parses it, matches any item against the shop catalogue and returns a reply, candidate list or pending proposal.
 8. For stock movement, the frontend displays a confirmation card. Only after confirmation does it call `POST /api/confirm`.
 9. The backend rechecks stock and commits the inventory changes, movement record, proposal status and idempotency record together.
 10. The frontend displays Tanglish and English replies and uses browser speech synthesis when enabled.
+
+Billing uses `POST /api/bills` to save immutable line snapshots, then requires an explicit `POST /api/bills/{id}/complete` operation. The completion transaction checks showcase stock, deducts only showcase quantities, records sale movements and marks the bill completed. Dashboard sales totals are derived from completed bills.
 
 ## 5. Voice request sequence
 
@@ -142,5 +145,6 @@ All application routes are under `/api`. Nginx proxies browser requests to the A
 - The application is a single-shop local prototype; there is no authentication or multi-tenant boundary.
 - `add_item` is parsed but not implemented as a write operation.
 - The optional local-model setup is performed through Docker Compose; there is no in-app download popup/progress flow.
-- The current product does not maintain a sales/billing ledger. “Sales value” is the known catalogue value of turned-away requests.
+- Turned-away request value is a separate estimate based on current catalogue prices; it is not sales revenue.
+- Talk supports confirmed single-item sale commands, product creation and customer/supplier creation. Multi-line bills and customer/supplier reads or updates still use the structured APIs.
 - The backend has a Whisper endpoint, but the current frontend uses browser recognition.

@@ -2,14 +2,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Settings from './Settings'
 
-const mocks = vi.hoisted(() => ({ getHealth: vi.fn(), loadSampleData: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getHealth: vi.fn(), getSettings: vi.fn(), updateSettings: vi.fn(), loadSampleData: vi.fn() }))
 
-vi.mock('../api', () => ({ getHealth: mocks.getHealth, loadSampleData: mocks.loadSampleData }))
+vi.mock('../api', () => ({ getHealth: mocks.getHealth, getSettings: mocks.getSettings, updateSettings: mocks.updateSettings, loadSampleData: mocks.loadSampleData }))
 
 describe('Settings', () => {
   beforeEach(() => {
     mocks.getHealth.mockReset().mockResolvedValue({ ok: true, keys: { openai: false, groq: true, local_ai: true, google_tts: false } })
-    mocks.loadSampleData.mockReset().mockResolvedValue({ loaded: true, items: 29 })
+    mocks.getSettings.mockReset().mockResolvedValue({ shop_name: '', phone: '', address: '', language: 'Tamil', units: { quantity: 'pcs' } })
+    mocks.updateSettings.mockReset()
+    mocks.loadSampleData.mockReset().mockResolvedValue({ status: 'loaded', loaded: true, counts: { items: 29, aliases: 40, customers: 4, suppliers: 2, requests: 3 } })
   })
 
   it('shows key status and confirms a successful sample load', async () => {

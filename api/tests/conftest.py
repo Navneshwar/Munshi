@@ -20,6 +20,8 @@ def db():
     Base.metadata.create_all(engine)
     actions._question.clear()  # Munshi's open question must not leak between tests
     session = SessionLocal()
-    sample_data.load(session)
+    # Keep operation-focused tests free of the four demo requests; the sample-loader tests exercise
+    # the full jury dataset, including requests, in a separate isolated database.
+    sample_data.load(session, include_requests=False)
     yield session
     session.close()

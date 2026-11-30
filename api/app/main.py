@@ -1,15 +1,16 @@
 import logging
 import os
-from typing import Annotated
+from typing import Annotated, Literal
 
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import actions, briefing, parser_llm, replies, sample_data
+from . import actions, briefing, management, parser_llm, replies, sample_data
 from .db import Base, engine, get_db
+from .models import Item
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")  # shows the "munshi" sentence log
 
@@ -52,7 +53,88 @@ class CancelIn(BaseModel):
 class ReceiveIn(BaseModel):
     item_id: int
     qty: int = Field(gt=0)
-    location: str = "godown"
+    location: Literal["showcase", "godown"] = "godown"
+
+
+class ItemCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    size: str | None = Field(default=None, max_length=100)
+    unit: str = Field(default="pcs", min_length=1, max_length=40)
+    brand: str | None = Field(default=None, max_length=100)
+    price_inr: int | None = Field(default=None, ge=0)
+    reorder_level: int = Field(default=0, ge=0)
+    supplier_id: int | None = None
+    aliases: list[str] = Field(default_factory=list, max_length=30)
+    showcase: int = Field(default=0, ge=0)
+    godown: int = Field(default=0, ge=0)
+
+
+class ItemUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    size: str | None = Field(default=None, max_length=100)
+    unit: str | None = Field(default=None, min_length=1, max_length=40)
+    brand: str | None = Field(default=None, max_length=100)
+    price_inr: int | None = Field(default=None, ge=0)
+    reorder_level: int | None = Field(default=None, ge=0)
+    supplier_id: int | None = None
+    aliases: list[str] | None = Field(default=None, max_length=30)
+
+
+class TransferIn(BaseModel):
+    item_id: int
+    qty: int = Field(gt=0)
+    from_location: Literal["showcase", "godown"] = Field(alias="from")
+    to_location: Literal["showcase", "godown"] = Field(alias="to")
+
+
+class RequestCreateIn(BaseModel):
+    customer_id: int | None = None
+    item_id: int | None = None
+    item_text: str | None = Field(default=None, max_length=200)
+    count: int = Field(default=1, gt=0)
+
+
+class RequestStatusIn(BaseModel):
+    status: Literal["arrived", "called"]
+
+
+class CustomerCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    phone: str | None = Field(default=None, max_length=40)
+
+
+class CustomerUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    phone: str | None = Field(default=None, max_length=40)
+
+
+class SupplierCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    whatsapp: str = Field(default="", max_length=40)
+
+
+class SupplierUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    whatsapp: str | None = Field(default=None, max_length=40)
+
+
+class SettingsUpdateIn(BaseModel):
+    shop_name: str | None = Field(default=None, max_length=200)
+    phone: str | None = Field(default=None, max_length=40)
+    address: str | None = Field(default=None, max_length=500)
+    language: str | None = Field(default=None, max_length=40)
+    units: dict[str, str] | None = None
+
+
+class BillLineIn(BaseModel):
+    item_id: int
+    qty: int = Field(gt=0)
+
+
+class BillCreateIn(BaseModel):
+    idempotency_key: str = Field(min_length=1, max_length=100)
+    customer_id: int | None = None
+    lines: list[BillLineIn] = Field(min_length=1, max_length=100)
 
 
 def _keys() -> dict:
@@ -91,8 +173,25 @@ def called(request_id: int, db: Session = Depends(get_db)):
 
 
 @api.get("/requests")
-def requests(status: str | None = None, db: Session = Depends(get_db)):
-    return actions.list_requests(db, status)
+def requests(status: str | None = None, q: str = "", db: Session = Depends(get_db)):
+    if not q and status is None:
+        return actions.list_requests(db)
+    return management.request_list(db, status, q)
+
+
+@api.post("/requests")
+def create_request(body: RequestCreateIn, db: Session = Depends(get_db)):
+    return management.create_request(db, body.model_dump())
+
+
+@api.get("/requests/{request_id}")
+def request_detail(request_id: int, db: Session = Depends(get_db)):
+    return management.request_detail(db, request_id)
+
+
+@api.patch("/requests/{request_id}/status")
+def request_status(request_id: int, body: RequestStatusIn, db: Session = Depends(get_db)):
+    return management.update_request_status(db, request_id, body.status)
 
 
 @api.get("/items")
@@ -100,19 +199,139 @@ def items(q: str = "", db: Session = Depends(get_db)):
     return actions.search_items(db, q)
 
 
+@api.post("/items")
+def create_item(body: ItemCreateIn, db: Session = Depends(get_db)):
+    return management.create_item(db, body.model_dump())
+
+
+@api.get("/items/{item_id}")
+def item_detail(item_id: int, db: Session = Depends(get_db)):
+    item = db.get(Item, item_id)
+    if item is None:
+        raise actions.NotFound("item not found")
+    return management.item_view(db, item)
+
+
+@api.patch("/items/{item_id}")
+def update_item(item_id: int, body: ItemUpdateIn, db: Session = Depends(get_db)):
+    return management.update_item(db, item_id, body.model_dump(exclude_unset=True))
+
+
+@api.get("/inventory")
+def inventory(q: str = "", db: Session = Depends(get_db)):
+    return management.inventory_rows(db, q)
+
+
+@api.get("/inventory/attention")
+def inventory_attention(db: Session = Depends(get_db)):
+    return management.inventory_rows(db, attention=True)
+
+
+@api.get("/inventory/movements")
+def inventory_movements(item_id: int | None = None, limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
+    return management.movement_history(db, item_id, limit)
+
+
+@api.post("/inventory/transfers")
+def transfer(body: TransferIn, db: Session = Depends(get_db)):
+    if body.from_location == body.to_location:
+        raise ValueError("from and to locations must differ")
+    item = db.get(Item, body.item_id)
+    if item is None:
+        raise actions.NotFound("item not found")
+    result = actions._propose_move(db, item, body.qty, body.from_location, body.to_location)
+    if "proposal" in result:
+        result["confirmation_required"] = True
+    return result
+
+
 @api.get("/customers")
-def customers(db: Session = Depends(get_db)):
-    return briefing.customer_directory(db)
+def customers(q: str = "", db: Session = Depends(get_db)):
+    if not q:
+        return briefing.customer_directory(db)
+    return management.list_contacts(db, "customer", q)
+
+
+@api.post("/customers")
+def create_customer(body: CustomerCreateIn, db: Session = Depends(get_db)):
+    return management.create_contact(db, "customer", body.model_dump())
+
+
+@api.get("/customers/{customer_id}")
+def customer_detail(customer_id: int, db: Session = Depends(get_db)):
+    return management.get_contact(db, "customer", customer_id)
+
+
+@api.patch("/customers/{customer_id}")
+def update_customer(customer_id: int, body: CustomerUpdateIn, db: Session = Depends(get_db)):
+    return management.update_contact(db, "customer", customer_id, body.model_dump(exclude_unset=True))
+
+
+@api.delete("/customers/{customer_id}")
+def delete_customer(customer_id: int, db: Session = Depends(get_db)):
+    return management.delete_contact(db, "customer", customer_id)
 
 
 @api.get("/suppliers")
-def suppliers(db: Session = Depends(get_db)):
-    return briefing.supplier_directory(db)
+def suppliers(q: str = "", db: Session = Depends(get_db)):
+    if not q:
+        return briefing.supplier_directory(db)
+    return management.list_contacts(db, "supplier", q)
+
+
+@api.post("/suppliers")
+def create_supplier(body: SupplierCreateIn, db: Session = Depends(get_db)):
+    return management.create_contact(db, "supplier", body.model_dump())
+
+
+@api.get("/suppliers/{supplier_id}")
+def supplier_detail(supplier_id: int, db: Session = Depends(get_db)):
+    return management.get_contact(db, "supplier", supplier_id)
+
+
+@api.patch("/suppliers/{supplier_id}")
+def update_supplier(supplier_id: int, body: SupplierUpdateIn, db: Session = Depends(get_db)):
+    return management.update_contact(db, "supplier", supplier_id, body.model_dump(exclude_unset=True))
+
+
+@api.delete("/suppliers/{supplier_id}")
+def delete_supplier(supplier_id: int, db: Session = Depends(get_db)):
+    return management.delete_contact(db, "supplier", supplier_id)
+
+
+@api.get("/settings")
+def get_settings(db: Session = Depends(get_db)):
+    return management.get_settings(db)
+
+
+@api.patch("/settings")
+def update_settings(body: SettingsUpdateIn, db: Session = Depends(get_db)):
+    return management.update_settings(db, body.model_dump(exclude_unset=True))
+
+
+@api.get("/bills")
+def bills(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
+    return management.list_bills(db, limit)
+
+
+@api.post("/bills")
+def create_bill(body: BillCreateIn, db: Session = Depends(get_db)):
+    return management.create_bill(db, body.model_dump())
+
+
+@api.get("/bills/{bill_id}")
+def bill_detail(bill_id: int, db: Session = Depends(get_db)):
+    return management.get_bill(db, bill_id)
+
+
+@api.post("/bills/{bill_id}/complete")
+def complete_bill(bill_id: int, db: Session = Depends(get_db)):
+    return management.complete_bill(db, bill_id)
 
 
 @api.get("/insights")
-def get_insights(db: Session = Depends(get_db)):
-    return briefing.insights(db)
+def get_insights(days: int = Query(default=7, ge=1, le=365), db: Session = Depends(get_db)):
+    return briefing.insights(db, days)
 
 
 @api.get("/briefing")

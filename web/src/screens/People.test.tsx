@@ -1,0 +1,70 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import People from './People'
+
+const mocks = vi.hoisted(() => ({ getCustomers: vi.fn(), getSuppliers: vi.fn(), createCustomer: vi.fn(), createSupplier: vi.fn(), updateCustomer: vi.fn(), updateSupplier: vi.fn(), deleteCustomer: vi.fn(), deleteSupplier: vi.fn() }))
+vi.mock('../api', async importOriginal => ({
+  ...await importOriginal<typeof import('../api')>(),
+  getCustomers: mocks.getCustomers, getSuppliers: mocks.getSuppliers,
+  createCustomer: mocks.createCustomer, createSupplier: mocks.createSupplier,
+  updateCustomer: mocks.updateCustomer, updateSupplier: mocks.updateSupplier,
+  deleteCustomer: mocks.deleteCustomer, deleteSupplier: mocks.deleteSupplier,
+}))
+
+describe('People directory', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  beforeEach(() => {
+    mocks.getCustomers.mockReset().mockResolvedValue([]); mocks.getSuppliers.mockReset().mockResolvedValue([])
+    mocks.createCustomer.mockReset().mockResolvedValue({ id: 2, name: 'Murugan', phone: '919800000001', requests: [] })
+    mocks.createSupplier.mockReset().mockResolvedValue({ id: 3, name: 'Ravi', whatsapp: '919000000001', items: [] })
+    mocks.updateCustomer.mockReset(); mocks.updateSupplier.mockReset()
+    mocks.deleteCustomer.mockReset().mockResolvedValue({ deleted: true })
+    mocks.deleteSupplier.mockReset().mockResolvedValue({ deleted: true })
+  })
+
+  it('adds customers through the customer API', async () => {
+    render(<People />)
+    await screen.findByText('No customers found.')
+    fireEvent.click(screen.getByRole('button', { name: '＋ Add customer' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Murugan' } })
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '919800000001' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(mocks.createCustomer).toHaveBeenCalledWith({ name: 'Murugan', phone: '919800000001' }))
+  })
+
+  it('uses supplier fields and supplier API independently', async () => {
+    render(<People />)
+    fireEvent.click(screen.getByRole('button', { name: 'Suppliers' }))
+    await screen.findByText('No suppliers found.')
+    fireEvent.click(screen.getByRole('button', { name: '＋ Add supplier' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Ravi' } })
+    fireEvent.change(screen.getByLabelText('WhatsApp'), { target: { value: '919000000001' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(mocks.createSupplier).toHaveBeenCalledWith({ name: 'Ravi', whatsapp: '919000000001' }))
+    expect(mocks.createCustomer).not.toHaveBeenCalled()
+  })
+
+  it('confirms customer deletion and removes the deleted contact from the list', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    mocks.getCustomers.mockResolvedValue([{ id: 2, name: 'Murugan', phone: null, requests: [] }])
+    render(<People />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Murugan' }))
+    await waitFor(() => expect(mocks.deleteCustomer).toHaveBeenCalledWith(2))
+    expect(await screen.findByText('Murugan deleted. Their requests and bills will remain, but will no longer show this customer.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Delete Murugan' })).toBeNull()
+  })
+
+  it('confirms supplier deletion and removes the supplier from the list', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    mocks.getSuppliers.mockResolvedValue([{ id: 3, name: 'Ravi', whatsapp: '', items: [] }])
+    render(<People />)
+    fireEvent.click(screen.getByRole('button', { name: 'Suppliers' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Ravi' }))
+    await waitFor(() => expect(mocks.deleteSupplier).toHaveBeenCalledWith(3))
+    expect(await screen.findByText('Ravi deleted. Their products and stock will remain, but will no longer be linked to this supplier.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Delete Ravi' })).toBeNull()
+  })
+})

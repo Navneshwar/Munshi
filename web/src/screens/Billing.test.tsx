@@ -37,6 +37,19 @@ describe('Billing workflow', () => {
     expect(mocks.completeBill).toHaveBeenCalledWith(7)
   })
 
+  it('goes back from the draft to edit the same lines', async () => {
+    render(<Billing />)
+    await screen.findByRole('option', { name: /CPVC pipe 3\/4 inch/ })
+    fireEvent.change(screen.getByLabelText('Product'), { target: { value: '12' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add line' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review bill' }))
+    expect(await screen.findByText(/Draft #7 is ready/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit bill' }))
+    expect(screen.getByLabelText('Quantity for CPVC pipe 3/4 inch')).toBeTruthy()
+    expect(mocks.completeBill).not.toHaveBeenCalled()
+  })
+
   it('shows backend draft errors without completing a bill', async () => {
     mocks.createBill.mockRejectedValueOnce(new Error('Price is not set for item'))
     render(<Billing />)

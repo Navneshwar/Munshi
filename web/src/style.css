@@ -250,3 +250,17 @@ button:disabled { opacity: .6; cursor: wait; }
   .dashboard-insight-panel,.dashboard-activity { padding:14px; }
 }
 @media (max-width:899px) { .stock-table-wrap { display:none; } .stock-mobile { display:block; } }
+
+/* Tab selection: the pill and colour fade in, the icon lifts a little, the new page fades up. */
+.bottom-nav button { cursor:pointer; transition:background-color .25s ease, color .25s ease, transform .15s ease; }
+.bottom-nav button:not(.active):hover { color:#fff; }
+.bottom-nav button:active { transform:scale(.96); }
+.bottom-nav button:focus-visible { outline:3px solid #fff; outline-offset:-3px; border-radius:14px; }
+.nav-icon { width:24px; height:24px; flex:none; transition:transform .3s cubic-bezier(.3,1.5,.6,1); }
+.bottom-nav button.active .nav-icon { transform:translateY(-2px) scale(1.1); }
+.screen-content > * { animation:page-in .22s ease-out; }
+@keyframes page-in { from { opacity:0; transform:translateY(6px); } }
+.bill-edit { margin-left:8px; }
+.bill-waiting { align-self:start; }
+@media (max-width:700px) { .nav-icon { width:20px; height:20px; } }
+@media (prefers-reduced-motion: reduce) { .bottom-nav button, .nav-icon { transition:none; } }

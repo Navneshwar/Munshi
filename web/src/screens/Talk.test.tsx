@@ -32,6 +32,15 @@ describe('Talk follow-up input', () => {
     expect(screen.getByText('Showcase 2, godown 8.').closest('.munshi-message')).toBeTruthy()
   })
 
+  it('offers the WhatsApp order link for "Ravi-ku anuppu"', async () => {
+    mocks.interpret.mockResolvedValue({ reply_ta: 'Ravi-ku order WhatsApp-la ready.', reply_en: 'Order for Ravi is ready on WhatsApp.', wa_link: 'https://wa.me/919000000001?text=order' })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Ravi-ku anuppu' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect((await screen.findByRole('link', { name: 'Open WhatsApp' })).getAttribute('href')).toBe('https://wa.me/919000000001?text=order')
+  })
+
   it('clears the typed box after sending', async () => {
     render(<Talk />)
     fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))

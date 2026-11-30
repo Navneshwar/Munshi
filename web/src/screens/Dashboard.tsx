@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SupplierOrders } from './Today'
 import { getBriefing, getInventoryAttention, type AttentionItem, type Briefing, type RequestItem } from '../api'
 
 type Page = 'Billing' | 'Stock' | 'Requests' | 'People'
@@ -53,6 +54,7 @@ export default function Dashboard({ onNavigate, onTalk }: { onNavigate: (page: P
         {activity.length ? activity.slice(0, showMoreActivity ? activity.length : 3).map((event, index) => <article className="data-row" key={`${event.type}-${event.created_at}-${index}`}><strong>{event.description}</strong><span>{event.total_inr == null ? '' : `₹${event.total_inr.toLocaleString('en-IN')} · `}{new Date(event.created_at.endsWith('Z') ? event.created_at : `${event.created_at}Z`).toLocaleString('en-IN')}</span></article>) : <p className="empty-note">No recent sales or stock activity.</p>}
         {activity.length > 3 && <button className="view-more" onClick={() => setShowMoreActivity(value => !value)}>{showMoreActivity ? 'View less' : `View more (${activity.length - 3})`}</button>}
       </section>
+      <SupplierOrders orders={briefing.reorder}/>
       <section className="dashboard-insights" aria-label="Shop follow-ups">
         <div className="dashboard-tabs" role="tablist" aria-label="Customer and stock summaries">{(Object.keys(insights) as Insight[]).map(key => <button key={key} role="tab" aria-selected={insight === key} onClick={() => { setInsight(key); setShowMore(false) }}><span>{insights[key].label}</span><strong>{insights[key].count}</strong></button>)}</div>
         <div className="dashboard-insight-panel" role="tabpanel">

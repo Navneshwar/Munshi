@@ -268,4 +268,7 @@ button:disabled { opacity: .6; cursor: wait; }
 /* Laptop/desktop only: matches the 80% browser zoom the team liked; phones keep full size (18px text, 48px buttons). */
 @media (min-width: 1024px) {
   html { zoom: 0.8; }
+  /* Zoom also shrinks vh/dvh, so 100dvh would fill only 80% of the screen: 125 = 100 / 0.8. */
+  body { min-height: 125vh; }
+  .app-shell { height: 125dvh; }
 }

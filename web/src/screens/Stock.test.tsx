@@ -97,3 +97,37 @@ describe('Stock overview', () => {
     expect(screen.queryAllByText('Wall plug 6 mm').filter(node => node.closest('table, .stock-mobile')).length).toBe(0)
   })
 })
+
+describe('Stock filters', () => {
+  it('filters by supplier and action, combines with search, and clears', async () => {
+    const base = { name: 'x', size: null, unit: 'pcs', price_inr: 10, reorder_level: 5, low: false }
+    const rows = [
+      { ...base, id: 1, label: 'Wall plug 6 mm', supplier: 'Selvam', showcase: 1, godown: 20, total: 21 },
+      { ...base, id: 2, label: 'Bib cock 1/2 inch', supplier: 'Ravi', showcase: 1, godown: 9, total: 10 },
+      { ...base, id: 3, label: 'Air horn 12 V', supplier: 'Kumar', showcase: 0, godown: 0, total: 0 },
+    ]
+    const att = (row: typeof rows[number], action: string) => ({ ...row, showcase_restock: action !== 'reorder_from_supplier', supplier_reorder: action !== 'bring_from_godown',
+      showcase_restock_qty: 1, supplier_reorder_qty: 1, recommended_action: action })
+    mocks.getInventory.mockReset().mockResolvedValue(rows)
+    mocks.getInventoryAttention.mockReset().mockResolvedValue([att(rows[0], 'bring_from_godown'), att(rows[1], 'bring_from_godown'), att(rows[2], 'reorder_from_supplier')])
+    mocks.getMovements.mockReset().mockResolvedValue([])
+    mocks.getSuppliers.mockReset().mockResolvedValue([])
+    render(<Stock />)
+    const shown = (label: string) => screen.queryAllByText(label).some(node => node.closest('table'))
+
+    await screen.findByRole('tab', { name: 'Replenishment (3)' })
+    fireEvent.change(screen.getByLabelText('Filter by action'), { target: { value: 'reorder_from_supplier' } })
+    expect(shown('Air horn 12 V') && !shown('Wall plug 6 mm')).toBe(true)
+    expect(screen.getByText('Showing 1 of 3')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Filter by action'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Filter by supplier'), { target: { value: 'Ravi' } })
+    expect(shown('Bib cock 1/2 inch') && !shown('Air horn 12 V')).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('Search stock'), { target: { value: 'plug' } })
+    expect(await screen.findByText('No products match these filters.')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(shown('Wall plug 6 mm') && shown('Bib cock 1/2 inch') && shown('Air horn 12 V')).toBe(true)
+  })
+})

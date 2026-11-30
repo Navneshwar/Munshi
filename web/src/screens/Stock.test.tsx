@@ -70,3 +70,30 @@ describe('Stock receiving', () => {
     expect(screen.getByRole('heading', { name: 'Move between locations' })).toBeTruthy()
   })
 })
+
+describe('Stock overview', () => {
+  it('shows totals, the replenishment list first, and what to do for each item', async () => {
+    const base = { name: 'x', size: null, unit: 'pcs', price_inr: 10, reorder_level: 5, supplier: 'Ravi', low: false }
+    mocks.getInventory.mockReset().mockResolvedValue([
+      { ...base, id: 1, label: 'Wall plug 6 mm', showcase: 1, godown: 20, total: 21 },
+      { ...base, id: 2, label: 'Hinge 3 inch', showcase: 12, godown: 30, total: 42 },
+    ])
+    mocks.getInventoryAttention.mockReset().mockResolvedValue([
+      { ...base, id: 1, label: 'Wall plug 6 mm', showcase: 1, godown: 20, total: 21, showcase_restock: true, supplier_reorder: false,
+        showcase_restock_qty: 4, supplier_reorder_qty: 0, recommended_action: 'bring_from_godown' },
+    ])
+    mocks.getMovements.mockReset().mockResolvedValue([])
+    mocks.getSuppliers.mockReset().mockResolvedValue([])
+    render(<Stock />)
+
+    expect(await screen.findByRole('tab', { name: 'Replenishment (1)' })).toBeTruthy()
+    expect(screen.getAllByText('Bring from godown').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('4 to showcase').length).toBeGreaterThan(0)
+    expect(screen.queryAllByText('Hinge 3 inch').filter(node => node.closest('table, .stock-mobile')).length).toBe(0)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'All inventory (2)' }))
+    expect(screen.getAllByText('Hinge 3 inch').filter(node => node.closest('table, .stock-mobile')).length).toBeGreaterThan(0)
+    fireEvent.change(screen.getByLabelText('Search stock'), { target: { value: 'hinge' } })
+    expect(screen.queryAllByText('Wall plug 6 mm').filter(node => node.closest('table, .stock-mobile')).length).toBe(0)
+  })
+})

@@ -26,7 +26,7 @@ ITEMS = [
     ("Anchor bolt", "8 mm", "box", 180, 5, "Selvam", 3, 10, ["anchor 8", "chinna anchor"]),
     ("Anchor bolt", "10 mm", "box", 220, 5, "Selvam", 4, 20, ["anchor 10"]),
     ("Anchor bolt", "12 mm", "box", 260, 5, "Selvam", 2, 2, ["anchor 12", "periya anchor"]),
-    ("Wood screw", "1 inch", "box", 90, 5, "Selvam", 6, 15, ["screw", "marai"]),
+    ("Wood screw", "1 inch", "box", 90, 5, "Selvam", 6, 15, ["marai"]),
     ("Wood screw", "2 inch", "box", 120, 5, "Selvam", 3, 8, ["periya screw"]),
     ("Self-drilling screw", "1 inch", "box", 150, 5, "Selvam", 2, 3, ["drilling screw", "sheet screw"]),
     ("GI clamp", "1/2 inch", "pcs", 8, 30, "Selvam", 25, 60, ["half inch clamp"]),

@@ -335,6 +335,9 @@ def _learn_alias(db: Session, item: Item, phrase: str | None, size: str | None) 
     if db.scalar(select(ItemAlias).where(ItemAlias.alias == phrase)) or \
             db.scalar(select(Item).where(func.lower(Item.name) == phrase)):
         return
+    # A pick between sizes of one item ("anchor pole" -> 10 mm) is not a new word: learning it would pick that size silently.
+    if db.scalar(select(func.count()).select_from(Item).where(func.lower(Item.name) == item.name.lower())) > 1:
+        return
     db.add(ItemAlias(item_id=item.id, alias=phrase))
     db.commit()
 

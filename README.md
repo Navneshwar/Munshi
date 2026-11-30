@@ -17,6 +17,10 @@ If the shop is empty, open **Settings → Load sample shop**. The microphone wor
 - Show low-stock items, waiting requests and callback reminders.
 - Prepare supplier-specific WhatsApp click-to-chat drafts.
 - Receive stock and move waiting requests to `arrived` when the item becomes available.
+- Create simple bills by voice (`Rendu teflon tape bill pannu`) or on the **Billing** screen; completing a bill updates stock.
+- Add a new catalogue item, customer or supplier by voice, always with a confirmation first.
+- Forget the last turned-away request with `Idha maranthudu`, and learn the owner's own word for an item after an "Edhu?" choice.
+- Manage customers and suppliers (**People**) and see request and sales insights (**Business**).
 
 ## Technology
 
@@ -84,7 +88,7 @@ No `.env` file or API keys are required for the default application.
 4. Allow microphone access in Chrome.
 5. Hold the microphone button to speak, or select **Type instead**.
 
-The sample loader is idempotent. If supplier data already exists, it reports that the sample shop is already loaded rather than inserting it again. The sample names, phone numbers and catalogue values are fictional.
+The sample loader is idempotent. If any items, customers or suppliers already exist, it reports that the sample shop is already loaded rather than inserting it again. The sample names, phone numbers and catalogue values are fictional.
 
 ### Try the core flow
 
@@ -98,11 +102,11 @@ The sample loader is idempotent. If supplier data already exists, it reports tha
 | `Ravi-ku anuppu` | Prepares a WhatsApp order draft for Ravi; the owner sends it |
 | **Stock → Receive stock** | Receiving an item that had zero total stock can trigger waiting customer requests to become arrived |
 
-For the full ordered demo, see [docs/demo-script.md](docs/demo-script.md) in the handoff documentation.
+Run these in the order shown: the last step calls back the customer from the first one.
 
 ## Optional language-model enhancement
 
-The rule-based parser is the default and runs without a key. Optional language models are consulted only when the rule parser returns `unknown`; they do not bypass catalogue validation or stock confirmation.
+The rule-based parser is the default and runs without a key. Optional language models are consulted only when the rule parser returns `unknown`, or to pick between a few close catalogue matches; they can only choose items from the shop's own catalogue and do not bypass catalogue validation or stock confirmation. If the model call fails, the rule-parser answer stands.
 
 ### Cloud providers
 
@@ -192,9 +196,9 @@ npm test
 
 - The backend has an optional `/api/stt` Whisper endpoint when `OPENAI_API_KEY` is configured, but the current Talk screen uses browser Web Speech API rather than calling that endpoint.
 - Browser Speech Synthesis is the current spoken-reply implementation. A Google TTS key is exposed in configuration/status, but Google TTS is not wired into the current frontend voice path.
-- `add_item` is recognized by the parser but the action currently returns a not-supported-yet reply.
-- Munshi tracks turned-away request values using catalogue prices; it does not record actual sales, bills or GST transactions.
+- An item added by voice starts with no price and zero stock; set the price and stock on the **Stock** screen.
+- Bills are simple (items, quantities, catalogue prices). There is no GST, tax invoice or payment handling.
 - **No login.** Anyone with the link can read and change all data through the app or the `/api` routes. Use only the fictional sample shop; never enter real customer, supplier or stock data. Login and per-shop data separation are the next step before real use.
-- Login, multi-shop hosting, offline synchronization, billing/GST and demand forecasting are outside the current prototype scope.
+- Login, multi-shop hosting, offline synchronization, GST and demand forecasting are outside the current prototype scope.
 
 All sample shop names, people and phone numbers are fictional.

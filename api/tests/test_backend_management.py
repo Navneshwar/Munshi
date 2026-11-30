@@ -304,3 +304,19 @@ def test_additive_schema_creation_preserves_legacy_data(tmp_path):
         names = set(connection.execute(text("SELECT name FROM sqlite_master WHERE type='table'")).scalars())
         assert {"bills", "bill_lines", "customer_request_history", "shop_settings"} <= names
     legacy_engine.dispose()
+
+
+def test_sample_store_loads_after_talking_first(tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.db import Base
+
+    test_engine = create_engine(f"sqlite:///{tmp_path / 'talk_first.db'}")
+    Base.metadata.create_all(test_engine)
+    with sessionmaker(bind=test_engine)() as session:
+        actions.interpret(session, "Murugan truck air filter kettaaru, illa")
+        management.update_settings(session, {"shop_name": "My shop"})
+        result = sample_data.load(session)
+        assert result["loaded"] is True and result["counts"]["items"] == len(sample_data.ITEMS)
+        assert management.get_settings(session)["shop_name"] == "My shop"
+    test_engine.dispose()

@@ -416,7 +416,7 @@ def confirm(db: Session, proposal_id: int, idempotency_key: str) -> dict:
         from . import management
 
         if a["type"] == "bill":
-            bill = management.complete_bill(db, a["bill_id"])
+            bill = management.complete_bill(db, a["bill_id"], commit=False)
             result = {"ok": True, "intent": "sale", "bill": bill,
                       "reply_ta": f"Bill mudinjiduchu. Total ₹{bill['total_inr']}.",
                       "reply_en": f"Bill completed. Total ₹{bill['total_inr']}."}

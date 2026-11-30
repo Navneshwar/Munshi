@@ -95,7 +95,7 @@ class RequestCreateIn(BaseModel):
 
 
 class RequestStatusIn(BaseModel):
-    status: Literal["waiting", "arrived", "called"]
+    status: Literal["arrived", "called"]
 
 
 class CustomerCreateIn(BaseModel):

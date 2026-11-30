@@ -14,7 +14,7 @@ RULES = [
     ("add_customer", r"\b(add|new|pudhu)\s+(?:a\s+)?customer\b"),
     ("add_supplier", r"\b(add|new|pudhu)\s+(?:a\s+)?supplier\b"),
     ("add_item", r"\b(pudhu item|new item|add pannu|add panu)"),
-    ("sale", r"\b(sold|sell|sale|bill podu|bill pann|vithen|vithom)\b"),
+    ("sale", r"\b(sold|sell|sale|bill podu|bill pannu?|vithen|vithom)\b"),
 ]
 REFUSED_ASK = r"\b(kettaar|kettaanga|kekkuraanga|asked)"
 REFUSED_NO = r"\b(illa|illai)\b"
@@ -56,7 +56,7 @@ irundhu eduthutu vaa kondu la le ku kku from to the a an of and
 evlo irukku irukka how many stock enna illa illai asked
 theernduchu theerndhu pochu khatam finished out kaali aayiduchu much
 sari seri aama aamaa ama aamam ok okay confirm venaam venam vendam venda thappu cancel
-pudhu item new add pannu panu move shift please for but in customer per sold sell sale bill podu pann vithen vithom
+pudhu item new add pannu panu move shift please for but in customer per sold sell sale bill podu pann pannu pannitten pannen vithen vithom
 evvalavu evalavu ethana ethanai evvalo evalo
 """.split()) | set(LOCATION_WORDS)
 STOP_PREFIXES = ("kett", "kekk")

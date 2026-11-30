@@ -417,7 +417,7 @@ def list_bills(db: Session, limit: int = 100) -> list[dict]:
     return [_bill_view(b) for b in rows]
 
 
-def complete_bill(db: Session, bill_id: int) -> dict:
+def complete_bill(db: Session, bill_id: int, commit: bool = True) -> dict:
     bill = db.get(Bill, bill_id)
     if bill is None:
         raise actions.NotFound("bill not found")
@@ -456,7 +456,10 @@ def complete_bill(db: Session, bill_id: int) -> dict:
         for line in bill.lines:
             db.add(StockMovement(item_id=line.item_id, from_location="showcase", to_location=None,
                                  qty=line.qty, reason="sale"))
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
     except Exception:
         db.rollback()
         raise

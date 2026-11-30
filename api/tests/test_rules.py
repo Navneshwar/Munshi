@@ -284,3 +284,10 @@ def test_every_sentence_is_logged_with_what_was_understood(db, caplog):
     assert "Mukkal inch CPVC elbow theernduchu" in lines[0] and "intent=shortage" in lines[0]
     assert "size=3/4 inch" in lines[0] and "Noted." in lines[0]
     assert "'hmm'" in lines[1] and "didn't hear" in lines[1]
+
+
+def test_sale_phrases():
+    from app import parser_rules
+    assert parser_rules.parse("bill pannu rendu anchor bolt")["intent"] == "sale"
+    p = parser_rules.parse("sell pannitten anju screw")
+    assert (p["intent"], p["item"], p["qty"]) == ("sale", "screw", 5)

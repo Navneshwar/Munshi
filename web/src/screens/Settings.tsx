@@ -27,7 +27,8 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     setMessage('')
     try {
       const result = await loadSampleData()
-      setMessage(result.loaded ? `Sample shop loaded with ${result.counts?.items ?? 'the available'} items.` : 'Sample shop is already loaded.')
+      if (result.status === 'failed') setError('Could not load the sample shop.')
+      else setMessage(result.loaded ? `Sample shop loaded with ${result.counts?.items ?? 'the available'} items.` : 'Sample shop is already loaded.')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not load the sample shop.')
     } finally { setSavingSample(false) }

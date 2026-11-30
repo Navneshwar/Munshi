@@ -3,8 +3,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .db import now
-from .models import (Bill, BillLine, Customer, CustomerRequest, CustomerRequestHistory, Inventory,
-                     Item, ItemAlias, Operation, Proposal, ShopSettings, StockMovement, Supplier)
+from .models import (Customer, CustomerRequest, CustomerRequestHistory, Inventory, Item, ItemAlias,
+                     ShopSettings, Supplier)
 
 SUPPLIERS = {"Ravi": "919000000001", "Selvam": "919000000002", "Kumar": "919000000003"}
 
@@ -48,9 +48,8 @@ ITEMS = [
 
 def load(db: Session, include_requests: bool = True) -> dict:
     """Load demo records only into a database with no shop data; never merge into a real shop."""
-    existing_shop = any(db.scalar(select(model).limit(1)) is not None for model in
-                        (Supplier, Customer, Item, ItemAlias, Inventory, StockMovement, CustomerRequest,
-                         Proposal, Operation, Bill, BillLine, ShopSettings))
+    # Only catalogue/contacts count as a real shop; requests or proposals from talking first must not block the demo.
+    existing_shop = any(db.scalar(select(model).limit(1)) is not None for model in (Supplier, Customer, Item))
     if existing_shop:
         return {"status": "already_loaded", "loaded": False, "counts": _counts(db)}
     try:
@@ -64,9 +63,10 @@ def load(db: Session, include_requests: bool = True) -> dict:
 def _load_empty(db: Session, include_requests: bool) -> dict:
     suppliers = {name: Supplier(name=name, whatsapp=num) for name, num in SUPPLIERS.items()}
     db.add_all(suppliers.values())
-    db.add(ShopSettings(id=1, shop_name="Munshi Auto Spares", phone="+91 98765 43210",
-                        address="Coimbatore, Tamil Nadu", language="Tamil",
-                        units={"quantity": "pcs", "currency": "INR"}))
+    if db.get(ShopSettings, 1) is None:  # keep settings the owner already saved
+        db.add(ShopSettings(id=1, shop_name="Munshi Auto Spares", phone="+91 98765 43210",
+                            address="Coimbatore, Tamil Nadu", language="Tamil",
+                            units={"quantity": "pcs", "currency": "INR"}))
     db.add_all(Customer(name=n, phone=p) for n, p in CUSTOMERS)
     db.flush()
     customers = {c.name: c for c in db.scalars(select(Customer)).all()}

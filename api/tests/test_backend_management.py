@@ -320,3 +320,8 @@ def test_sample_store_loads_after_talking_first(tmp_path):
         assert result["loaded"] is True and result["counts"]["items"] == len(sample_data.ITEMS)
         assert management.get_settings(session)["shop_name"] == "My shop"
     test_engine.dispose()
+
+
+def test_voice_add_supplier_without_number(db):
+    assert actions.interpret(db, "add supplier Mani")["proposal"]["name"] == "Mani"
+    assert actions.interpret(db, "sari")["contact"] == {"id": 4, "name": "Mani", "whatsapp": ""}

@@ -261,7 +261,7 @@ def create_contact(db: Session, kind: str, data: dict, commit: bool = True) -> d
     if kind == "customer":
         fields["phone"] = data.get("phone")
     else:
-        fields["whatsapp"] = data.get("whatsapp", "")
+        fields["whatsapp"] = data.get("whatsapp") or ""  # voice add sends None when no number was said
     row = model(**fields)
     db.add(row)
     if commit:

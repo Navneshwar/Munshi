@@ -20,7 +20,7 @@ describe('Today supplier orders', () => {
 
   it('previews the returned draft and waits for an explicit WhatsApp click', async () => {
     render(<Today />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Review WhatsApp draft' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Send on WhatsApp' }))
 
     expect(await screen.findByText(/Vanakkam Ravi, order:/)).toBeTruthy()
     const link = screen.getByRole('link', { name: 'Open WhatsApp' })

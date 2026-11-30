@@ -285,6 +285,11 @@ button:disabled { opacity: .6; cursor: wait; }
 .action-chip.ok { background:#eef1ef; color:#56605a; }
 .stock-table tr.low-row th[scope="row"] { color:#a3261b; }
 .stock-mobile .action-chip { margin:6px 0 8px; }
+.stock-filters { display:flex; flex-wrap:wrap; align-items:end; gap:10px 14px; margin:0 0 12px; }
+.stock-filters label { display:flex; flex-direction:column; gap:4px; font-size:15px; font-weight:700; color:var(--color-brand); min-width:180px; flex:1 1 180px; }
+.stock-filters select { min-height:48px; border-radius:12px; border:1px solid var(--color-border); background:var(--color-surface); padding:0 12px; font-size:17px; }
+.stock-filters .refresh { min-height:48px; }
+.filter-count { font-size:15px; color:#56605a; padding-bottom:12px; }
 @media (min-width:700px) { .stock-stats { grid-template-columns:repeat(4,minmax(0,1fr)); } }
 
 /* Laptop/desktop only: matches the 80% browser zoom the team liked; phones keep full size (18px text, 48px buttons). */

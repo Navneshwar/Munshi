@@ -33,9 +33,16 @@ describe('main navigation', () => {
     for (const destination of ['Talk', 'Billing', 'Stock', 'Requests', 'People', 'Settings']) expect(within(screen.getByRole('navigation')).getByRole('button', { name: destination })).toBeTruthy()
   })
 
+  it('starts with Talk open, because voice is the main way to use Munshi', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
+  })
+
   it('opens Talk as an overlay without navigating away from Home', async () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(screen.getByRole('button', { name: 'Close Talk' }))
     fireEvent.click(screen.getByRole('button', { name: 'Open Talk with Munshi' }))
     expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
@@ -47,6 +54,7 @@ describe('main navigation', () => {
   it('opens Talk from the navigation as a split panel without replacing the current page', async () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(screen.getByRole('button', { name: 'Close Talk' }))
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Talk' }))
     expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { SupplierOrders } from './Today'
+import SupplierOrders from './SupplierOrders'
 import { getBriefing, getInventoryAttention, type AttentionItem, type Briefing, type RequestItem } from '../api'
 
 type Page = 'Billing' | 'Stock' | 'Requests' | 'People'

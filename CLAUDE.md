@@ -1,292 +1,240 @@
-# Munshi: voice stock assistant for small hardware shops
+# Munshi: the voice shop assistant for small hardware and spare-parts shops
 
-Hackathon prototype for "India Runs on Voice" (Scaler x Wispr Flow), Round 2.
-Theme: Livelihoods and small business. Deadline: 30 Nov 2026, 11:59 pm IST. Build freeze: 29 Nov, 6 pm.
-Repo: https://github.com/Navneshwar/Munshi (must stay public).
+Munshi turns what a shop owner says at the counter into stock records, bills, supplier orders and
+customer callbacks, in Tamil, English or Tanglish, with no typing.
+
+**Core promise:** every "illa" at the counter becomes a sale the shop wins back, and the owner
+always knows what to reorder without opening a register.
+
+Repo: https://github.com/Navneshwar/Munshi (public). Live demo: https://munshi-web.onrender.com.
+Origin: "India Runs on Voice" hackathon (Scaler x Wispr Flow). Finalist; finale on campus 13 Dec 2026.
+
+## Who it is for
+
+- **Customer:** owner of a 1 to 3 person hardware, plumbing, electrical or truck spare-parts shop
+  in Tamil Nadu. 300 to 3,000 items (SKUs). Uses WhatsApp daily and an Android phone. Does not keep
+  stock in software today: it is either in a paper register or in their head.
+- **Users:** the owner, plus at most one or two counter assistants.
+- **The problem:** look-alike items (3/4 vs 1 inch, 8 vs 10 mm) and stock split between the
+  showcase and the godown. Shortages are only noticed when a customer asks. Customers turned away
+  ("illa") are never written down, so that demand is lost and nobody reorders for it.
+- **Why voice:** the owner's hands are busy and a customer is waiting. A single spoken sentence
+  is the only form of data entry that will actually happen.
+
+## Business objectives
+
+1. **Prove the value in money.** Every turned-away request carries a rupee value. Show the owner
+   each month: "₹X turned away, ₹Y won back by callbacks, Z items reordered in time."
+2. **Trustworthy stock.** Stock comes in by voice when goods are received, goes out through sales
+   and bills, and moves between showcase and godown, so the numbers match the shelf.
+   Without this, nothing else is believed.
+3. **Under a minute a day.** Morning briefing, WhatsApp order to each supplier and callback
+   list, all from one screen or one spoken question.
+4. **Zero-training onboarding.** A new shop is usable within 30 minutes: load the catalogue by
+   importing it from a photo of a bill, from a CSV or by voice, never item by item on a keyboard.
+5. **Paid product.** Subscription of about ₹299 per shop per month (to be validated), with a free trial.
+   The value report (objective 1) justifies the price.
+
+### Success metrics (track from the first pilot shop)
+- Sentences understood without a retry: >= 90%.
+- Turned-away requests recorded per shop per week (shows the app is used at the counter).
+- Share of "arrived" requests that become a call: >= 60%.
+- Pilot shops still active after 4 weeks; shops willing to pay after the trial.
+
+## Product status
+
+### Built and working (main branch)
+- Voice and typed input on a Talk overlay. Spoken replies in Tanglish, with English shown underneath.
+- Turned-away requests (10 s Undo, forget-last), stock moves (read-back + confirm), shortages,
+  stock questions, receiving stock, voice sales/bills, adding a new item, customer or supplier by voice.
+- Item matching with an "Edhu?" chooser; learning the owner's own word for an item (alias) after a choice.
+- Briefing, reorder list per supplier, WhatsApp click-to-chat drafts, callbacks when stock arrives.
+- Screens: Home (dashboard), Talk, Billing, Stock, Requests, People, Settings.
+  `Business.tsx` (insights from `/api/insights`) exists but is not yet linked in the navigation.
+- Optional LLM (Groq / OpenAI / local Ollama) for sentences the rules don't understand.
+- Single shop, **no login**, SQLite. Render demo data resets on every restart.
+
+### Roadmap to business-ready (in this order; do not skip ahead)
+
+**Phase 1: Pilot-ready (one real shop can use it safely)**
+1. Data that is never lost: managed Postgres (or a persistent disk) with automatic daily backups,
+   plus a CSV/Excel export.
+2. Phone-number OTP login. Every table gets a `shop_id`, and every query is filtered by it.
+3. Roles: `owner` (everything) and `staff` (records and bills only; cannot delete, edit prices or
+   change settings).
+4. Catalogue import: CSV/Excel upload, and voice entry of items one after another.
+5. Receiving goods by voice: "Ravi-kitta irundhu 30 box anchor bolt vandhuchu" adds to the godown
+   and triggers callbacks.
+6. Speech-to-text that works in a noisy shop: a server-side STT service (Whisper or an Indian-language
+   provider) as the main path when a key is set, with the browser Web Speech API as fallback.
+7. Customer-consent flag on phone numbers; a privacy note that follows the DPDP Act.
+
+**Phase 2: Worth paying for**
+8. Monthly value report (objective 1) on the Business screen (link it in the nav), shareable on WhatsApp.
+9. WhatsApp Business API (only after Phase 1): morning briefing to the owner, "your item has
+   arrived" message to the customer. Keep click-to-chat as the no-key fallback.
+10. Bills reduce stock and are kept in a history (already partly built). GST tax invoice as an option.
+11. Import a photo of a supplier bill to receive many items at once.
+12. Trial, subscription and payment (Razorpay).
+
+**Phase 3: Scale**
+13. Works offline and syncs later (keep a local queue on the phone).
+14. More languages: Hindi, Kannada, Telugu. Each gets its own normalise + rule tables; the
+    pipeline stays the same.
+15. More than one shop per owner (branches), and import of sales from Vyapar/Khatabook.
+16. Error reporting and uptime monitoring; an admin view of pilot shops.
+
+**Not planned:** demand-forecasting models, HR/payroll, a supplier marketplace, our own payments wallet.
+
+## Rules that never change
+
+1. **Repo stays public. Never commit secrets.** Only `.env.example` with variable names.
+2. **`docker compose up --build` from a fresh clone starts the app with no API keys** and shows the
+   main screen. Every paid provider is optional: no key means a clear "key not set" message and the free
+   path, never a crash.
+3. **Voice first.** Every core action can be done by one spoken sentence; typing is the fallback.
+4. **Never invent data.** Items, quantities, customers, prices and amounts come only from the
+   database or from what the owner said. Unknown price means "unknown", never a guess.
+5. **Nothing that changes stock is saved without a read-back and confirm**, except turned-away
+   requests (saved instantly, with Undo), which never change stock.
+6. **Shop data is isolated** (from Phase 1 onwards): no query, export or log line may mix data from two shops.
+7. **Customer phone numbers only with consent.** Never send a customer message the owner did not trigger.
 
 ## Git workflow
 
 - `main` must always start with `docker compose up --build`. Never push broken code to `main`.
-- Work on branches: `backend/<task>` (A), `frontend/<task>` (B), `docs/<task>` (C).
-- Small commits with clear messages. Open a pull request into `main`; another teammate checks it starts.
-- Never commit `.env`. It is listed in `.gitignore`.
+- Branches: `backend/<task>`, `frontend/<task>`, `docs/<task>`. Small commits, clear messages.
+  Open a PR into `main`; checks (pytest, web tests, compose build) must pass before merging.
+- Never commit `.env`.
 
 ### Commit authorship (strict)
-
 - Every commit is authored only by the team member's own Git account. **No co-authors.**
-- Never add `Co-Authored-By:`, `Claude-Session:` or "Generated with Claude Code" lines to
-  commit messages or pull request descriptions.
-- `.claude/settings.json` in this repo sets `"attribution": {"commit": "", "pr": ""}` to turn
-  attribution off.
-- `.githooks/commit-msg` removes any such line that slips through. Each person runs once after cloning:
-  `git config core.hooksPath .githooks`
-- Before pushing, check with `git log -3 --format=full` that only your name appears.
+- Never add `Co-Authored-By:`, `Claude-Session:` or "Generated with Claude Code" lines to commits or PRs.
+- `.claude/settings.json` sets `"attribution": {"commit": "", "pr": ""}`.
+- `.githooks/commit-msg` strips such lines. Run once after cloning: `git config core.hooksPath .githooks`.
+- Before pushing, check `git log -3 --format=full` shows only your name.
 
-## What Munshi does
+## Stack
 
-A Tamil-speaking owner of a small hardware and truck spare-parts shop speaks one sentence
-(Tamil, English or Tanglish) while serving a customer. Munshi records stock moves, shortages,
-new items and **requests the shop had to turn away ("illa")**, then gives a morning briefing,
-a supplier-wise reorder list sent through WhatsApp, and a reminder to call back customers
-when their item arrives.
-
-Core promise: every "illa" at the counter becomes a sale the shop can win back.
-
-## Hard rules from the hackathon (never break these)
-
-1. The GitHub repo is public. Never commit secrets. Only `.env.example` with variable names.
-2. `docker compose up` from a fresh clone must start the app and show the main screen
-   **with no API keys at all**. Features that need a key show "key not set" instead of crashing.
-3. All code is written by the team during the hackathon (well over 300 lines). No starter templates.
-4. Voice is the main way to use the app. Typing is a fallback, not the main path.
-
-## Stack (decided, do not change without the team)
-
-- **Frontend:** React + Vite + TypeScript + Tailwind. Mobile-first PWA look. Served by nginx.
+- **Frontend:** React + Vite + TypeScript + Tailwind, mobile-first PWA, served by nginx.
 - **Backend:** Python 3.12 + FastAPI + SQLAlchemy.
-- **Database:** SQLite file in a Docker volume (`/data/munshi.db`). No Supabase, no cloud DB.
-- **docker-compose:** two services, `api` (FastAPI on 8000) and `web` (nginx on 8080, proxies `/api` to `api`).
-- **Speech-to-text:** default = browser Web Speech API (`ta-IN`, fallback `en-IN`), no key needed.
-  Optional = OpenAI Whisper via `/api/stt` when `OPENAI_API_KEY` is set.
-- **Understanding:** default = rule-based keyword parser (`api/app/parser_rules.py`), no key needed.
-  The rule parser runs first and matches spelling variants by sound ("theernduchu" = "theernthuchu").
-  Optional = LLM parser, only for sentences the rules do not understand: Groq (`GROQ_API_KEY`, free tier)
-  if set, else OpenAI (`OPENAI_API_KEY`), else a local model when started with
-  `docker compose --profile local-ai up` (Ollama, `qwen2.5:1.5b`, no key; plain `docker compose up` is unchanged).
-  Both return the same JSON shape. If the LLM call fails, the rule answer stands.
-- **Voice replies:** default = browser `speechSynthesis` (Tamil voice if available, else en-IN).
-  Optional = Google Cloud TTS when `GOOGLE_TTS_API_KEY` is set.
-- **Item matching:** `rapidfuzz` against item names and aliases.
-- **Supplier orders:** WhatsApp click-to-chat link (`https://wa.me/<number>?text=<urlencoded>`). No WhatsApp API.
+- **Database:** SQLite (`/data/munshi.db`) for local and no-key runs. Production moves to Postgres
+  via `DATABASE_URL` (Phase 1). Keep the code database-neutral: SQLAlchemy only, no SQLite-only SQL.
+- **docker-compose:** `api` (FastAPI, 8000) and `web` (nginx, 8080, proxies `/api`). Optional
+  `--profile local-ai` adds Ollama (`qwen2.5:1.5b`); plain `docker compose up` is unchanged.
+- **Hosting:** Render (`render.yaml`). Any production database must be outside the container.
+- **Speech-to-text:** browser Web Speech API (`ta-IN`, fallback `en-IN`) by default; `/api/stt` (Whisper)
+  when `OPENAI_API_KEY` is set.
+- **Understanding:** the rule parser (`parser_rules.py`) runs first and matches spelling variants by sound.
+  An LLM is used only for sentences the rules don't understand, or to pick between close
+  catalogue matches: Groq (`GROQ_API_KEY`), else OpenAI, else local Ollama. Both parsers return the
+  same JSON. If the LLM fails, the rule answer stands. The LLM may only pick items from the shop's catalogue.
+- **Voice replies:** browser `speechSynthesis` (Tamil voice if available, else en-IN).
+- **Matching:** `rapidfuzz` on item names and aliases.
+- **Supplier/customer messages:** WhatsApp click-to-chat (`https://wa.me/<number>?text=...`) now;
+  WhatsApp Business API in Phase 2, optional and behind a key.
 
-Provider code sits behind small adapter functions so any provider can be swapped.
+Each provider sits behind a small adapter function so it can be swapped. Adding a new cloud
+service, auth provider or paid dependency is a team decision: write it down in this file first.
 
-## Scope
+## Data model (`api/app/models.py`)
 
-### Build (5 core flows + safety)
-1. **Refused request:** "Murugan truck air filter kettaaru, illa." Saved instantly, 10-second Undo.
-2. **Stock move:** "Godown-la irundhu anju box anchor bolt showcase-ku eduthutu vaa." Read back, save only after confirm.
-3. **Shortage / stock question:** "Mukkal inch CPVC elbow theernduchu." / "Anchor bolt evlo irukku?"
-4. **Briefing + order:** "Innaikku enna order pannanum?" then "Ravi-ku anuppu." opens WhatsApp.
-5. **Callback:** when a requested item's stock rises above zero, the request becomes "arrived" and the app prompts a call.
-6. Safety on every flow: read-back, "Edhu?" chooser, "Sariya kekkala" retry, quantity check.
+Current tables: `items`, `item_aliases`, `inventory` (item_id, location `showcase|godown`, qty >= 0),
+`stock_movements` (reason `move|shortage|receive|adjust|sale`), `suppliers`, `customers`,
+`customer_requests` (status `waiting|arrived|called|undone`), `customer_request_history`,
+`proposals`, `operations` (idempotency), `bills`, `bill_lines`, `shop_settings`.
 
-### Nice to have (only if core is done by 28 Nov night)
-- Add new item by voice ("Pudhu item add pannu, one-inch GI clamp").
-- "Idha maranthudu" (forget last record).
-- Alias learning after an "Edhu?" choice.
+Phase 1 adds: `shops`, `users` (phone, role, shop_id), a `shop_id` on every business table, and
+`customers.consent_at`. Write schema changes as migrations (Alembic) once a real shop's data exists;
+never drop or rewrite a pilot shop's data to make a change easier.
 
-### Do NOT build (mention as "next" in the deck)
-Login/auth, multi-shop, offline sync, audit dashboards, demand forecasting models, billing/GST, HR.
+Quantities are integers (boxes, pieces, cans). Prices are whole rupees, nullable.
 
-## Screens (bottom tab bar, text >= 18px, touch targets >= 48px, high contrast)
+## Business rules (live in `actions.py`, `briefing.py`, `management.py`, never in routes or React)
 
-1. **Talk (default):** transcript at top; reply (Tanglish line + English line); confirmation card
-   (Confirm / Change / Cancel); candidate chooser for "Edhu?"; a large 96px hold-to-talk button at
-   bottom centre that pulses while recording; "Type instead" link opens a text box.
-2. **Today:** date, items below reorder level, turned-away requests with rupee value, callbacks,
-   reorder cards per supplier with "Send on WhatsApp".
-3. **Requests:** cards with customer, item, size, count, rupee value, date, status chip
-   (waiting / arrived / called), Undo (within 10 s) and Call / Mark called.
-4. **Stock:** searchable rows with item, size, showcase, godown, total, reorder level, supplier;
-   rows below reorder level marked red.
-
-Every screen has loading, empty and error states. Settings (gear icon) has "Load sample shop"
-and shows which keys are set.
-
-## Data model (SQLite via SQLAlchemy)
-
-- `items`: id, name, size, unit, brand, price_inr (nullable), reorder_level, supplier_id
-- `item_aliases`: id, item_id, alias (lowercase)
-- `inventory`: item_id, location (`showcase` | `godown`), qty (integer, >= 0)
-- `stock_movements`: id, item_id, from_location, to_location, qty, reason (`move`|`shortage`|`receive`|`adjust`), created_at
-- `suppliers`: id, name, whatsapp (E.164 digits)
-- `customers`: id, name, phone (nullable, only with consent)
-- `customer_requests`: id, item_id (nullable), item_text, customer_id (nullable), count, status (`waiting`|`arrived`|`called`|`undone`), created_at, arrived_at, called_at
-- `proposals`: id, action JSON, status (`awaiting_confirmation`|`committed`|`cancelled`), created_at, expires_at
-- `operations`: idempotency_key (unique), proposal_id, result JSON
-
-Quantities are integers in the prototype (boxes, pieces, cans). Prices in INR, nullable.
-
-## Business rules
-
-- Total stock = showcase + godown.
-- A move subtracts from source and adds to destination in **one transaction**. Reject if source has too little.
-- Stock never goes negative.
-- Shortage sets showcase to 0, leaves godown unchanged, records a movement, and reports godown qty.
-- Refused requests never change stock.
-- Request value = count x price. If price is unknown, value is "unknown", never guessed.
-- Reorder when total <= reorder_level. Suggested qty = max(0, 2 x reorder_level - total). Group by supplier.
-- When an item's total stock goes from 0 to above 0, every `waiting` request for that item becomes `arrived`.
+- Total stock = showcase + godown. Stock never goes negative.
+- A move subtracts from the source and adds to the destination in **one transaction**. Reject it if the source has too little.
+- Shortage sets showcase to 0, leaves the godown unchanged, records a movement and reports the godown qty.
+- Turned-away requests never change stock. Request value = count x price; unknown price means "unknown".
+- Reorder when total <= reorder_level. Suggested qty = max(0, 2 x reorder_level - total). Grouped by supplier.
+- When an item's total stock goes from 0 to above 0, every `waiting` request for it becomes `arrived`.
 - Confirm uses an idempotency key: the same key twice returns the first result and changes nothing.
 - Recheck stock at confirm time, not only at proposal time.
+- Completing a bill reduces stock in one transaction and is idempotent like confirm.
 
 ## Voice pipeline
 
 ```
-speech (browser or Whisper) -> transcript
-  -> normalise (Tamil numbers, fractions, locations)
-  -> parse (rule parser, or LLM if key set) -> intent JSON
+speech (browser or STT service) -> transcript (+ Chrome's alternative guesses)
+  -> normalise (Tamil numbers, fractions, locations, Tamil script)
+  -> parse (rule parser; LLM only if rules say unknown) -> intent JSON
   -> match item (rapidfuzz on names + aliases)
   -> clarify ("Edhu?") or build proposal with read-back
   -> confirm ("sari" / button) -> transaction -> reply text -> speak it
 ```
 
-### Intent JSON (both parsers return exactly this)
+Intent JSON is the same for both parsers. Missing fields are `null`; the parser never invents values.
+The list of intents and trigger words lives in `api/app/parser_rules.py` (the source of truth;
+do not copy it here). Every new sentence pattern gets a row in `api/tests/sentences.csv` or `variants.csv`.
 
-```json
-{
-  "intent": "refused | move | shortage | ask_stock | briefing | send_order | add_item | yes | no | forget | unknown",
-  "item": "anchor bolt", "size": "10 mm", "qty": 5,
-  "from": "godown", "to": "showcase",
-  "customer": "Murugan", "supplier": "Ravi"
-}
-```
-Missing fields are `null`. The parser never invents values.
-
-### Normalisation tables
-
-- Numbers: onnu 1, rendu 2, moonu 3, naalu 4, anju 5, aaru 6, ezhu 7, ettu 8, ombodhu 9, pathu 10, aimbadhu 50.
-- Fractions: kaal 1/4, arai 1/2, mukkal 3/4 (so "mukkal inch" = "3/4 inch").
+- Numbers: onnu 1 ... pathu 10, aimbadhu 50. Fractions: kaal 1/4, arai 1/2, mukkal 3/4.
 - Locations: godown / godown-la / store-la -> godown; showcase / showcase-ku / munnadi -> showcase.
-
-### Rule parser keywords (first match wins, case-insensitive)
-
-| Intent | Trigger words |
-|---|---|
-| refused | `illa` together with `kettaar`, `kettaanga`, `kekkuraanga`, `asked` |
-| move | `eduthutu vaa`, `kondu vaa`, `move`, or both a from-location and a to-location |
-| shortage | `theernduchu`, `theerndhu pochu`, `khatam`, `finished`, `out of stock` |
-| ask_stock | `evlo irukku`, `irukka`, `how many`, `stock enna` |
-| briefing | `enna order`, `order pannanum`, `briefing`, `innaikku enna` |
-| send_order | `anuppu`, `send` with a supplier name |
-| add_item | `pudhu item`, `new item`, `add pannu` |
-| yes | `sari`, `aama`, `ok`, `seri`, `confirm` |
-| no | `illa`, `venaam`, `venam`, `thappu`, `cancel` (only while a proposal is pending) |
-| forget | `maranthudu`, `forget` |
-
-Customer name = a capitalised word before the item that matches a known customer, else `null`.
-
-### Matching thresholds
-
-- Auto-pick only if the best score >= 85 **and** at least 10 points above the second.
-- Otherwise show the top 3 as buttons and ask "Edhu?".
-- If no item scores >= 60: "Catalogue-la illa. Pudhu item-a add pannalaama?"
+- Matching: auto-pick only if the best score >= 85 **and** >= 10 above the second; else show the top 3 and
+  ask "Edhu?". Below 60: "Catalogue-la illa. Pudhu item-a add pannalaama?"
 - Never silently change a size (3/4 inch is never swapped for 1 inch).
 
-## Replies (Tanglish spoken + English shown underneath)
+## Replies and safety
 
-| Situation | Tanglish | English |
-|---|---|---|
-| Refused saved | Murugan-ku truck air filter illa-nu note pannitten. | Noted: Murugan asked for a truck air filter we don't have. |
-| Move read-back | Anju box anchor bolt 10 mm showcase-ku. Sari-ya? | Move 5 boxes of anchor bolt 10 mm to showcase. OK? |
-| Move done | Seri, maathitten. Showcase-la 9, godown-la 15. | Done. Showcase 9, godown 15. |
-| Shortage | Seri. Godown-la 12 irukku. | Noted. 12 left in the godown. |
-| Stock answer | Showcase-la 4, godown-la 20, mottham 24. | Showcase 4, godown 20, total 24. |
-| Which one | Edhu? | Which one? |
-| Not in catalogue | Catalogue-la illa. Pudhu item-a add pannalaama? | Not in the catalogue. Add it as a new item? |
-| Big number | Anju-va, aimbadhu-va? | Did you say 5 or 50? |
-| Did not hear | Sariya kekkala, innoru thadava sollunga. | I didn't hear clearly, please say it again. |
-| Callback | Murugan kettha air filter vandhuduchu. Call pannunga. | The air filter Murugan asked for has arrived. Please call him. |
-| Cancelled | Seri, vittudren. | OK, cancelled. |
-| Key missing | Indha feature-ku key set pannala. | Key not set for this feature. |
+All reply strings live in `api/app/replies.py`, each with a Tanglish line (spoken) and an English line (shown).
+Tamil lines must be checked by a fluent speaker before any release.
 
-Team: the Tamil lines must be checked by a fluent speaker before the demo.
-
-## Error handling
-
-- Recording under 1 second, empty transcript, or under 2 words: reply "Sariya kekkala…", save nothing.
-  After 2 failures in a row, open the typed input automatically.
+- Recording under 1 second, empty transcript or under 2 words: "Sariya kekkala, innoru thadava sollunga."
+  Save nothing. After 2 failures in a row, open typed input automatically.
 - Never ask the owner to switch language.
-- Quantity > 50 or more than the source stock: ask "Anju-va, aimbadhu-va?" before proposing.
+- Quantity > 50, or more than the source stock: ask "Anju-va, aimbadhu-va?" before proposing.
 - "thappu, moonu box" while a proposal is pending: change only that field and read back again.
-- Any provider error (STT, LLM, TTS): fall back to the no-key path and keep working.
-- Never invent items, quantities, customers or amounts. Every answer comes from the database.
+- Any provider error (STT, LLM, TTS, WhatsApp): fall back to the free path and keep working.
 
-## API (FastAPI, all under `/api`)
+## API
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/health` | `{ok, keys: {openai: bool, groq: bool, local_ai: bool, google_tts: bool}}` |
-| POST | `/interpret` | `{text, item_id?, alternatives?}` -> `{reply_ta, reply_en, heard, proposal?, candidates?, saved_request_id?}` (alternatives = Chrome's other guesses; heard = the one used) |
-| POST | `/confirm` | `{proposal_id, idempotency_key}` -> result + new balances |
-| POST | `/cancel` | `{proposal_id}` |
-| POST | `/requests/{id}/undo` | Undo within 10 s |
-| POST | `/requests/{id}/called` | Mark called |
-| GET | `/requests` | List, filter by status |
-| GET | `/items?q=` | Search items with stock |
-| GET | `/briefing` | Low stock, turned-away value, callbacks, reorder by supplier |
-| GET | `/orders/{supplier_id}/draft` | `{text, wa_link}` |
-| POST | `/receive` | `{item_id, qty, location}` (for demo: stock arriving, triggers callbacks) |
-| POST | `/sample-data` | Load the sample shop (idempotent) |
-| POST | `/stt` | Audio -> text via Whisper; 501 "key not set" without a key |
+All routes are under `/api`, defined in `api/app/main.py` and documented in
+`docs/development/api-reference.md`. Keep that file in sync with every route change.
+From Phase 1, every route except `/health` and login requires a session and works only on that shop's data.
 
-WhatsApp draft format:
-```
-Vanakkam Ravi, order:
-1. Anchor bolt 10 mm - 30 box
-2. CPVC elbow 3/4 inch - 50 pcs
-- Munshi
-```
+## Screens
 
-## Sample shop (`api/app/sample_data.py`, loaded only by the Settings button)
-
-About 30 items with deliberate look-alikes: CPVC elbows and tees in 1/2, 3/4 and 1 inch;
-anchor bolts 8, 10, 12 mm; screws; GI clamps; truck air filters, oil filters, engine oil 5 L, fan belts.
-2 to 3 aliases each (e.g. "kuzhai elbow" -> CPVC elbow 3/4 inch). Suppliers Ravi, Selvam, Kumar
-(fake numbers like 919000000001). Customers: Murugan and four other plumbers/mechanics.
-All names and numbers are fictional.
+Bottom tab bar: Home, Talk (overlay, opened from anywhere), Billing, Stock, Requests, People,
+Settings. Text >= 18px, touch targets >= 48px, high contrast, works one-handed on a 6-inch Android phone.
+Every screen has loading, empty and error states. Hold-to-talk button: 96px, pulses while recording.
 
 ## Folder structure
 
 ```
-/
-  CLAUDE.md
-  README.md
-  docker-compose.yml
-  .env.example
-  api/
-    Dockerfile
-    requirements.txt
-    app/
-      main.py           # FastAPI app and routes
-      db.py, models.py  # SQLAlchemy
-      normalise.py      # Tamil numbers, fractions, locations
-      parser_rules.py   # no-key parser
-      parser_llm.py     # optional LLM parser
-      matcher.py        # rapidfuzz matching
-      actions.py        # business rules and transactions
-      briefing.py       # briefing and reorder
-      replies.py        # reply strings
-      sample_data.py
-    tests/
-      test_rules.py
-      test_parser.py    # runs tests/sentences.csv
-      sentences.csv     # the team's 20 real test sentences + expected intent
-  web/
-    Dockerfile, default.conf.template   # nginx; API_URL filled in at start
-    src/
-      screens/ Talk.tsx Today.tsx Requests.tsx Stock.tsx
-      voice/ stt.ts tts.ts
-      api.ts
+api/app/   main.py (routes only), models.py, db.py, normalise.py, parser_rules.py, parser_llm.py,
+           matcher.py, actions.py, briefing.py, management.py, replies.py, sample_data.py
+api/tests/ pytest; sentences.csv + variants.csv are the parser regression set
+web/src/   App.tsx, api.ts, screens/*.tsx (+ .test.tsx), voice/stt.ts, voice/tts.ts
+docs/      architecture, feature docs, API reference, schema, setup, testing
 ```
 
 ## How to work in this repo (instructions for Claude Code)
 
-- Work in small steps. After each step: run `pytest` in `api/`, run `docker compose up --build`,
-  check the main screen loads with no `.env`, then commit.
-- Keep the stack above. Do not add Supabase, auth, or new cloud services.
-- Never write real keys anywhere. Read them from environment variables only.
-- Keep business rules in `actions.py` and `briefing.py`, not in routes or React components.
+- Work in small steps. After each step: `pytest` in `api/`, `npm test` in `web/`,
+  `docker compose up --build` with no `.env`, then commit.
+- Business rules go in the backend service modules, never in routes or React components.
 - Every new reply string goes in `replies.py` with both Tanglish and English.
-- Prefer simple, readable code over clever code: the team must explain it to judges.
+- Never write real keys anywhere; read them from environment variables only.
+- Follow the roadmap order. Do not start a Phase 2 item while a Phase 1 item is open, unless the team says so.
+- Anything touching login, shop isolation, money or customer data needs a test that proves the rule.
+- Prefer simple, readable code over clever code: the team must be able to explain every line.
 
-## Definition of done (check on 30 Nov)
+## Definition of business-ready (Phase 1 exit)
 
-- [ ] Fresh clone + `docker compose up --build` opens the Talk screen with no keys.
-- [ ] "Load sample shop" works.
-- [ ] The 5 core flows work by voice in Chrome and by typing.
-- [ ] All 20 sentences in `sentences.csv` give the expected intent with the rule parser.
-- [ ] `pytest` passes: moves are atomic, stock never negative, idempotent confirm, callbacks trigger.
+- [ ] A pilot shop's data survives restarts and deploys, with a daily backup it can restore.
+- [ ] Owner logs in by OTP; a second shop cannot see the first shop's data (tested).
+- [ ] Staff role cannot delete records, change prices or change settings (tested).
+- [ ] The catalogue can be loaded from CSV in under 30 minutes.
+- [ ] Receiving, moving, selling and shortage keep stock equal to the shelf for a week in a real shop.
+- [ ] >= 90% of the pilot shop's real sentences are understood without a retry.
+- [ ] Fresh clone + `docker compose up --build` still works with no keys.
 - [ ] No secrets in the repo history.
-- [ ] README explains setup in under 10 lines.

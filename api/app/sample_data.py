@@ -69,7 +69,7 @@ ITEMS = [
     ("Coolant", "1 L", "can", 240, 6, "Kumar", 8, 14, ["radiator water"]),
     ("Radiator hose", None, "pcs", 420, 3, "Kumar", 4, 4, ["hose"]),
     ("Wheel nut", None, "pcs", 45, 20, "Kumar", 30, 60, ["chakra nut", "nut"]),
-    ("Mud flap", None, "pair", 380, 2, "Kumar", 3, 4, ["mud guard"]),
+    ("Mud flap", None, "pair", 380, 2, "Kumar", 3, 4, ["mud guard", "mud flap"]),
     ("Tail lamp", None, "pcs", 290, 3, "Kumar", 4, 5, ["back light"]),
 ]
 

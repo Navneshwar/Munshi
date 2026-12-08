@@ -54,6 +54,23 @@ Origin: "India Runs on Voice" hackathon (Scaler x Wispr Flow). Finalist; finale 
 - Optional LLM (Groq / OpenAI / local Ollama) for sentences the rules don't understand.
 - Single shop, **no login**, SQLite. Render demo data resets on every restart.
 
+### Finale build (9 to 12 Dec 2026; freeze Sat 12 Dec, 4 pm)
+
+Team decision (8 Dec): until the finale, this list comes before the Phase 1 order below.
+Source: shop-visit deliverables in `Munshi-review-for-finals/` (4 PDFs, outside the repo).
+
+| Day | Build | Done when |
+|---|---|---|
+| 9 Dec | `/api/stt` on Groq Whisper large-v3; LLM as the main parser with a strict JSON schema; rule parser as automatic fallback | `sentences.csv` passes through the LLM path; with Groq off, the rules still answer |
+| 10 Dec | `items.category` from a fixed category list; LLM suggests a category on add/import; owner confirms; corrections saved | Scored on a test set of real items; low confidence always asks the owner |
+| 11 Dec | Embeddings + vector search for item matching; category reports on the Business screen (linked in the nav) | Vector matches go through the "Edhu?" chooser, never auto-picked |
+| 12 Dec | Provider-off tests; rehearsal on a phone over mobile data | Demo works online and on the fallback path |
+
+- **Slides only, not built:** weekly/monthly customer credit limits (udhaar).
+- **Out of scope:** batches/expiry, supplier price tracking, knowledge assistant, targets, peak hours, pgvector.
+- Categories are suggestions: the LLM may only pick a category ID from the fixed list, never create one.
+- Analytics: SQL computes every number; the LLM only explains it.
+
 ### Roadmap to business-ready (in this order; do not skip ahead)
 
 **Phase 1: Pilot-ready (one real shop can use it safely)**
@@ -89,9 +106,10 @@ Origin: "India Runs on Voice" hackathon (Scaler x Wispr Flow). Finalist; finale 
 ## Rules that never change
 
 1. **Repo stays public. Never commit secrets.** Only `.env.example` with variable names.
-2. **`docker compose up --build` from a fresh clone starts the app with no API keys** and shows the
-   main screen. Every paid provider is optional: no key means a clear "key not set" message and the free
-   path, never a crash.
+2. **`docker compose up --build` from a fresh clone starts the app** and shows the main screen.
+   Only **free** providers (free tiers that need a key are fine: Groq, Gemini); never a paid-only one.
+   A missing key or a provider error means a clear "key not set" message and the rule-based path,
+   never a crash. (Round 2 required running with no keys at all; that was lifted for the finale.)
 3. **Voice first.** Every core action can be done by one spoken sentence; typing is the fallback.
 4. **Never invent data.** Items, quantities, customers, prices and amounts come only from the
    database or from what the owner said. Unknown price means "unknown", never a guess.
@@ -123,12 +141,15 @@ Origin: "India Runs on Voice" hackathon (Scaler x Wispr Flow). Finalist; finale 
 - **docker-compose:** `api` (FastAPI, 8000) and `web` (nginx, 8080, proxies `/api`). Optional
   `--profile local-ai` adds Ollama (`qwen2.5:1.5b`); plain `docker compose up` is unchanged.
 - **Hosting:** Render (`render.yaml`). Any production database must be outside the container.
-- **Speech-to-text:** browser Web Speech API (`ta-IN`, fallback `en-IN`) by default; `/api/stt` (Whisper)
-  when `OPENAI_API_KEY` is set.
-- **Understanding:** the rule parser (`parser_rules.py`) runs first and matches spelling variants by sound.
-  An LLM is used only for sentences the rules don't understand, or to pick between close
-  catalogue matches: Groq (`GROQ_API_KEY`), else OpenAI, else local Ollama. Both parsers return the
-  same JSON. If the LLM fails, the rule answer stands. The LLM may only pick items from the shop's catalogue.
+- **Speech-to-text:** `/api/stt` on Groq Whisper large-v3 (`GROQ_API_KEY`, free tier) as the main path;
+  browser Web Speech API (`ta-IN`, fallback `en-IN`) when no key is set or Groq fails.
+- **Understanding:** the LLM parser is the main path: Groq (`GROQ_API_KEY`), else Gemini
+  (`GEMINI_API_KEY`), else local Ollama. The rule parser (`parser_rules.py`) is the fallback when no
+  key is set, the provider fails or a free-tier rate limit is hit. Both parsers return the same JSON.
+  The LLM may only pick items and categories from the shop's own data.
+- **Embeddings / vector search:** Gemini embeddings (`GEMINI_API_KEY`, free tier), stored in SQLite and
+  compared in memory (300 to 3,000 items fit). No pgvector. No key means rapidfuzz only.
+- **No paid-only providers** (OpenAI support may stay in code but is not used in the finale).
 - **Voice replies:** browser `speechSynthesis` (Tamil voice if available, else en-IN).
 - **Matching:** `rapidfuzz` on item names and aliases.
 - **Supplier/customer messages:** WhatsApp click-to-chat (`https://wa.me/<number>?text=...`) now;
@@ -143,6 +164,9 @@ Current tables: `items`, `item_aliases`, `inventory` (item_id, location `showcas
 `stock_movements` (reason `move|shortage|receive|adjust|sale`), `suppliers`, `customers`,
 `customer_requests` (status `waiting|arrived|called|undone`), `customer_request_history`,
 `proposals`, `operations` (idempotency), `bills`, `bill_lines`, `shop_settings`.
+
+Finale adds: `items.category` (ID from a fixed list, nullable) with its source, confidence and owner
+correction, and a table of item embeddings.
 
 Phase 1 adds: `shops`, `users` (phone, role, shop_id), a `shop_id` on every business table, and
 `customers.consent_at`. Write schema changes as migrations (Alembic) once a real shop's data exists;
@@ -225,6 +249,7 @@ docs/      architecture, feature docs, API reference, schema, setup, testing
 - Every new reply string goes in `replies.py` with both Tanglish and English.
 - Never write real keys anywhere; read them from environment variables only.
 - Follow the roadmap order. Do not start a Phase 2 item while a Phase 1 item is open, unless the team says so.
+  Until 13 Dec 2026 the "Finale build" list comes first.
 - Anything touching login, shop isolation, money or customer data needs a test that proves the rule.
 - Prefer simple, readable code over clever code: the team must be able to explain every line.
 

@@ -898,9 +898,12 @@ def catalogue_products(q: str = "", category_id: uuid.UUID | None = None,
                        status: str = "active", db: Session = Depends(get_db)):
     if status not in ("active", "inactive", "archived", "all"):
         raise HTTPException(422, "invalid product status filter")
-    return _all(db, """SELECT * FROM products WHERE shop_id=:shop
-        AND (:status='all' OR status=:status) AND (CAST(:category AS uuid) IS NULL OR category_id=:category)
-        AND (:q='' OR name ILIKE :pattern OR product_code ILIKE :pattern) ORDER BY name""",
+    return _all(db, """SELECT p.*,COALESCE(rt.minimum_quantity,0) AS reorder_level
+        FROM products p LEFT JOIN inventory_reorder_thresholds rt
+          ON rt.shop_id=p.shop_id AND rt.product_id=p.id
+        WHERE p.shop_id=:shop AND (:status='all' OR p.status=:status)
+        AND (CAST(:category AS uuid) IS NULL OR p.category_id=:category)
+        AND (:q='' OR p.name ILIKE :pattern OR p.product_code ILIKE :pattern) ORDER BY p.name""",
         shop=_shop(db), status=status, category=category_id, q=q.strip(), pattern=f"%{q.strip()}%")
 
 

@@ -8,6 +8,7 @@ from sqlalchemy import text
 from app.actions import NotFound
 from app.db import SessionLocal
 from app.modules.product_intelligence.service import product_information
+from app.postgres_api import catalogue_products
 
 
 @pytest.fixture
@@ -80,3 +81,13 @@ def test_product_stock_investment_includes_batches_beyond_display_limit(product_
     info = product_information(db, product)
     assert len(info["batches"]) == 100
     assert info["stock_investment"]["known_cost_inr"] == Decimal("117.0000")
+
+
+def test_catalogue_list_returns_saved_reorder_threshold(product_db):
+    db, product = product_db
+    db.execute(text("""INSERT INTO inventory_reorder_thresholds(shop_id,product_id,minimum_quantity)
+        VALUES(:shop,:product,5) ON CONFLICT(shop_id,product_id)
+        DO UPDATE SET minimum_quantity=EXCLUDED.minimum_quantity"""),
+        {"shop": db.info["shop_id"], "product": product})
+    row = next(row for row in catalogue_products(db=db) if row["id"] == product)
+    assert row["reorder_level"] == Decimal("5")

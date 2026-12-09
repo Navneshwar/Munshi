@@ -60,6 +60,7 @@ describe('Catalogue, purchasing, and data tools', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<Modules />)
     fireEvent.click(screen.getByRole('button', { name: 'Purchases' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New Purchase' }))
     fireEvent.change(await screen.findByLabelText('Supplier'), { target: { value: 'supplier-1' } })
     fireEvent.change(screen.getByLabelText('Supplier bill number'), { target: { value: 'R-10' } })
     fireEvent.change(screen.getByLabelText('Product'), { target: { value: 'product-1' } })

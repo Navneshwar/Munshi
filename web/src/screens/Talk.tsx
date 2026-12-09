@@ -6,7 +6,7 @@ import { speak, stopSpeaking } from '../voice/tts'
 
 type Turn = { transcript: string; reply: Reply | null }
 type PendingTurn = { text: string; alternatives?: string[]; itemId?: RecordId; key: string }
-export default function Talk({ active = true, recordingRequest = 0 }: { active?: boolean; recordingRequest?: number }) {
+export default function Talk({ active = true, recordingRequest = 0, cancelRecordingRequest = 0 }: { active?: boolean; recordingRequest?: number; cancelRecordingRequest?: number }) {
   const [transcript, setTranscript] = useState('')
   const [interim, setInterim] = useState('')
   const [history, setHistory] = useState<Turn[]>([])
@@ -23,7 +23,6 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
   const [now, setNow] = useState(Date.now())
   const [editTranscript, setEditTranscript] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [serverRecording, setServerRecording] = useState(false)
   const serverSttAvailableRef = useRef(false)
   const [audioLevel, setAudioLevel] = useState(0)
   const busy = useRef(false)
@@ -63,7 +62,6 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
     setAudioLevel(0)
     setRecording(false)
     setStopping(false)
-    setServerRecording(false)
     stopSpeaking()
     setSpeakingNow(false)
   }, [active])
@@ -74,7 +72,6 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
     setAudioLevel(0)
     setRecording(false)
     setStopping(false)
-    setServerRecording(false)
     setInterim('')
     if (result.error) {
       setError(result.error)
@@ -89,7 +86,6 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
     setError('')
     setInterim('')
     setStopping(false)
-    setServerRecording(false)
     recognition.current?.cancel()
     levelMonitor.current?.stop()
     levelMonitor.current = null
@@ -117,14 +113,19 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
       levelMonitor.current.start()
     }
     recognition.current = speech
-    setServerRecording(usingServer)
     setRecording(true)
     speech.start()
   }
 
   useEffect(() => {
-    if (active && recordingRequest > 0) startListening()
+    if (!active || recordingRequest === 0) return
+    if (recording) stopListening()
+    else startListening()
   }, [active, recordingRequest])
+
+  useEffect(() => {
+    if (active && recording && cancelRecordingRequest > 0) cancelRecording('Recording cancelled. Nothing was sent.')
+  }, [active, cancelRecordingRequest])
 
   function stopListening() {
     if (!recording || stopping) return
@@ -226,7 +227,7 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
       </>}
     </div>
     {typing && <form className="type-form" onSubmit={event => { event.preventDefault(); void submit(text); setText(''); setTyping(false) }}><label htmlFor="typed-message">Type what happened</label><div><input id="typed-message" autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="e.g. 5 box anchor bolt move" /><button type="submit" disabled={loading || !text.trim()}>Send</button></div></form>}
-    <div className="talk-controls">{recording && <div className="recording-wave" role="img" aria-label="Live microphone volume">{Array.from({ length: 21 }, (_, index) => { const shape = 0.28 + 0.72 * (1 - Math.abs(index - 10) / 11); const height = 4 + audioLevel * shape * 34; return <span key={index} style={{ height: `${height}px` }} /> })}</div>}<div className="talk-recording-actions"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label={recording ? (stopping ? 'Finishing recording' : 'Stop recording') : 'Start recording'} aria-pressed={recording} disabled={loading || stopping} onClick={recording ? stopListening : startListening}><MicIcon /></button>{recording && <button className="cancel-recording" onClick={() => { setServerRecording(false); cancelRecording('Recording cancelled. Nothing was sent.') }}>Cancel</button>}</div><p>{recording ? stopping ? 'Finishing your recording…' : serverRecording ? 'Recording · audio will be transcribed by the server' : 'Recording · click the microphone to stop' : 'Tap the microphone to speak'}</p><button className="type-link" onClick={() => { if (recording) { recognition.current?.cancel(); levelMonitor.current?.stop(); levelMonitor.current = null; setAudioLevel(0); setRecording(false); setStopping(false); setServerRecording(false) }; setTyping(value => !value) }}>{typing ? 'Close typing' : 'Type instead'}</button></div>
+    <div className="talk-controls">{recording && <div className="recording-wave" role="img" aria-label="Live microphone volume">{Array.from({ length: 21 }, (_, index) => { const shape = 0.28 + 0.72 * (1 - Math.abs(index - 10) / 11); const height = 4 + audioLevel * shape * 34; return <span key={index} style={{ height: `${height}px` }} /> })}</div>}<div className="talk-recording-actions"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label={recording ? (stopping ? 'Finishing recording' : 'Stop recording') : 'Start recording'} aria-pressed={recording} disabled={loading || stopping} onClick={recording ? stopListening : startListening}><MicIcon /></button>{recording && <button className="cancel-recording" onClick={() => cancelRecording('Recording cancelled. Nothing was sent.')}>Cancel</button>}</div><p>{recording ? stopping ? 'Finishing your recording…' : 'Recording · Shift + Space to stop' : 'Tap the microphone to speak'}</p><p className="keyboard-hint">Shift + Space start/stop · Ctrl + Space cancel</p><button className="type-link" onClick={() => { if (recording) { recognition.current?.cancel(); levelMonitor.current?.stop(); levelMonitor.current = null; setAudioLevel(0); setRecording(false); setStopping(false) }; setTyping(value => !value) }}>{typing ? 'Close typing' : 'Type instead'}</button></div>
   </section>
 
   async function chooseCandidate(itemId: RecordId) {

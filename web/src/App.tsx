@@ -43,14 +43,15 @@ const navGroups: { label: string; destinations: Destination[] }[] = [
   { label: 'Operations', destinations: ['Purchases', 'Stock', 'Billing', 'Transactions', 'Requests', 'Intelligence', 'Reminders'] },
   { label: 'Manage', destinations: ['Payments & credit', 'Import & export', 'Audit logs', 'Settings'] },
 ]
+const navLabels: Record<Destination, string> = { Home: 'Dashboard', Talk: 'Talk with Munshi', Billing: 'Billing', Stock: 'Inventory', Requests: 'Requests', People: 'People', Customers: 'Customers', Suppliers: 'Suppliers', Business: 'Intelligence', Intelligence: 'Intelligence', Transactions: 'Transactions', Catalogue: 'Catalogue', 'Product information': 'Product information', Purchases: 'Purchasing', 'Payments & credit': 'Payments & credit', 'Import & export': 'Import & export', Reminders: 'Reminders', 'Audit logs': 'Audit Logs', Settings: 'Settings' }
 const slug = (page: Page) => page.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 const pageFromHash = (): Page => window.location.hash === '#people' ? 'Customers' : window.location.hash === '#business' ? 'Intelligence' : pages.find(name => `#${slug(name)}` === window.location.hash) ?? 'Home'
 
 export default function App() {
   const [active, setActive] = useState<Page>(pageFromHash)
-  const [talkOpen, setTalkOpen] = useState(true)  // voice first: Talk is open when the app starts
+  const [talkOpen, setTalkOpen] = useState(false)
   const [recordingRequest, setRecordingRequest] = useState(0)
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [cancelRecordingRequest, setCancelRecordingRequest] = useState(0)
   function navigate(page: Page) {
     const destination = page === 'People' ? 'Customers' : page === 'Business' ? 'Intelligence' : page
     setActive(destination)
@@ -58,9 +59,8 @@ export default function App() {
     if (window.location.hash !== hash) window.history.pushState(null, '', hash)
     const compactLayout = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 899px)').matches
     if (compactLayout) setTalkOpen(false)
-    setMobileMenuOpen(false)
   }
-  const page = active === 'Home' ? <Dashboard onNavigate={navigate} onTalk={() => setTalkOpen(true)} />
+  const page = active === 'Home' ? <Dashboard onNavigate={navigate} />
     : active === 'Billing' ? <Billing />
     : active === 'Stock' ? <Stock />
     : active === 'Requests' ? <Requests />
@@ -84,10 +84,17 @@ export default function App() {
     function onShortcut(event: KeyboardEvent) {
       const target = event.target
       const isTyping = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
-      if (event.code !== 'Space' || !event.shiftKey || event.repeat || isTyping) return
+      if (event.code !== 'Space' || event.repeat || isTyping) return
+      const toggleRecording = event.shiftKey && !event.ctrlKey && !event.altKey
+      const cancelRecording = event.ctrlKey && !event.shiftKey && !event.altKey
+      if (!toggleRecording && !cancelRecording) return
       event.preventDefault()
-      setTalkOpen(true)
-      setRecordingRequest(value => value + 1)
+      if (toggleRecording) {
+        setTalkOpen(true)
+        setRecordingRequest(value => value + 1)
+      } else if (talkOpen) {
+        setCancelRecordingRequest(value => value + 1)
+      }
     }
     window.addEventListener('keydown', onShortcut)
     return () => window.removeEventListener('keydown', onShortcut)
@@ -96,19 +103,16 @@ export default function App() {
   return <main className={`app-shell ${talkOpen ? 'talk-open' : ''}`}>
     <header className="app-header">
       <div className="brand-mark" aria-hidden="true">ம</div>
-      <div className="brand-copy"><h1>Munshi</h1><p>Hardware shop management</p></div>
-      <button className="header-talk" onClick={() => setTalkOpen(true)} aria-label="Open Talk with Munshi"><svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Talk to Munshi</span></button>
+      <div className="brand-copy"><h1>Munshi</h1><p>Hardware Shop Management</p></div>
       <button className="header-settings" aria-label="Settings" aria-current={active === 'Settings' ? 'page' : undefined} onClick={() => navigate('Settings')}><svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.7 2.9-.2-.1a1.7 1.7 0 0 0-1.8 0l-.2.1h-3.4l-.1-.2a1.7 1.7 0 0 0-1.5-.9 1.7 1.7 0 0 0-1.5.9l-.1.2H6l-1.7-2.9.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3V9l.2-.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.2L6 3h3.3l.1.2a1.7 1.7 0 0 0 3 0l.1-.2h3.4l.2.1a1.7 1.7 0 0 0 1.8 0l.2-.1 1.7 2.9-.1.2a1.7 1.7 0 0 0-.3 1.8 1.7 1.7 0 0 0 1.5 1l.2.1v5l-.2.1a1.7 1.7 0 0 0-1.5.9Z"/></svg><span>Settings</span></button>
-      <button className="mobile-menu-button" aria-label="More" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(value => !value)}><svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg></button>
     </header>
     <nav className="side-nav" aria-label="Workspace navigation">{navGroups.map(group => <section className="side-nav-group" key={group.label}><h2>{group.label}</h2>{group.destinations.map(name => {
       const selected = name !== 'Talk' && active === name
       const talkSelected = name === 'Talk' && talkOpen
-      return <button key={name} className={selected ? 'active' : talkSelected ? 'talk-open' : ''} aria-current={selected ? 'page' : undefined} aria-pressed={name === 'Talk' ? talkOpen : undefined} onClick={() => name === 'Talk' ? setTalkOpen(true) : navigate(name)}><svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{icons[name]}</svg><span>{name}</span></button>
+      return <button key={name} className={selected ? 'active' : talkSelected ? 'talk-open' : ''} aria-current={selected ? 'page' : undefined} aria-pressed={name === 'Talk' ? talkOpen : undefined} onClick={() => name === 'Talk' ? setTalkOpen(true) : navigate(name)}><svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{icons[name]}</svg><span>{navLabels[name]}</span></button>
     })}</section>)}</nav>
-    {mobileMenuOpen && <><button className="mobile-menu-backdrop" aria-label="Close menu" onClick={() => setMobileMenuOpen(false)} /><nav className="mobile-drawer" aria-label="All screens">{pages.map(name => <button key={name} className={active === name ? 'active' : ''} aria-current={active === name ? 'page' : undefined} onClick={() => navigate(name)}>{name}</button>)}</nav></>}
     <div className="screen-content" key={active}>{page}</div>
     <nav className="bottom-nav" aria-label="Main navigation">{tabs.map(name => { const selected = name === 'Talk' ? talkOpen : active === name; return <button key={name} className={selected ? 'active' : ''} aria-current={selected ? 'page' : undefined} onClick={() => name === 'Talk' ? setTalkOpen(true) : navigate(name)}><svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{icons[name]}</svg><span>{name}</span></button> })}</nav>
-    <div className="talk-overlay" role="dialog" aria-modal="false" hidden={!talkOpen} aria-label="Talk to Munshi"><div className="overlay-heading"><strong>Talk to Munshi</strong><button onClick={() => setTalkOpen(false)} aria-label="Close Talk">Close</button></div><Talk active={talkOpen} recordingRequest={recordingRequest} /></div>
+    <div className="talk-overlay" role="dialog" aria-modal="false" hidden={!talkOpen} aria-label="Talk to Munshi"><div className="overlay-heading"><strong>Talk to Munshi</strong><button onClick={() => setTalkOpen(false)} aria-label="Close Talk">Close</button></div><Talk active={talkOpen} recordingRequest={recordingRequest} cancelRecordingRequest={cancelRecordingRequest} /></div>
   </main>
 }

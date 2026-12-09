@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Dashboard from './Dashboard'
 
-const mocks = vi.hoisted(() => ({ getBriefing: vi.fn(), getInventoryAttention: vi.fn(), onNavigate: vi.fn(), onTalk: vi.fn() }))
-vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof import('../api')>(), getBriefing: mocks.getBriefing, getInventoryAttention: mocks.getInventoryAttention }))
+const mocks = vi.hoisted(() => ({ getBriefing: vi.fn(), getInventoryAttention: vi.fn(), getReminders: vi.fn(), onNavigate: vi.fn() }))
+vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof import('../api')>(), getBriefing: mocks.getBriefing, getInventoryAttention: mocks.getInventoryAttention, getReminders: mocks.getReminders }))
 
 describe('Home dashboard', () => {
   beforeEach(() => {
@@ -20,11 +20,12 @@ describe('Home dashboard', () => {
       ],
     })
     mocks.getInventoryAttention.mockReset().mockResolvedValue([{ id: 1, name: 'CPVC pipe', size: null, label: 'CPVC pipe', unit: 'pcs', price_inr: 160, reorder_level: 3, supplier: null, showcase: 1, godown: 0, total: 1, low: true, showcase_restock: false, supplier_reorder: true, showcase_restock_qty: 0, supplier_reorder_qty: 5, recommended_action: 'reorder_from_supplier' }])
-    mocks.onNavigate.mockReset(); mocks.onTalk.mockReset()
+    mocks.onNavigate.mockReset()
+    mocks.getReminders.mockReset().mockResolvedValue([])
   })
 
   it('renders real briefing values and directs quick actions to app flows', async () => {
-    render(<Dashboard onNavigate={mocks.onNavigate} onTalk={mocks.onTalk} />)
+    render(<Dashboard onNavigate={mocks.onNavigate} />)
     expect((await screen.findAllByText('₹8,450')).length).toBeGreaterThan(0)
     const metrics = within(screen.getByLabelText('Shop overview metrics'))
     expect(metrics.getByText('Waiting customers')).toBeTruthy()
@@ -33,14 +34,12 @@ describe('Home dashboard', () => {
     expect(screen.getByText('Reorder 5 from supplier')).toBeTruthy()
     expect(screen.getByText('Billed 2 × CPVC pipe')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'New bill' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Talk to Munshi' }))
     expect(mocks.onNavigate).toHaveBeenCalledWith('Billing')
-    expect(mocks.onTalk).toHaveBeenCalledOnce()
   })
 
   it('reports dashboard loading failures', async () => {
     mocks.getBriefing.mockRejectedValueOnce(new Error('Service unavailable'))
-    render(<Dashboard onNavigate={mocks.onNavigate} onTalk={mocks.onTalk} />)
+    render(<Dashboard onNavigate={mocks.onNavigate} />)
     expect((await screen.findByRole('alert')).textContent).toContain('Service unavailable')
     await waitFor(() => expect(mocks.getBriefing).toHaveBeenCalledOnce())
   })
@@ -50,13 +49,13 @@ describe('Home dashboard', () => {
       reply_ta: '', reply_en: '', low_stock: [], turned_away: [], turned_away_value_inr: 0, turned_away_unknown_count: 0,
       callbacks: [], reorder: [], recent_activity: [{ type: 'move', description: 'Moved anchor bolt', created_at: '2026-11-30T10:00:00+00:00' }],
     })
-    render(<Dashboard onNavigate={mocks.onNavigate} onTalk={mocks.onTalk} />)
+    render(<Dashboard onNavigate={mocks.onNavigate} />)
     expect(await screen.findByText('Moved anchor bolt')).toBeTruthy()
     expect(screen.queryByText('Invalid Date')).toBeNull()
   })
 
   it('uses equal follow-up tabs and reveals longer lists on demand', async () => {
-    render(<Dashboard onNavigate={mocks.onNavigate} onTalk={mocks.onTalk} />)
+    render(<Dashboard onNavigate={mocks.onNavigate} />)
     expect(await screen.findByRole('tab', { name: /Stock actions/ })).toBeTruthy()
     expect(screen.getAllByRole('tab')).toHaveLength(3)
     expect(screen.getByText('Reorder 5 from supplier')).toBeTruthy()

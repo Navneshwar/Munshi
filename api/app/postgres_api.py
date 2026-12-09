@@ -1747,7 +1747,7 @@ def get_insights(days: int = Query(default=7, ge=1, le=365), db: Session = Depen
         WHERE shop_id=:shop AND status IN ('open','waiting','available','fulfilled')
           AND requested_at>=now()-(:days * interval '1 day') GROUP BY requested_product_text ORDER BY count DESC LIMIT 5""",
         shop=shop, days=days)
-    shortages = _one(db, "SELECT count(*) AS count FROM stock_movements WHERE shop_id=:shop AND movement_type='adjustment' AND created_at>=now()-(:days * interval '1 day')", shop=shop, days=days)["count"]
+    shortages = _one(db, "SELECT count(*) AS count FROM stock_movements WHERE shop_id=:shop AND movement_type='adjustment' AND source_type='voice_shortage' AND created_at>=now()-(:days * interval '1 day')", shop=shop, days=days)["count"]
     deliveries = _one(db, "SELECT count(*) AS count FROM stock_movements WHERE shop_id=:shop AND movement_type='receipt' AND created_at>=now()-(:days * interval '1 day')", shop=shop, days=days)["count"]
     return {"days": days, "turned_away_count": counts["total"], "turned_away_value_inr": counts["turned_value"],
         "turned_away_unknown_count": counts["turned_unknown"], "called_back_count": counts["fulfilled"],

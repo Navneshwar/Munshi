@@ -18,6 +18,7 @@ vi.mock('./api', () => ({
 
 describe('main navigation', () => {
   beforeEach(() => {
+    window.history.replaceState({}, '', '/')
     mocks.getHealth.mockReset().mockResolvedValue({ ok: true, keys: { openai: false, groq: false, local_ai: false, google_tts: false } })
     mocks.getSettings.mockReset().mockResolvedValue({ shop_name: '', phone: '', address: '', language: 'Tamil', units: { quantity: 'pcs' } })
     mocks.getBriefing.mockReset().mockResolvedValue({ reply_ta: '', reply_en: '', low_stock: [], turned_away: [], turned_away_value_inr: 0, turned_away_unknown_count: 0, callbacks: [], reorder: [], sales_today_inr: 0, sales_yesterday_inr: 0, sales_last_7_days: [], recent_activity: [] })
@@ -31,7 +32,18 @@ describe('main navigation', () => {
   it('opens Home first and exposes each requested destination', async () => {
     render(<App />)
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeTruthy()
-    for (const destination of ['Talk', 'Billing', 'Stock', 'Requests', 'People', 'Business', 'Settings']) expect(within(screen.getByRole('navigation')).getByRole('button', { name: destination })).toBeTruthy()
+    for (const destination of ['Talk', 'Billing', 'Stock', 'Requests']) expect(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: destination })).toBeTruthy()
+    const workspace = screen.getByRole('navigation', { name: 'Workspace navigation' })
+    for (const destination of ['People', 'Business', 'Catalogue', 'Product information', 'Purchases', 'Payments & credit', 'Import & export', 'Reminders', 'Audit logs', 'Settings']) expect(within(workspace).getByRole('button', { name: destination })).toBeTruthy()
+    expect(within(workspace).queryByRole('button', { name: 'Modules' })).toBeNull()
+  })
+
+  it('shows the grouped workspace navigation on desktop', async () => {
+    render(<App />)
+    const nav = screen.getByRole('navigation', { name: 'Workspace navigation' })
+    expect(within(nav).getByRole('heading', { name: 'Operations' })).toBeTruthy()
+    expect(within(nav).getByRole('button', { name: 'Billing' })).toBeTruthy()
+    expect(within(nav).getByRole('button', { name: 'Talk' })).toBeTruthy()
   })
 
   it('starts with Talk open, because voice is the main way to use Munshi', async () => {
@@ -76,15 +88,15 @@ describe('main navigation', () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Home' })
     fireEvent.click(screen.getByRole('button', { name: 'Close Talk' }))
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Talk' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Talk' }))
     expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
-    expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Talk' }).getAttribute('aria-current')).toBe('page')
+    expect(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Talk' }).getAttribute('aria-current')).toBe('page')
   })
 
   it('keeps Talk available alongside the Business screen', async () => {
     render(<App />)
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Business' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: 'Business' }))
     expect(await screen.findByRole('heading', { name: 'Business' })).toBeTruthy()
     expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
     expect(document.querySelector('.app-shell')?.classList.contains('talk-open')).toBe(true)
@@ -94,5 +106,29 @@ describe('main navigation', () => {
     render(<App />)
     fireEvent.click(screen.getAllByRole('button', { name: 'Settings' })[0])
     expect(await screen.findByText('PREFERENCES & STATUS')).toBeTruthy()
+  })
+
+  it('restores a screen from a browser hash route', async () => {
+    window.history.pushState(null, '', '#stock')
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Stock' })).toBeTruthy()
+  })
+
+  it('opens operational areas as independent screens', async () => {
+    render(<App />)
+    const nav = screen.getByRole('navigation', { name: 'Workspace navigation' })
+    fireEvent.click(within(nav).getByRole('button', { name: 'Purchases' }))
+    expect(await screen.findByRole('heading', { name: 'Purchases' })).toBeTruthy()
+    expect(window.location.hash).toBe('#purchases')
+    expect(screen.queryByRole('navigation', { name: 'Shop operations' })).toBeNull()
+  })
+
+  it('shows all screens in the mobile More menu', async () => {
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const nav = screen.getByRole('navigation', { name: 'All screens' })
+    fireEvent.click(within(nav).getByRole('button', { name: 'Reminders' }))
+    expect(await screen.findByRole('heading', { name: 'Reminders and follow-ups' })).toBeTruthy()
+    expect(screen.queryByRole('navigation', { name: 'All screens' })).toBeNull()
   })
 })

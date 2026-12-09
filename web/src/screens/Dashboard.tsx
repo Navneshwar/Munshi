@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import SupplierOrders from './SupplierOrders'
 import { getBriefing, getInventoryAttention, type AttentionItem, type Briefing, type RequestItem } from '../api'
 
-type Page = 'Billing' | 'Stock' | 'Requests' | 'People'
+type Page = 'Billing' | 'Stock' | 'Requests' | 'People' | 'Business'
 type Insight = 'stock' | 'waiting' | 'callbacks'
 type Row = { key: string; title: string; detail: string }
 
@@ -33,12 +33,21 @@ export default function Dashboard({ onNavigate, onTalk }: { onNavigate: (page: P
   const rows = briefing ? insightRows(insight, briefing, attention) : []
   const visibleRows = showMore ? rows : rows.slice(0, 3)
   const activity = briefing?.recent_activity ?? []
+  const overview = [
+    ['Sales today', briefing?.sales_today_inr == null ? 'Unavailable' : `₹${briefing.sales_today_inr.toLocaleString('en-IN')}`],
+    ['Waiting customers', String(briefing?.turned_away.length ?? 0)],
+    ['Callbacks ready', String(briefing?.callbacks.length ?? 0)],
+    ['Stock actions', String(attention.length)],
+  ]
 
   return <section className="data-screen dashboard-screen">
     <div className="screen-heading"><div><span className="eyebrow">SHOP OVERVIEW</span><h2>Home</h2><p>{new Intl.DateTimeFormat('en-IN', { dateStyle: 'full' }).format(new Date())}</p></div><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div>
     {busy && !briefing && <p className="status-card">Loading your shop overview…</p>}
     {error && <div className="error-card" role="alert">{error} <button onClick={() => void refresh()}>Try again</button></div>}
     {briefing && <>
+      <div className="dashboard-overview" aria-label="Shop overview metrics">
+        {overview.map(([label, value]) => <article className="dashboard-overview-card" key={label}><span>{label}</span><strong>{value}</strong></article>)}
+      </div>
       <section className="dashboard-sales">
         <div className="sales-total"><span>Completed sales today</span><strong>{briefing.sales_today_inr == null ? 'Unavailable' : `₹${briefing.sales_today_inr.toLocaleString('en-IN')}`}</strong>
           {briefing.sales_yesterday_inr != null && <span>Yesterday ₹{briefing.sales_yesterday_inr.toLocaleString('en-IN')}{briefing.sales_change_percent == null ? '' : ` · ${briefing.sales_change_percent > 0 ? '+' : ''}${briefing.sales_change_percent}%`}</span>}

@@ -64,4 +64,14 @@ describe('Billing workflow', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Price is not set')
     expect(mocks.completeBill).not.toHaveBeenCalled()
   })
+
+  it('shows completed bills in a searchable screen-reader friendly table', async () => {
+    mocks.getBills.mockResolvedValueOnce([{ ...draft, status: 'completed', completed_at: '2026-11-30T10:05:00Z' }])
+    render(<Billing />)
+    const table = await screen.findByRole('table', { name: 'Completed bill history' })
+    expect(table.textContent).toContain('Walk-in')
+    expect(table.textContent).toContain('480')
+    fireEvent.click(screen.getByRole('button', { name: 'View bill' }))
+    expect(await screen.findByText('Completed bill #7')).toBeTruthy()
+  })
 })

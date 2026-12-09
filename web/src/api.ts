@@ -27,6 +27,7 @@ export type ReceiveResult = {
 export type Health = { ok: boolean; keys: { openai: boolean; groq: boolean; local_ai: boolean; google_tts: boolean; gemini?: boolean; elevenlabs?: boolean; sarvam?: boolean; krisp?: boolean; voice_stt_provider?: string; voice_stt_ready?: boolean } }
 export type CustomerProfile = { id: RecordId; name: string; phone: string | null; requests: RequestItem[] }
 export type Insights = { days: number; turned_away_count: number; turned_away_value_inr: number; turned_away_unknown_count: number; called_back_count: number; called_back_value_inr: number; most_asked: { item: string; count: number }[]; shortages: number; deliveries: number }
+export type SalesInsights = { period_days: number; total_sales_inr: number; completed_bill_count: number; average_bill_inr: number; sales_by_day: { date: string; sales_inr: number; completed_bill_count: number }[]; best_selling: { product_id: RecordId; product_name: string; units_sold: number; sales_inr: number }[]; sales_by_category: { category_id: RecordId | null; category_name: string; completed_bill_count: number; units_sold: number; sales_inr: number }[] }
 export type SupplierProfile = { id: RecordId; name: string; whatsapp: string | null; items: (StockItem & { quoted_price?: number | null })[] }
 export type BillLine = { id: RecordId; item_id: RecordId; item_name: string; item_size: string | null; label: string; unit: string; qty: number; unit_price_inr: number; amount_inr: number }
 export type Bill = { id: RecordId; status: 'draft' | 'completed' | 'cancelled'; customer_id: RecordId | null; customer: string | null; total_inr: number; created_at: string; completed_at: string | null; lines: BillLine[] }
@@ -110,6 +111,7 @@ export const createItem = (data: ItemInput) => request<StockItem>('items', { met
 export const updateItem = (id: RecordId, data: Partial<ItemInput>) => request<StockItem>(`items/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
 export const getCustomers = (query = '') => request<CustomerProfile[]>(`customers?q=${encodeURIComponent(query)}`)
 export const getInsights = () => request<Insights>('insights')
+export const getSalesInsights = (days = 7) => request<SalesInsights>(`sales-insights?days=${days}`)
 export const getSuppliers = (query = '') => request<SupplierProfile[]>(`suppliers?q=${encodeURIComponent(query)}`)
 export const createCustomer = (data: ContactInput) => request<CustomerProfile>('customers', { method: 'POST', body: JSON.stringify(data) })
 export const updateCustomer = (id: RecordId, data: Partial<ContactInput>) => request<CustomerProfile>(`customers/${id}`, { method: 'PATCH', body: JSON.stringify(data) })

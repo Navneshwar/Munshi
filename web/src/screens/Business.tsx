@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { getCustomers, getInsights, getSuppliers, type CustomerProfile, type Insights, type SupplierProfile } from '../api'
+import { getCustomers, getInsights, getSalesInsights, getSuppliers, type CustomerProfile, type Insights, type SalesInsights as SalesData, type SupplierProfile } from '../api'
 
-type View = 'sales' | 'contacts'
+type View = 'sales' | 'demand' | 'contacts'
 type ContactTab = 'customers' | 'suppliers'
 
 export default function Business() {
@@ -10,13 +10,42 @@ export default function Business() {
     <div className="screen-heading"><div><span className="eyebrow">SHOP BUSINESS</span><h2>Business</h2></div></div>
     <div className="section-tabs" aria-label="Business sections">
       <button aria-pressed={view === 'sales'} onClick={() => setView('sales')}>Sales insights</button>
+      <button aria-pressed={view === 'demand'} onClick={() => setView('demand')}>Demand insights</button>
       <button aria-pressed={view === 'contacts'} onClick={() => setView('contacts')}>Customers &amp; suppliers</button>
     </div>
-    {view === 'sales' ? <SalesInsights /> : <Contacts />}
+    {view === 'sales' ? <SalesInsights /> : view === 'demand' ? <DemandInsights /> : <Contacts />}
   </section>
 }
 
 function SalesInsights() {
+  const [days, setDays] = useState(7)
+  const [data, setData] = useState<SalesData | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    setBusy(true); setError('')
+    getSalesInsights(days).then(result => { if (active) setData(result) })
+      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load sales insights.') })
+      .finally(() => { if (active) setBusy(false) })
+    return () => { active = false }
+  }, [days])
+
+  const max = Math.max(1, ...(data?.sales_by_day.map(row => row.sales_inr) ?? []))
+  return <section className="contacts-section">
+    <div className="screen-heading contacts-heading"><div><h3>Posted sales</h3><p className="settings-description">Only completed bills recorded in Munshi are included.</p></div><label className="field-label">Period<select aria-label="Sales period" value={days} onChange={event => setDays(Number(event.target.value))}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select></label></div>
+    {busy && <p className="status-card">Loading sales insights…</p>}{error && <p className="error-card" role="alert">{error}</p>}
+    {data && <>
+      <div className="summary-grid"><div className="metric"><span>Completed sales</span><strong>₹{data.total_sales_inr.toLocaleString('en-IN')}</strong><span>Last {data.period_days} days</span></div><div className="metric"><span>Completed bills</span><strong>{data.completed_bill_count}</strong><span>Posted sales only</span></div><div className="metric"><span>Average bill</span><strong>₹{data.average_bill_inr.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong><span>Completed bills</span></div></div>
+      <article className="data-card"><strong>Sales by day</strong>{data.total_sales_inr === 0 ? <p className="empty-note">No completed sales in this period.</p> : <div className="business-sales-chart" role="img" aria-label={`Posted sales for the last ${days} days`}>{data.sales_by_day.map(row => <div className="business-sales-day" key={row.date} title={`${row.date}: ₹${row.sales_inr.toLocaleString('en-IN')} · ${row.completed_bill_count} bills`}><span style={{ height: `${Math.max(row.sales_inr ? 8 : 2, row.sales_inr / max * 100)}%` }} /><small>{new Date(`${row.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small></div>)}</div>}</article>
+      <article className="data-card"><strong>Best-selling products</strong>{data.best_selling.length ? <div className="business-sales-table-wrap"><table className="business-sales-table"><thead><tr><th>Product</th><th>Units</th><th>Sales</th></tr></thead><tbody>{data.best_selling.map(row => <tr key={row.product_id}><th scope="row">{row.product_name}</th><td>{row.units_sold}</td><td>₹{row.sales_inr.toLocaleString('en-IN')}</td></tr>)}</tbody></table></div> : <p className="empty-note">No product sales recorded in this period.</p>}</article>
+      <article className="data-card"><strong>Sales by category</strong>{data.sales_by_category.length ? <div className="business-sales-table-wrap"><table className="business-sales-table"><thead><tr><th>Category</th><th>Units</th><th>Sales</th></tr></thead><tbody>{data.sales_by_category.map(row => <tr key={row.category_id ?? 'uncategorised'}><th scope="row">{row.category_name}</th><td>{row.units_sold}</td><td>₹{row.sales_inr.toLocaleString('en-IN')}</td></tr>)}</tbody></table></div> : <p className="empty-note">No sales to group by category in this period.</p>}</article>
+    </>}
+  </section>
+}
+
+function DemandInsights() {
   const [data, setData] = useState<Insights | null>(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
@@ -46,7 +75,7 @@ function SalesInsights() {
       <article className="data-card"><strong>Most asked</strong>
         {data.most_asked.length === 0 ? <span>No customer requests yet.</span> : data.most_asked.map(row => <span key={row.item}>{row.item} × {row.count}</span>)}
       </article>
-      <p className="settings-description">Counted from requests and stock records. Munshi does not record sales or bills.</p>
+      <p className="settings-description">Demand and follow-up counts come from requests and stock records; sales totals come from posted bills in Sales insights.</p>
     </>}
   </section>
 }
@@ -83,15 +112,15 @@ function Contacts() {
     {error && <p className="error-card" role="alert">{error}</p>}
     {!busy && !error && rows.length === 0 && <p className="empty-card">No {tab} found.</p>}
     {!busy && !error && tab === 'customers' && customers.map(customer => <article className="data-card contact-card" key={customer.id}>
-      <div className="card-top"><strong>{customer.name}</strong>{customer.phone && <a href={`tel:+${customer.phone}`}>Call</a>}</div>
-      <p>{customer.phone ? `Phone: +${customer.phone}` : 'No consented phone number recorded'}</p>
+      <div className="card-top"><strong>{customer.name}</strong>{customer.phone && <a href={`tel:+${customer.phone.replace(/^\+/, '')}`}>Call</a>}</div>
+      <p>{customer.phone ? `Phone: +${customer.phone.replace(/^\+/, '')}` : 'No consented phone number recorded'}</p>
       {customer.requests.length === 0 ? <span>No recorded requests</span> : <div className="contact-history"><strong>{customer.requests.length} recorded request{customer.requests.length === 1 ? '' : 's'}</strong>
         {customer.requests.map(request => <p key={request.id}>{request.item}{request.size ? ` · ${request.size}` : ''} · {request.count} · {request.status}</p>)}
       </div>}
     </article>)}
     {!busy && !error && tab === 'suppliers' && suppliers.map(supplier => <article className="data-card contact-card" key={supplier.id}>
       <div className="card-top"><strong>{supplier.name}</strong><span>{supplier.items.length} items</span></div>
-      <p>WhatsApp: +{supplier.whatsapp}</p>
+      <p>{supplier.whatsapp ? `WhatsApp: +${supplier.whatsapp.replace(/^\+/, '')}` : 'No WhatsApp number recorded'}</p>
       <div className="contact-history">{supplier.items.map(item => <p key={item.id}>{item.label} · {item.total} {item.unit}{item.low ? ' · Low stock' : ''}</p>)}</div>
     </article>)}
   </section>

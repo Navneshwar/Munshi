@@ -9,6 +9,7 @@ vi.mock('./api', () => ({
     getItems: mocks.getItems, getInventory: mocks.getInventory, getInventoryAttention: mocks.getInventoryAttention,
     getMovements: mocks.getMovements, getCustomers: mocks.getCustomers, getSuppliers: mocks.getSuppliers,
     getInsights: mocks.getInsights, getBills: mocks.getBills,
+    getSalesInsights: vi.fn().mockResolvedValue({ period_days: 7, total_sales_inr: 0, completed_bill_count: 0, average_bill_inr: 0, sales_by_day: [], best_selling: [], sales_by_category: [] }),
   },
   getOrderDraft: vi.fn(), updateSettings: vi.fn(), markCalled: vi.fn(), undoRequest: vi.fn(), receiveStock: vi.fn(),
   interpret: vi.fn(), confirm: vi.fn(), cancel: vi.fn(), loadSampleData: vi.fn(), transcribeAudio: vi.fn(),
@@ -30,7 +31,7 @@ describe('main navigation', () => {
   it('opens Home first and exposes each requested destination', async () => {
     render(<App />)
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeTruthy()
-    for (const destination of ['Talk', 'Billing', 'Stock', 'Requests', 'People', 'Settings']) expect(within(screen.getByRole('navigation')).getByRole('button', { name: destination })).toBeTruthy()
+    for (const destination of ['Talk', 'Billing', 'Stock', 'Requests', 'People', 'Business', 'Settings']) expect(within(screen.getByRole('navigation')).getByRole('button', { name: destination })).toBeTruthy()
   })
 
   it('starts with Talk open, because voice is the main way to use Munshi', async () => {
@@ -61,6 +62,16 @@ describe('main navigation', () => {
     expect(screen.getByRole('alert').textContent).toContain('Speech recognition is not supported')
   })
 
+  it('does not capture Shift+Space while typing', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    const input = screen.getByLabelText('Type what happened')
+    fireEvent.keyDown(input, { key: ' ', code: 'Space', shiftKey: true })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(input).toBeTruthy()
+  })
+
   it('opens Talk from the navigation as a split panel without replacing the current page', async () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Home' })
@@ -69,6 +80,14 @@ describe('main navigation', () => {
     expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
     expect(within(screen.getByRole('navigation')).getByRole('button', { name: 'Talk' }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it('keeps Talk available alongside the Business screen', async () => {
+    render(<App />)
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Business' }))
+    expect(await screen.findByRole('heading', { name: 'Business' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
+    expect(document.querySelector('.app-shell')?.classList.contains('talk-open')).toBe(true)
   })
 
   it('shows Settings from the main navigation', async () => {

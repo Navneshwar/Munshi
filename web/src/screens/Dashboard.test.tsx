@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Dashboard from './Dashboard'
 
@@ -25,7 +25,11 @@ describe('Home dashboard', () => {
 
   it('renders real briefing values and directs quick actions to app flows', async () => {
     render(<Dashboard onNavigate={mocks.onNavigate} onTalk={mocks.onTalk} />)
-    expect(await screen.findByText('₹8,450')).toBeTruthy()
+    expect((await screen.findAllByText('₹8,450')).length).toBeGreaterThan(0)
+    const metrics = within(screen.getByLabelText('Shop overview metrics'))
+    expect(metrics.getByText('Waiting customers')).toBeTruthy()
+    expect(metrics.getByText('Callbacks ready')).toBeTruthy()
+    expect(metrics.getByText('Stock actions')).toBeTruthy()
     expect(screen.getByText('Reorder 5 from supplier')).toBeTruthy()
     expect(screen.getByText('Billed 2 × CPVC pipe')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'New bill' }))

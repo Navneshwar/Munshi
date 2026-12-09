@@ -7,7 +7,7 @@ type ContactTab = 'customers' | 'suppliers'
 export default function Business() {
   const [view, setView] = useState<View>('sales')
   return <section className="data-screen">
-    <div className="screen-heading"><div><span className="eyebrow">SHOP BUSINESS</span><h2>Business</h2></div></div>
+    <div className="screen-heading"><div><span className="eyebrow">SHOP BUSINESS</span><h2>Intelligence &amp; Analytics</h2></div></div>
     <div className="section-tabs" aria-label="Business sections">
       <button aria-pressed={view === 'sales'} onClick={() => setView('sales')}>Sales insights</button>
       <button aria-pressed={view === 'demand'} onClick={() => setView('demand')}>Demand insights</button>

@@ -175,7 +175,11 @@ def test_send_order_by_voice(db):
 
 def test_api_without_keys(db):
     client = TestClient(app)
-    assert client.get("/api/health").json() == {"ok": True, "keys": {"openai": False, "groq": False, "local_ai": False, "google_tts": False}}
+    assert client.get("/api/health").json() == {"ok": True, "keys": {
+        "openai": False, "groq": False, "gemini": False, "elevenlabs": False,
+        "sarvam": False, "krisp": False, "voice_stt_provider": "groq",
+        "voice_stt_ready": False, "local_ai": False, "google_tts": False,
+    }}
     sample = client.post("/api/sample-data").json()
     assert sample["status"] == "already_loaded" and sample["loaded"] is False  # idempotent
     assert sample["counts"]["items"] > 0 and sample["counts"]["suppliers"] == 3

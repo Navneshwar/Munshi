@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { cancel, confirm, getBills, getCustomers, getItems, getSuppliers, interpret, transcribeAudio, undoRequest, type RecordId, type Reply } from '../api'
+import { cancel, confirm, getBills, getCustomerCredit, getCustomers, getHealth, getItems, getPayments, getPurchases, getSuppliers, interpret, transcribeAudio, undoRequest, type RecordId, type Reply } from '../api'
 import { createAudioTranscription, createSpeechRecognition } from '../voice/stt'
+import { createAudioLevelMonitor } from '../voice/level'
 import { speak, stopSpeaking } from '../voice/tts'
 
 type Turn = { transcript: string; reply: Reply | null }
@@ -23,9 +24,11 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
   const [editTranscript, setEditTranscript] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [serverRecording, setServerRecording] = useState(false)
-  const serverRecordingRef = useRef(false)
+  const serverSttAvailableRef = useRef(false)
+  const [audioLevel, setAudioLevel] = useState(0)
   const busy = useRef(false)
   const recognition = useRef<ReturnType<typeof createSpeechRecognition> | null>(null)
+  const levelMonitor = useRef<ReturnType<typeof createAudioLevelMonitor> | null>(null)
   const confirmationKey = useRef<{ proposalId: RecordId; key: string } | null>(null)
   const retryTurn = useRef<PendingTurn | null>(null)
 
@@ -37,30 +40,45 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
 
   useEffect(() => () => {
     recognition.current?.cancel()
+    levelMonitor.current?.stop()
     stopSpeaking()
+  }, [])
+
+  useEffect(() => {
+    let mounted = true
+    void getHealth().then(health => {
+      if (mounted) {
+        const available = health.keys.voice_stt_ready === true
+        serverSttAvailableRef.current = available
+      }
+    }).catch(() => { if (mounted) serverSttAvailableRef.current = false })
+    return () => { mounted = false }
   }, [])
 
   useEffect(() => {
     if (active) return
     recognition.current?.cancel()
+    levelMonitor.current?.stop()
+    levelMonitor.current = null
+    setAudioLevel(0)
     setRecording(false)
     setStopping(false)
     setServerRecording(false)
-    serverRecordingRef.current = false
     stopSpeaking()
     setSpeakingNow(false)
   }, [active])
 
   function showSpeechResult(result: { text: string; alternatives?: string[]; error?: string }) {
-    const usedServerAsr = serverRecordingRef.current
+    levelMonitor.current?.stop()
+    levelMonitor.current = null
+    setAudioLevel(0)
     setRecording(false)
     setStopping(false)
     setServerRecording(false)
-    serverRecordingRef.current = false
     setInterim('')
     if (result.error) {
       setError(result.error)
-      if (usedServerAsr) setTyping(true)
+      setTyping(true)
       return
     }
     void submit(result.text, result.alternatives)
@@ -72,16 +90,34 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
     setInterim('')
     setStopping(false)
     setServerRecording(false)
-    serverRecordingRef.current = false
     recognition.current?.cancel()
-    let speech = createSpeechRecognition(showSpeechResult, setInterim)
+    levelMonitor.current?.stop()
+    levelMonitor.current = null
+    const createServerSpeech = () => createAudioTranscription(result => {
+      if (result.error) {
+        serverSttAvailableRef.current = false
+        showSpeechResult({ text: '', error: `${result.error} Tap the microphone again to try browser speech.` })
+        return
+      }
+      showSpeechResult(result)
+    }, transcribeAudio, setAudioLevel)
+    let usingServer = serverSttAvailableRef.current
+    let speech = usingServer ? createServerSpeech() : createSpeechRecognition(showSpeechResult, setInterim)
     if (!speech.supported) {
-      speech = createAudioTranscription(showSpeechResult, transcribeAudio)
-      setServerRecording(speech.supported)
-      serverRecordingRef.current = speech.supported
+      usingServer = !usingServer
+      speech = usingServer ? createServerSpeech() : createSpeechRecognition(showSpeechResult, setInterim)
+    }
+    if (!speech.supported) {
+      setError('Speech recognition is not supported here. Use Type instead.')
+      setTyping(true)
+      return
+    }
+    if (!usingServer) {
+      levelMonitor.current = createAudioLevelMonitor(setAudioLevel)
+      levelMonitor.current.start()
     }
     recognition.current = speech
-    if (!speech.supported) { setError('Speech recognition is not supported here. Use Type instead.'); setTyping(true); return }
+    setServerRecording(usingServer)
     setRecording(true)
     speech.start()
   }
@@ -93,11 +129,16 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
   function stopListening() {
     if (!recording || stopping) return
     setStopping(true)
+    levelMonitor.current?.stop()
+    levelMonitor.current = null
     recognition.current?.stop()
   }
 
   function cancelRecording(message: string) {
     recognition.current?.cancel()
+    levelMonitor.current?.stop()
+    levelMonitor.current = null
+    setAudioLevel(0)
     setRecording(false); setStopping(false); setInterim(''); setError(message)
   }
 
@@ -159,6 +200,11 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
       if (action === 'confirm' && proposal.type === 'add_item') await getItems().catch(() => undefined)
       if (action === 'confirm' && proposal.type === 'add_contact') await (proposal.kind === 'supplier' ? getSuppliers() : getCustomers()).catch(() => undefined)
       if (action === 'confirm' && proposal.type === 'bill') await Promise.all([getBills(), getItems()]).catch(() => undefined)
+      if (action === 'confirm' && proposal.type === 'purchase') await Promise.all([getPurchases(), getItems()]).catch(() => undefined)
+      if (action === 'confirm' && proposal.type === 'payment') await getPayments().catch(() => undefined)
+      if (action === 'confirm' && proposal.type === 'credit_policy' && proposal.customer_id) {
+        await Promise.all([getCustomerCredit(proposal.customer_id), getCustomers()]).catch(() => undefined)
+      }
       if (speaking) sayReply(result.reply_ta, result.reply_en)
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not complete that action. Please try again.') }
@@ -167,7 +213,6 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
 
   return <section className="talk-screen">
     <div className="conversation" aria-live="polite">
-      <p className="eyebrow">TALK TO MUNSHI</p>
       {history.map((turn, index) => <div className="history-turn" key={`${index}-${turn.transcript}`}><div className="transcript chat-message user-message"><span>You said</span><p>{turn.transcript}</p></div>{turn.reply && <article className="reply-card chat-message munshi-message"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{turn.reply.reply_ta}</p><p className="translation">{turn.reply.reply_en}</p></article>}</div>)}
       {transcript ? <div className="transcript chat-message user-message"><span>You said</span>{editTranscript ? <form onSubmit={event => { event.preventDefault(); setEditTranscript(false); void submit(text) }}><input aria-label="Edit transcript" value={text} onChange={event => setText(event.target.value)} /><button disabled={loading}>Send</button></form> : <p>{transcript}</p>}<button className="inline-action" onClick={() => { setText(transcript); setEditTranscript(value => !value) }}>Edit</button></div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at your shop.</p><p className="examples">“Anchor bolt evlo irukku?”</p></div>}
       {recording && interim && <p className="interim-transcript" aria-live="polite">Listening: {interim}</p>}
@@ -181,7 +226,7 @@ export default function Talk({ active = true, recordingRequest = 0 }: { active?:
       </>}
     </div>
     {typing && <form className="type-form" onSubmit={event => { event.preventDefault(); void submit(text); setText(''); setTyping(false) }}><label htmlFor="typed-message">Type what happened</label><div><input id="typed-message" autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="e.g. 5 box anchor bolt move" /><button type="submit" disabled={loading || !text.trim()}>Send</button></div></form>}
-    <div className="talk-controls"><div className="talk-recording-actions"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label={recording ? (stopping ? 'Finishing recording' : 'Stop recording') : 'Start recording'} aria-pressed={recording} disabled={loading || stopping} onClick={recording ? stopListening : startListening}><MicIcon /></button>{recording && <button className="cancel-recording" onClick={() => { setServerRecording(false); serverRecordingRef.current = false; cancelRecording('Recording cancelled. Nothing was sent.') }}>Cancel</button>}</div><p>{recording ? stopping ? 'Finishing your recording…' : serverRecording ? 'Recording · audio will be transcribed by the server' : 'Recording · click the microphone to stop' : 'Tap the microphone to speak'}</p><button className="type-link" onClick={() => { if (recording) { recognition.current?.cancel(); setRecording(false); setStopping(false); setServerRecording(false); serverRecordingRef.current = false }; setTyping(value => !value) }}>{typing ? 'Close typing' : 'Type instead'}</button></div>
+    <div className="talk-controls">{recording && <div className="recording-wave" role="img" aria-label="Live microphone volume">{Array.from({ length: 21 }, (_, index) => { const shape = 0.28 + 0.72 * (1 - Math.abs(index - 10) / 11); const height = 4 + audioLevel * shape * 34; return <span key={index} style={{ height: `${height}px` }} /> })}</div>}<div className="talk-recording-actions"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label={recording ? (stopping ? 'Finishing recording' : 'Stop recording') : 'Start recording'} aria-pressed={recording} disabled={loading || stopping} onClick={recording ? stopListening : startListening}><MicIcon /></button>{recording && <button className="cancel-recording" onClick={() => { setServerRecording(false); cancelRecording('Recording cancelled. Nothing was sent.') }}>Cancel</button>}</div><p>{recording ? stopping ? 'Finishing your recording…' : serverRecording ? 'Recording · audio will be transcribed by the server' : 'Recording · click the microphone to stop' : 'Tap the microphone to speak'}</p><button className="type-link" onClick={() => { if (recording) { recognition.current?.cancel(); levelMonitor.current?.stop(); levelMonitor.current = null; setAudioLevel(0); setRecording(false); setStopping(false); setServerRecording(false) }; setTyping(value => !value) }}>{typing ? 'Close typing' : 'Type instead'}</button></div>
   </section>
 
   async function chooseCandidate(itemId: RecordId) {
@@ -206,6 +251,9 @@ function proposalSummary(proposal: NonNullable<Reply['proposal']>) {
   if (proposal.type === 'move') return `Move ${proposal.qty} ${proposal.unit} ${proposal.item_label}`
   if (proposal.type === 'shortage') return `Record a showcase shortage for ${proposal.item_label ?? 'this product'}`
   if (proposal.type === 'bill') return `Complete bill: ${proposal.qty} ${proposal.unit} ${proposal.item_label} · ₹${proposal.amount_inr}`
+  if (proposal.type === 'purchase') return `Receive ${proposal.qty} ${proposal.unit} ${proposal.item_label} from ${proposal.name} · ₹${proposal.amount_inr}`
+  if (proposal.type === 'payment') return `${proposal.kind === 'supplier' ? 'Pay' : 'Receive'} ₹${proposal.amount_inr} by ${proposal.method} ${proposal.kind === 'supplier' ? 'to' : 'from'} ${proposal.name}`
+  if (proposal.type === 'credit_policy') return `Set ${proposal.name}'s ${proposal.policy_type} credit limit to ₹${proposal.amount_inr}`
   if (proposal.type === 'add_item') return `Add ${proposal.item_label} with unknown price and zero stock`
   if (proposal.type === 'add_contact') return `Add ${proposal.kind ?? 'contact'} ${proposal.name ?? ''}`
   return 'Confirm this operation'

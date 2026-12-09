@@ -34,6 +34,17 @@ class FakeClient:
         return FakeResponse({"transcript": "Anchor bolt"} if "sarvam" in url else {"text": "Anchor bolt"})
 
 
+def test_health_reports_only_selected_server_stt_readiness(monkeypatch):
+    monkeypatch.setenv("VOICE_STT_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test-not-real")
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-not-real")
+
+    keys = main._keys()
+
+    assert keys["voice_stt_provider"] == "groq"
+    assert keys["voice_stt_ready"] is True
+
+
 def request_with_audio():
     async def receive():
         return {"type": "http.request", "body": b"sample-audio", "more_body": False}

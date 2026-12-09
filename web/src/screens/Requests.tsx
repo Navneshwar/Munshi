@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { createRequest, getCustomers, getItems, getRequest, getRequests, markCalled, parseApiDate, undoRequest, updateRequestStatus, type CustomerProfile, type RecordId, type RequestItem, type StockItem } from '../api'
+import Pagination from '../components/Pagination'
 
 type Filter = '' | 'waiting' | 'arrived' | 'called'
 export default function Requests() {
@@ -7,6 +8,7 @@ export default function Requests() {
   const [customers, setCustomers] = useState<CustomerProfile[]>([])
   const [products, setProducts] = useState<StockItem[]>([])
   const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
   const [filter, setFilter] = useState<Filter>('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -41,14 +43,18 @@ export default function Requests() {
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load request history.') }
   }
 
+  const pageSize = 10
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(items.length / pageSize)))
+  const pageItems = items.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+
   return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">CUSTOMER FOLLOW-UP</span><h2>Requests</h2></div><div className="row-actions"><button className="refresh" onClick={() => void refresh()} disabled={busy}>Refresh</button><button className="primary-action" onClick={() => setAdding(value => !value)}>Add request</button></div></div>
     <form className="stock-search" onSubmit={event => { event.preventDefault(); void refresh() }}><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search customer or item" aria-label="Search requests"/><select aria-label="Filter requests" value={filter} onChange={event => { setFilter(event.target.value as Filter) }}><option value="">Active requests</option><option value="waiting">Waiting</option><option value="arrived">Arrived</option><option value="called">Called</option></select><button disabled={busy}>Search</button></form>
     {adding && <form className="receive-form contact-form" onSubmit={event => void add(event)}><h3>Record customer request</h3><label>Customer<select value={customerId} onChange={event => setCustomerId(event.target.value)}><option value="">Unknown customer</option>{customers.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label><label>Known product<select value={itemId} onChange={event => setItemId(event.target.value)}><option value="">Enter product name below</option>{products.map(product => <option key={product.id} value={product.id}>{product.label}</option>)}</select></label>{!itemId && <label>Product name<input required value={itemText} onChange={event => setItemText(event.target.value)} /></label>}<label>Quantity<input required min="1" step="1" type="number" value={count} onChange={event => setCount(event.target.value)} /></label><div className="row-actions"><button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save request'}</button><button type="button" className="refresh" onClick={() => setAdding(false)}>Cancel</button></div></form>}
     {busy && !items.length && <p className="status-card">Loading requests…</p>}{error && <p className="error-card" role="alert">{error}</p>}{!busy && !error && !items.length && <p className="empty-card">No customer requests found.</p>}
-    <div className="request-list">{items.map(item => {
+    <div className="request-list">{pageItems.map(item => {
       const createdAt = parseApiDate(item.created_at).getTime()
       const undoSeconds = Math.max(0, Math.ceil((10000 - (now - createdAt)) / 1000))
       return <article className="data-card" key={item.id}><div className="card-top"><strong>{item.customer || 'Customer'}</strong><span className={`status-chip ${item.status}`}>{item.status}</span></div><p>{item.item}{item.size ? ` · ${item.size}` : ''}</p><span>{item.count == null ? 'Quantity unknown' : `${item.count} requested`} · {item.value_inr == null ? 'Value unknown' : `₹${item.value_inr}`}</span><small>Added {parseApiDate(item.created_at).toLocaleString('en-IN')}</small>{item.arrived_at && <small>Arrived {parseApiDate(item.arrived_at).toLocaleString('en-IN')}</small>}{item.called_at && <small>Called {parseApiDate(item.called_at).toLocaleString('en-IN')}</small>}<div className="row-actions">{item.status === 'arrived' && item.customer_phone && <a className="row-action-link" href={`tel:+${item.customer_phone.replace(/^\+/, '')}`}>Call customer</a>}{item.status === 'waiting' && <button disabled={busy} onClick={() => void update(item.id, 'arrived')}>Mark arrived</button>}{item.status !== 'called' && item.status !== 'undone' && <button disabled={busy} onClick={() => void update(item.id, 'called')}>Mark called</button>}{item.status === 'waiting' && undoSeconds > 0 && <button className="secondary" disabled={busy} onClick={() => void update(item.id, 'undo')}>Undo ({undoSeconds}s)</button>}<button className="secondary" onClick={() => void showHistory(item.id)}>History</button></div>{String(expanded) === String(item.id) && <div className="contact-history"><strong>Status history</strong>{history.map((entry, index) => <p key={`${entry.created_at}-${index}`}>{entry.from_status ?? 'Created'} → {entry.to_status} · {parseApiDate(entry.created_at).toLocaleString('en-IN')}</p>)}</div>}</article>
-    })}</div>
+    })}</div><Pagination total={items.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
   </section>
 }

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -28,7 +29,8 @@ def customer_credit(db: Session, customer_id: UUID) -> dict:
 
 
 def set_policy(db: Session, *, customer_id: UUID, policy_type: str, limit_amount: Decimal,
-               period_timezone: str, idempotency_key: str, owner_approved: bool) -> dict:
+               period_timezone: str, idempotency_key: str, owner_approved: bool,
+               transactional: bool = True) -> dict:
     if not owner_approved:
         raise Conflict("owner approval is required to change a credit policy")
     if policy_type not in {"none", "weekly", "monthly"}:
@@ -43,7 +45,7 @@ def set_policy(db: Session, *, customer_id: UUID, policy_type: str, limit_amount
     payload = {"customer_id": customer_id, "policy_type": policy_type,
                "limit_amount": limit_amount, "period_timezone": period_timezone}
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
-    with db.begin():
+    with db.begin() if transactional else nullcontext():
         existing = db.execute(text("""INSERT INTO idempotency_records
             (id,shop_id,idempotency_key,operation_type,request_hash,status)
             VALUES(:id,:shop,:key,'credit.policy',:hash,'processing')

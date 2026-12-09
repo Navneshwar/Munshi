@@ -263,6 +263,141 @@ def test_voice_turn_retry_replays_the_same_customer_request(shop_db):
         app.dependency_overrides.update(previous)
 
 
+def test_voice_purchase_receipt_requires_confirmation_and_posts_to_godown(shop_db):
+    db, product_id, _, showcase, godown = shop_db
+    supplier_id = uuid4()
+    shop_id = db.info["shop_id"]
+    db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES (:id,:shop,'Ravi')"),
+               {"id": supplier_id, "shop": shop_id})
+    db.commit()
+
+    def test_db():
+        yield db
+
+    previous = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = test_db
+    try:
+        client = TestClient(app)
+        proposed = client.post("/api/interpret", json={"text": "Received 12 pcs Test fastener from Ravi at 2"})
+        assert proposed.status_code == 200, proposed.text
+        proposal = proposed.json()["proposal"]
+        assert proposal["type"] == "purchase"
+        assert proposal["qty"] == 12
+        assert inventory.product_stock(db, product_id)["locations"] == [
+            {"id": godown, "name": "Godown", "quantity": Decimal("0.000")},
+            {"id": showcase, "name": "Showcase", "quantity": Decimal("0.000")},
+        ]
+
+        confirmed = client.post("/api/confirm", json={"proposal_id": proposal["id"], "idempotency_key": "voice-receive-confirm"})
+        assert confirmed.status_code == 200, confirmed.text
+        assert confirmed.json()["purchase"]["status"] == "posted"
+        quantities = {row["id"]: row["quantity"] for row in inventory.product_stock(db, product_id)["locations"]}
+        assert quantities == {godown: Decimal("12.000"), showcase: Decimal("0.000")}
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+
+
+def test_voice_product_choice_learns_a_short_phrase_for_the_next_turn(shop_db):
+    db, product_id, _, _, _ = shop_db
+
+    def test_db():
+        yield db
+
+    previous = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = test_db
+    try:
+        client = TestClient(app)
+        selected = client.post("/api/interpret", json={
+            "text": "Sold 1 custom fastener", "item_id": str(product_id),
+        })
+        assert selected.status_code == 200, selected.text
+        assert selected.json()["proposal"]["type"] == "bill"
+        alias = db.execute(text("SELECT alias,source FROM product_aliases WHERE shop_id=:shop AND product_id=:product"),
+                           {"shop": db.info["shop_id"], "product": product_id}).mappings().one()
+        assert alias["alias"] == "custom fastener" and alias["source"] == "voice_learned"
+
+        client.post("/api/cancel", json={"proposal_id": selected.json()["proposal"]["id"]})
+        stock = client.post("/api/interpret", json={"text": "custom fastener evlo irukku"})
+        assert stock.status_code == 200, stock.text
+        assert stock.json()["intent"] == "ask_stock"
+        assert stock.json()["item"]["id"] == str(product_id)
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+
+
+def test_voice_payment_requires_confirmation_and_is_recorded_once(shop_db):
+    db, _, _, _, _ = shop_db
+    shop_id = db.info["shop_id"]
+    customer_id = uuid4()
+    db.execute(text("INSERT INTO customers(id,shop_id,name) VALUES(:id,:shop,'Kumar')"),
+               {"id": customer_id, "shop": shop_id})
+    db.commit()
+
+    def test_db():
+        yield db
+
+    previous = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = test_db
+    try:
+        client = TestClient(app)
+        proposed = client.post("/api/interpret", json={"text": "Kumar paid ₹500 cash"})
+        assert proposed.status_code == 200, proposed.text
+        assert proposed.json()["confirmation_required"] is True
+        assert proposed.json()["proposal"]["type"] == "payment"
+        assert db.execute(text("SELECT count(*) FROM payments WHERE shop_id=:shop"), {"shop": shop_id}).scalar_one() == 0
+
+        body = {"proposal_id": proposed.json()["proposal"]["id"], "idempotency_key": "voice-payment-confirm"}
+        confirmed = client.post("/api/confirm", json=body)
+        replay = client.post("/api/confirm", json=body)
+        assert confirmed.status_code == replay.status_code == 200
+        payment = db.execute(text("SELECT counterparty_type,direction,amount,method FROM payments WHERE shop_id=:shop"),
+                             {"shop": shop_id}).mappings().one()
+        assert dict(payment) == {"counterparty_type": "customer", "direction": "in",
+                                 "amount": Decimal("500.00"), "method": "cash"}
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+
+
+def test_voice_credit_policy_requires_confirmation_and_is_applied_once(shop_db):
+    db, _, _, _, _ = shop_db
+    shop_id = db.info["shop_id"]
+    customer_id = uuid4()
+    db.execute(text("INSERT INTO customers(id,shop_id,name) VALUES(:id,:shop,'Kumar')"),
+               {"id": customer_id, "shop": shop_id})
+    db.commit()
+
+    def test_db():
+        yield db
+
+    previous = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = test_db
+    try:
+        client = TestClient(app)
+        proposed = client.post("/api/interpret", json={"text": "set Kumar monthly credit limit to 5000"})
+        assert proposed.status_code == 200, proposed.text
+        proposal = proposed.json()["proposal"]
+        assert proposal["type"] == "credit_policy"
+        assert str(proposal["customer_id"]) == str(customer_id)
+        assert db.execute(text("SELECT count(*) FROM customer_credit_policies WHERE shop_id=:shop AND customer_id=:customer"),
+                          {"shop": shop_id, "customer": customer_id}).scalar_one() == 0
+
+        body = {"proposal_id": proposal["id"], "idempotency_key": "voice-credit-confirm"}
+        confirmed = client.post("/api/confirm", json=body)
+        replay = client.post("/api/confirm", json=body)
+        assert confirmed.status_code == replay.status_code == 200
+        policy = db.execute(text("SELECT policy_type,limit_amount FROM customer_credit_policies WHERE shop_id=:shop AND customer_id=:customer"),
+                            {"shop": shop_id, "customer": customer_id}).mappings().one()
+        assert dict(policy) == {"policy_type": "monthly", "limit_amount": Decimal("5000.00")}
+        assert db.execute(text("SELECT count(*) FROM customer_credit_policies WHERE shop_id=:shop AND customer_id=:customer"),
+                          {"shop": shop_id, "customer": customer_id}).scalar_one() == 1
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+
+
 def test_stock_and_catalogue_routes_accept_unfiltered_queries(shop_db):
     db, product_id, _, _, _ = shop_db
 

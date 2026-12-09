@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from .db import DEFAULT_SHOP_ID, get_db
 from .modules.billing import service as billing_service
 from .modules.inventory import service as inventory_service
+from .modules.purchasing import service as purchasing_service
 
 router = APIRouter()
 
@@ -312,6 +313,30 @@ def _find_product(db: Session, phrase: str | None, requested_size: str | None = 
     return None, [product for value, product in scored if value >= cutoff][:8]
 
 
+def _learn_voice_alias(db: Session, product: dict, phrase: str | None, size: str | None) -> None:
+    """Remember a short owner-selected phrase, without learning a size or generic product word."""
+    from .normalise import normalize_alias
+
+    phrase = (phrase or "").strip()
+    words = set(phrase.casefold().split())
+    if not phrase or size or len(words) > 3 or words <= set(product["name"].casefold().split()):
+        return
+    normalized = normalize_alias(phrase)
+    if not normalized or _one(db, "SELECT 1 FROM product_aliases WHERE shop_id=:shop AND normalized_alias=:alias",
+                              shop=_shop(db), alias=normalized):
+        return
+    same_name = _one(db, "SELECT count(*) AS count FROM products WHERE shop_id=:shop AND lower(name)=lower(:name)",
+                     shop=_shop(db), name=product["name"])
+    if same_name and same_name["count"] > 1:
+        return
+    row = _one(db, """INSERT INTO product_aliases(shop_id,product_id,alias,normalized_alias,language,source)
+        VALUES(:shop,:product,:alias,:normalized,'tanglish','voice_learned') RETURNING id""",
+        shop=_shop(db), product=product["id"], alias=phrase, normalized=normalized)
+    if row:
+        _audit(db, "catalogue.voice_alias_learned", "product", product["id"],
+               "Learned an owner-selected product phrase", after={"alias": phrase})
+
+
 def _save_proposal(db: Session, proposal_type: str, entity_type: str, entity_id: uuid.UUID,
                    payload: dict) -> dict:
     encoded = json.dumps(payload, sort_keys=True, default=str)
@@ -371,6 +396,92 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         draft = supplier_order_draft(supplier["id"], db)
         return {"intent": intent, "reply_ta": f"{supplier['name']}-ku order ready.",
                 "reply_en": f"Order draft for {supplier['name']} is ready.", **draft}
+    if intent == "record_payment":
+        amount = parsed.get("amount_inr")
+        method = parsed.get("method")
+        customer_name, supplier_name = parsed.get("customer"), parsed.get("supplier")
+        if amount is None or amount <= 0:
+            return {"intent": intent, "reply_ta": "Evlo amount?", "reply_en": "What amount was paid?",
+                    "_clarification_slots": parsed}
+        if not method:
+            return {"intent": intent, "reply_ta": "Cash-aa, UPI-aa, illa bank transfer-aa?", "reply_en": "Was it cash, UPI, or a bank transfer?",
+                    "_clarification_slots": parsed}
+        if bool(customer_name) == bool(supplier_name):
+            return {"intent": intent, "reply_ta": "Yaar payment panninaanga? Customer-aa supplier-aa?", "reply_en": "Who made the payment, a customer or a supplier?",
+                    "_clarification_slots": parsed}
+        counterparty_type = "customer" if customer_name else "supplier"
+        table, name = ("customers", customer_name) if customer_name else ("suppliers", supplier_name)
+        contact = _one(db, f"SELECT id,name FROM {table} WHERE shop_id=:shop AND status='active' AND lower(name)=lower(:name) LIMIT 1",
+                       shop=_shop(db), name=name)
+        if not contact:
+            return {"intent": intent, "reply_ta": "Andha customer/supplier active list-la illa.",
+                    "reply_en": "That customer or supplier is not in the active records.", "_clarification_slots": parsed}
+        direction = "in" if counterparty_type == "customer" else "out"
+        payload = {"type": "payment", "counterparty_type": counterparty_type,
+                   "customer_id": str(contact["id"]) if counterparty_type == "customer" else None,
+                   "supplier_id": str(contact["id"]) if counterparty_type == "supplier" else None,
+                   "direction": direction, "amount": str(Decimal(str(amount))), "method": method}
+        prop = _save_proposal(db, "payment", f"{counterparty_type}_payment", contact["id"], payload)
+        return {"intent": intent, "confirmation_required": True,
+                "reply_ta": f"{contact['name']}-oda ₹{amount:g} {method} payment-a note pannattuma?",
+                "reply_en": f"Record a ₹{amount:g} {method} payment from {contact['name']}?" if direction == "in"
+                            else f"Record a ₹{amount:g} {method} payment to {contact['name']}?",
+                "proposal": {"id": prop["id"], "type": "payment", "kind": counterparty_type,
+                             "name": contact["name"], "amount_inr": float(amount), "method": method}}
+    if intent == "ask_balance":
+        customer_name, supplier_name = parsed.get("customer"), parsed.get("supplier")
+        if bool(customer_name) == bool(supplier_name):
+            return {"intent": intent, "reply_ta": "Endha customer illa supplier balance venum?",
+                    "reply_en": "Which customer's or supplier's balance should I check?",
+                    "_clarification_slots": parsed}
+        if customer_name:
+            customer = _one(db, "SELECT id,name FROM customers WHERE shop_id=:shop AND status='active' AND lower(name)=lower(:name) LIMIT 1",
+                            shop=_shop(db), name=customer_name)
+            if not customer:
+                return {"intent": intent, "reply_ta": "Andha customer active list-la illa.",
+                        "reply_en": "That customer is not in the active records."}
+            from .modules.credit import service as credit_service
+
+            balance = credit_service.customer_credit(db, customer["id"])
+        else:
+            supplier = _one(db, "SELECT id,name FROM suppliers WHERE shop_id=:shop AND status='active' AND lower(name)=lower(:name) LIMIT 1",
+                            shop=_shop(db), name=supplier_name)
+            if not supplier:
+                return {"intent": intent, "reply_ta": "Andha supplier active list-la illa.",
+                        "reply_en": "That supplier is not in the active records."}
+            from .modules.payments import service as payments_service
+
+            balance = payments_service.supplier_outstanding(db, supplier["id"])
+        outstanding = Decimal(balance["outstanding"])
+        return {"intent": intent, "balance_inr": float(outstanding),
+                "reply_ta": f"{customer_name or supplier_name}-oda balance ₹{outstanding:.2f}.",
+                "reply_en": f"The outstanding balance for {customer_name or supplier_name} is ₹{outstanding:.2f}."}
+    if intent == "set_credit_policy":
+        customer_name = parsed.get("customer")
+        policy_type, amount = parsed.get("policy_type"), parsed.get("amount_inr")
+        if not customer_name:
+            return {"intent": intent, "reply_ta": "Endha customer-ku credit limit maathanum?",
+                    "reply_en": "Which customer should have a credit limit change?", "_clarification_slots": parsed}
+        if policy_type not in ("weekly", "monthly") or amount is None:
+            return {"intent": intent, "reply_ta": "Weekly-aa monthly-aa, limit amount evlo?",
+                    "reply_en": "Should the limit be weekly or monthly, and what is the amount?",
+                    "_clarification_slots": parsed}
+        customer = _one(db, "SELECT id,name FROM customers WHERE shop_id=:shop AND status='active' AND lower(name)=lower(:name) LIMIT 1",
+                        shop=_shop(db), name=customer_name)
+        if not customer:
+            return {"intent": intent, "reply_ta": "Andha customer active list-la illa.",
+                    "reply_en": "That customer is not in the active records."}
+        timezone_name = _one(db, "SELECT timezone FROM shops WHERE id=:shop", shop=_shop(db))["timezone"]
+        payload = {"type": "credit_policy", "customer_id": str(customer["id"]),
+                   "policy_type": policy_type, "limit_amount": str(Decimal(str(amount))),
+                   "period_timezone": timezone_name}
+        prop = _save_proposal(db, "credit_policy", "customer", customer["id"], payload)
+        return {"intent": intent, "confirmation_required": True,
+                "reply_ta": f"{customer['name']}-ku {policy_type} credit limit ₹{amount:g}-a set pannattuma?",
+                "reply_en": f"Set {customer['name']}'s {policy_type} credit limit to ₹{amount:g}?",
+                "proposal": {"id": prop["id"], "type": "credit_policy", "kind": "customer",
+                             "customer_id": customer["id"], "name": customer["name"],
+                             "amount_inr": float(amount), "policy_type": policy_type}}
     if intent == "forget":
         row = _one(db, """WITH target AS (SELECT id FROM customer_requests WHERE shop_id=:shop AND status IN ('open','waiting')
             AND requested_at>=now()-interval '10 minutes' ORDER BY requested_at DESC LIMIT 1 FOR UPDATE)
@@ -381,12 +492,15 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
             return {"intent": intent, "reply_ta": "Maraka edhuvum illa.", "reply_en": "Nothing recent to forget."}
         _audit(db, "customer_request.cancelled", "customer_request", row["id"], "Forgot recent request")
         return {"intent": intent, "reply_ta": "Seri, note-a maranthutten.", "reply_en": "OK, removed the recent request."}
-    if intent in ("ask_stock", "shortage", "move", "sale", "refused"):
+    if intent in ("ask_stock", "shortage", "move", "sale", "receive_stock", "refused"):
         if intent == "move" and (not parsed.get("qty") or not parsed.get("from") or not parsed.get("to")):
             return {"intent": intent, "reply_ta": "Evlo, enga irundhu enga-ku maathanum?", "reply_en": "How many should I move, and between which locations?",
                     "_clarification_slots": parsed}
         if intent == "sale" and not parsed.get("qty"):
             return {"intent": intent, "reply_ta": "Ethana item bill podanum?", "reply_en": "What quantity should I put on the bill?",
+                    "_clarification_slots": parsed}
+        if intent == "receive_stock" and (not parsed.get("qty") or parsed.get("unit_cost") is None):
+            return {"intent": intent, "reply_ta": "Evlo stock vandhudhu, oru unit cost evlo?", "reply_en": "How much stock arrived, and what is the cost per unit?",
                     "_clarification_slots": parsed}
         product, candidates = (None, []) if body.item_id else _find_product(db, parsed.get("item"), parsed.get("size"))
         chosen_id = body.item_id or (uuid.UUID(parsed["item_id"]) if parsed.get("item_id") else None)
@@ -399,6 +513,33 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         if product is None:
             return {**(replies.not_in_catalogue() if intent == "refused" else replies.did_not_hear()),
                     "intent": intent, "_clarification_slots": parsed}
+        if body.item_id:
+            _learn_voice_alias(db, product, parsed.get("item"), parsed.get("size"))
+        if intent == "receive_stock":
+            supplier_name = parsed.get("supplier")
+            supplier = _one(db, "SELECT id,name FROM suppliers WHERE shop_id=:shop AND status='active' AND lower(name)=lower(:name) LIMIT 1",
+                            shop=_shop(db), name=supplier_name or "") if supplier_name else None
+            if supplier is None:
+                active_suppliers = _all(db, "SELECT id,name FROM suppliers WHERE shop_id=:shop AND status='active' ORDER BY name", shop=_shop(db))
+                if len(active_suppliers) == 1:
+                    supplier = active_suppliers[0]
+                else:
+                    return {"intent": intent, "reply_ta": "Endha supplier stock anuppinaanga?", "reply_en": "Which supplier delivered this stock?",
+                            "_clarification_slots": parsed}
+            quantity = Decimal(str(parsed["qty"]))
+            unit_cost = Decimal(str(parsed["unit_cost"]))
+            draft = purchasing_service.create(db, {"supplier_id": supplier["id"], "bill_date": date.today(),
+                "lines": [{"product_id": product["id"], "quantity": quantity, "unit": product["base_unit"],
+                           "unit_cost": unit_cost, "description": product["name"]}]}, transactional=False)
+            prop = _save_proposal(db, "purchase_receipt", "purchase_bill", draft["id"],
+                {"type": "purchase", "purchase_id": str(draft["id"]), "product_id": str(product["id"]),
+                 "quantity": str(quantity), "supplier_id": str(supplier["id"])})
+            return {"intent": intent, "confirmation_required": True,
+                "reply_ta": f"{supplier['name']}-kitta irundhu {quantity} {product['base_unit']} {product['name']} vandhirukku. ₹{unit_cost} per unit. Godown-la receive pannattuma?",
+                "reply_en": f"Receive {quantity} {product['base_unit']} {product['name']} from {supplier['name']} into Godown at ₹{unit_cost} per unit?",
+                "proposal": {"id": prop["id"], "type": "purchase", "purchase_id": draft["id"],
+                    "item_id": product["id"], "item_label": product["name"], "qty": float(quantity),
+                    "unit": product["base_unit"], "amount_inr": float(draft["grand_total"]), "name": supplier["name"]}}
         if intent == "refused":
             customer = _one(db, "SELECT id,name FROM customers WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=_shop(db), name=parsed.get("customer") or "")
             request_row = _one(db, "INSERT INTO customer_requests(shop_id,customer_id,requested_product_text,resolved_product_id,quantity,unit,status) VALUES(:shop,:customer,:name,:product,:qty,:unit,'waiting') RETURNING *",
@@ -529,6 +670,9 @@ def _cancel_proposal(db: Session, proposal_id: uuid.UUID, *, commit: bool = True
         if payload.get("type") == "bill":
             db.execute(text("UPDATE sales_bills SET bill_status='cancelled' WHERE shop_id=:shop AND id=:id AND bill_status='draft'"),
                        {"shop": _shop(db), "id": payload["bill_id"]})
+        elif payload.get("type") == "purchase":
+            db.execute(text("UPDATE purchase_bills SET status='cancelled' WHERE shop_id=:shop AND id=:id AND status='draft'"),
+                       {"shop": _shop(db), "id": payload["purchase_id"]})
         _audit(db, "approval.cancelled", "approval_proposal", proposal_id, "Cancelled pending proposal")
         if commit:
             db.commit()
@@ -568,6 +712,11 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
         result = {"ok": True, "intent": "sale", "bill": bill_result,
                   "reply_ta": f"Bill mudinjiduchu. Total ₹{bill_result['total_inr']}.",
                   "reply_en": f"Bill completed. Total ₹{bill_result['total_inr']}."}
+    elif payload.get("type") == "purchase":
+        purchase = purchasing_service.post(db, uuid.UUID(payload["purchase_id"]), transactional=False)
+        result = {"ok": True, "intent": "receive_stock", "purchase": purchase,
+                  "reply_ta": "Stock receive panni Godown-la add pannitten.",
+                  "reply_en": f"Purchase received into Godown. Total ₹{purchase['grand_total']}."}
     elif payload.get("type") == "move":
         loc = _locations(db)
         product_id = uuid.UUID(payload["product_id"])
@@ -593,6 +742,27 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
             product = _one(db, "SELECT base_unit FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=product_id)
             db.execute(text("INSERT INTO stock_movements(shop_id,product_id,from_location_id,movement_type,quantity,unit,source_type) VALUES(:shop,:product,:location,'adjustment',:qty,:unit,'voice_shortage')"), {"shop": shop, "product": product_id, "location": showcase, "qty": quantity, "unit": product["base_unit"]})
         result = {"ok": True, "reply_ta": "Seri, note pannitten.", "reply_en": "Shortage noted."}
+    elif payload.get("type") == "payment":
+        from .modules.payments import service as payments_service
+
+        payment = payments_service.record_payment(db,
+            counterparty_type=payload["counterparty_type"],
+            customer_id=uuid.UUID(payload["customer_id"]) if payload.get("customer_id") else None,
+            supplier_id=uuid.UUID(payload["supplier_id"]) if payload.get("supplier_id") else None,
+            direction=payload["direction"], amount=Decimal(payload["amount"]), method=payload["method"],
+            paid_at=datetime.now(timezone.utc), idempotency_key=f"voice-payment:{proposal_id}",
+            transactional=False)
+        result = {"ok": True, "intent": "record_payment", "payment": payment,
+                  "reply_ta": "Payment note pannitten.", "reply_en": "Payment recorded."}
+    elif payload.get("type") == "credit_policy":
+        from .modules.credit import service as credit_service
+
+        policy = credit_service.set_policy(db, customer_id=uuid.UUID(payload["customer_id"]),
+            policy_type=payload["policy_type"], limit_amount=Decimal(payload["limit_amount"]),
+            period_timezone=payload["period_timezone"], idempotency_key=f"voice-credit:{proposal_id}",
+            owner_approved=True, transactional=False)
+        result = {"ok": True, "intent": "set_credit_policy", "policy": policy,
+                  "reply_ta": "Credit limit maathitten.", "reply_en": "Customer credit limit updated."}
     elif payload.get("type") in ("add_customer", "add_supplier", "add_item"):
         if payload["type"] == "add_item":
             product = _one(db, "INSERT INTO products(shop_id,name,base_unit) VALUES(:shop,:name,'pcs') RETURNING id,name", shop=shop, name=payload["name"])

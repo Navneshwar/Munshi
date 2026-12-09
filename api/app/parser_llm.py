@@ -2,6 +2,7 @@
 or None on any failure."""
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -10,16 +11,18 @@ import httpx
 
 from .normalise import normalise
 
-INTENTS = {"refused", "move", "shortage", "ask_stock", "briefing", "send_order", "sale", "add_item", "add_customer", "add_supplier", "yes", "no", "forget", "unknown"}
+INTENTS = {"refused", "move", "shortage", "ask_stock", "ask_balance", "set_credit_policy", "briefing", "send_order", "sale", "receive_stock", "record_payment", "add_item", "add_customer", "add_supplier", "yes", "no", "forget", "unknown"}
 log = logging.getLogger(__name__)
 
 PROMPT = """You read one sentence a Tamil hardware-shop owner said (Tamil, English or Tanglish).
-Return only JSON with keys: intent, item, size, qty, from, to, customer, supplier.
+Return only JSON with keys: intent, item, size, qty, unit_cost, amount_inr, method, policy_type, from, to, customer, supplier.
 intent is one of: refused (customer asked, we did not have it, "illa"), move (move stock between godown and showcase),
-shortage (finished in showcase), ask_stock, briefing (what to order today), send_order (send order to a supplier),
-sale (record a sale), add_item, add_customer, add_supplier, yes, no, forget, unknown. "no" only if pending is true.
+shortage (finished in showcase), ask_stock, ask_balance (ask what a known customer owes or what is owed to a known supplier), set_credit_policy (change the weekly or monthly limit for a known customer), briefing (what to order today), send_order (send order to a supplier),
+sale (record a sale), receive_stock (supplier delivered stock to the shop), record_payment (customer paid the shop or the shop paid a supplier), add_item, add_customer, add_supplier, yes, no, forget, unknown. "no" only if pending is true.
 item: item words in English without size or quantity. size like "3/4 inch" or "10 mm" (mukkal=3/4, arai=1/2, kaal=1/4).
-qty: integer (onnu 1, rendu 2, moonu 3, naalu 4, anju 5, aaru 6, ezhu 7, ettu 8, ombodhu 9, pathu 10, aimbadhu 50).
+qty: integer (onnu 1, rendu 2, moonu 3, naalu 4, anju 5, aaru 6, ezhu 7, ettu 8, ombodhu 9, pathu 10, aimbadhu 50). unit_cost: per-unit purchase cost only if clearly stated, otherwise null.
+amount_inr: total payment amount only when explicitly stated. method: explicitly stated payment method such as cash, upi, bank transfer, card, or cheque; otherwise null.
+policy_type: only weekly or monthly when the owner explicitly says that period.
 from/to: "godown" or "showcase" (store = godown, munnadi = showcase).
 customer/supplier: only a name from the given lists. contact_name is only the name explicitly spoken after add customer/supplier.
 phone is the explicitly spoken customer phone; whatsapp is the explicitly spoken supplier WhatsApp number.
@@ -136,11 +139,29 @@ def clean(data: dict, pending: bool, customers: list[str], suppliers: list[str])
         return next((a for a in allowed if value and a.lower() == value.lower()), None)
 
     qty = data.get("qty")
+    unit_cost = data.get("unit_cost")
+    amount = data.get("amount_inr")
+    try:
+        unit_cost = float(unit_cost) if not isinstance(unit_cost, bool) and unit_cost is not None else None
+    except (TypeError, ValueError):
+        unit_cost = None
+    if unit_cost is not None and (unit_cost < 0 or not math.isfinite(unit_cost)):
+        unit_cost = None
+    try:
+        amount = float(amount) if not isinstance(amount, bool) and amount is not None else None
+    except (TypeError, ValueError):
+        amount = None
+    if amount is not None and (amount <= 0 or not math.isfinite(amount)):
+        amount = None
     return {
         "intent": intent,
         "item": text("item"),
         "size": text("size"),
         "qty": qty if isinstance(qty, int) and not isinstance(qty, bool) and qty > 0 else None,
+        "unit_cost": unit_cost,
+        "amount_inr": amount,
+        "method": text("method"),
+        "policy_type": pick(text("policy_type"), ["weekly", "monthly", "none"]),
         "from": pick(text("from"), ["godown", "showcase"]),
         "to": pick(text("to"), ["godown", "showcase"]),
         "customer": pick(text("customer"), customers),

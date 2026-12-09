@@ -1,5 +1,6 @@
 from decimal import Decimal
 import uuid
+from contextlib import nullcontext
 from uuid import UUID
 
 from sqlalchemy import select, text
@@ -25,9 +26,9 @@ def _view(db: Session, bill: PurchaseBill) -> dict:
                        "unit_cost": line.unit_cost, "line_total": line.line_total} for line in lines]}
 
 
-def create(db: Session, data: dict) -> dict:
+def create(db: Session, data: dict, *, transactional: bool = True) -> dict:
     if db.bind.dialect.name == "postgresql":
-        return _create_postgres(db, data)
+        return _create_postgres(db, data, transactional=transactional)
     supplier = db.get(Supplier, data["supplier_id"])
     if supplier is None or supplier.status != "active":
         raise NotFound("active supplier not found")
@@ -90,9 +91,9 @@ def get_bill(db: Session, bill_id: int) -> dict:
     return _view(db, row)
 
 
-def post(db: Session, bill_id: int) -> dict:
+def post(db: Session, bill_id: int, *, transactional: bool = True) -> dict:
     if db.bind.dialect.name == "postgresql":
-        return _post_postgres(db, UUID(str(bill_id)))
+        return _post_postgres(db, UUID(str(bill_id)), transactional=transactional)
     bill = db.scalar(select(PurchaseBill).where(PurchaseBill.id == bill_id).with_for_update())
     if bill is None:
         raise NotFound("purchase bill not found")
@@ -142,9 +143,9 @@ def _get_postgres(db: Session, shop: UUID, bill_id: UUID) -> dict:
                        "unit_cost": line["unit_cost"], "line_total": line["line_total"]} for line in lines]}
 
 
-def _create_postgres(db: Session, data: dict) -> dict:
+def _create_postgres(db: Session, data: dict, *, transactional: bool = True) -> dict:
     shop = _shop_id(db)
-    with db.begin():
+    with (db.begin() if transactional else nullcontext()):
         bill_id = _create_postgres_in_transaction(db, shop, data)
     return _get_postgres(db, shop, bill_id)
 
@@ -194,9 +195,9 @@ def _create_postgres_in_transaction(db: Session, shop: UUID, data: dict) -> UUID
     return bill_id
 
 
-def _post_postgres(db: Session, bill_id: UUID) -> dict:
+def _post_postgres(db: Session, bill_id: UUID, *, transactional: bool = True) -> dict:
     shop = _shop_id(db)
-    with db.begin():
+    with (db.begin() if transactional else nullcontext()):
         bill = db.execute(text("SELECT status,supplier_id FROM purchase_bills WHERE shop_id=:shop AND id=:id FOR UPDATE"),
                           {"shop": shop, "id": bill_id}).mappings().first()
         if not bill:

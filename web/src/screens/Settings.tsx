@@ -61,7 +61,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
       {health && <>
         <div className="data-row"><strong>Groq language model</strong><span>{health.keys.groq ? 'Configured and preferred for language parsing.' : 'Not configured.'}</span></div>
         <div className="data-row"><strong>Gemini language model</strong><span>{health.keys.gemini ? 'Configured as a parsing fallback.' : 'Not configured.'}</span></div>
-        <div className="data-row"><strong>Server speech recognition</strong><span>{health.keys.voice_stt_ready ? `${health.keys.voice_stt_provider} is configured for browsers without built-in speech recognition.` : 'No server transcription key is configured. Browser speech or typed input remains available.'}</span></div>
+        <div className="data-row"><strong>Server speech recognition</strong><span>{health.keys.voice_stt_ready ? `${health.keys.voice_stt_provider} is configured and is used first. Browser speech is the fallback.` : 'No server transcription key is configured. Munshi uses browser speech recognition, then typed input if needed.'}</span></div>
         <div className="data-row"><strong>Sarvam</strong><span>{health.keys.sarvam ? 'Key is configured. Select VOICE_STT_PROVIDER=sarvam for demo or final testing.' : 'Not configured.'}</span></div>
         <div className="data-row"><strong>Krisp</strong><span>{health.keys.krisp ? 'Key is configured; audio isolation is not enabled in this recording flow.' : 'Not configured.'}</span></div>
         <div className="data-row"><strong>Local AI model</strong><span>{health.keys.local_ai ? 'Local model is ready for language parsing.' : 'Not running. Start with: docker compose --profile local-ai up'}</span></div>

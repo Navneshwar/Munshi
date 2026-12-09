@@ -1,3 +1,5 @@
+import { createAudioLevelMonitor } from './level'
+
 export type SpeechResult = { text: string; alternatives?: string[]; error?: string }
 type RecognitionResult = { [index: number]: { transcript: string }; isFinal: boolean; length?: number }
 type RecognitionEvent = { resultIndex: number; results: ArrayLike<RecognitionResult> }
@@ -27,6 +29,7 @@ export type SpeechRecognitionController = {
 export function createAudioTranscription(
   onResult: (result: SpeechResult) => void,
   transcribe: (audio: Blob) => Promise<{ text: string }>,
+  onLevel?: (level: number) => void,
 ): SpeechRecognitionController {
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
     return { supported: false, start() {}, stop() {}, cancel() {} }
@@ -35,6 +38,7 @@ export function createAudioTranscription(
   let recorder: MediaRecorder | null = null
   let stream: MediaStream | null = null
   let chunks: BlobPart[] = []
+  let audioMonitor: ReturnType<typeof createAudioLevelMonitor> | null = null
   let startedAt = 0
   let cancelled = false
   let stopped = false
@@ -42,8 +46,18 @@ export function createAudioTranscription(
   let limitTimer = 0
 
   function stopTracks() {
+    audioMonitor?.stop()
+    audioMonitor = null
     stream?.getTracks().forEach(track => track.stop())
     stream = null
+  }
+
+  function fail(message: string) {
+    window.clearTimeout(limitTimer)
+    stopTracks()
+    if (cancelled || finished) return
+    finished = true
+    onResult({ text: '', error: message })
   }
 
   return {
@@ -63,12 +77,12 @@ export function createAudioTranscription(
           return
         }
         stream = media
-        recorder = new MediaRecorder(media)
+        if (onLevel) { audioMonitor = createAudioLevelMonitor(onLevel, media); audioMonitor.start() }
+        try { recorder = new MediaRecorder(media) }
+        catch { return fail('Audio recording is unavailable in this browser. Use Type instead.') }
         recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
         recorder.onerror = () => {
-          window.clearTimeout(limitTimer)
-          stopTracks()
-          if (!cancelled && !finished) { finished = true; onResult({ text: '', error: 'Audio recording failed. Please try again.' }) }
+          fail('Audio recording failed. Please try again.')
         }
         recorder.onstop = () => {
           window.clearTimeout(limitTimer)
@@ -76,6 +90,7 @@ export function createAudioTranscription(
           if (cancelled || finished) return
           if (Date.now() - startedAt < 1000) { finished = true; return onResult({ text: '', error: 'Please speak for at least one second.' }) }
           const audio = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' })
+          if (!audio.size) return fail('No audio was captured. Please try again.')
           void transcribe(audio).then(result => {
             if (cancelled || finished) return
             finished = true
@@ -88,25 +103,35 @@ export function createAudioTranscription(
           })
         }
         startedAt = Date.now()
-        recorder.start()
+        try { recorder.start() }
+        catch { return fail('Could not start audio recording. Check microphone access and try again.') }
         limitTimer = window.setTimeout(() => {
           if (recorder?.state === 'recording') recorder.stop()
         }, 29_000)
       }).catch(reason => {
         if (cancelled) return
-        const denied = reason instanceof DOMException && reason.name === 'NotAllowedError'
-        if (!finished) { finished = true; onResult({ text: '', error: denied ? 'Microphone permission was denied. Allow microphone access and try again.' : 'Could not access the microphone. Check browser permissions and try again.' }) }
+        const name = reason instanceof DOMException ? reason.name : ''
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+          fail('Microphone permission was denied. Allow microphone access and try again.')
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          fail('No microphone was found. Connect a microphone or use Type instead.')
+        } else {
+          fail('Could not access the microphone. Check browser permissions and try again.')
+        }
       })
     },
     stop() {
       if (stopped) return
       stopped = true
-      if (recorder?.state === 'recording') recorder.stop()
+      if (recorder?.state === 'recording') {
+        try { recorder.stop() }
+        catch { fail('Could not stop the audio recording. Please try again.') }
+      }
     },
     cancel() {
       cancelled = true
       window.clearTimeout(limitTimer)
-      if (recorder?.state === 'recording') recorder.stop()
+      if (recorder?.state === 'recording') { try { recorder.stop() } catch { /* discard the failed recording */ } }
       stopTracks()
     },
   }

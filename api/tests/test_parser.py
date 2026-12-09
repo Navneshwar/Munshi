@@ -42,6 +42,30 @@ def test_supplier_detected():
     assert parse("Ravi-ku anuppu", suppliers=SUPPLIERS)["supplier"] == "Ravi"
 
 
+def test_receipt_fields_are_extracted_without_guessing():
+    parsed = parse("Received 12 pcs fan belt from Ravi at 34.50", suppliers=SUPPLIERS)
+    assert (parsed["intent"], parsed["item"], parsed["supplier"], parsed["qty"], parsed["unit_cost"]) == (
+        "receive_stock", "fan belt", "Ravi", 12, 34.5)
+    missing_cost = parse("Received 12 pcs fan belt from Ravi", suppliers=SUPPLIERS)
+    assert missing_cost["unit_cost"] is None
+
+
+def test_customer_and_supplier_payment_fields_are_explicit():
+    customer_payment = parse("Kumar paid 500 cash", customers=[*CUSTOMERS, "Kumar"], suppliers=SUPPLIERS)
+    assert (customer_payment["intent"], customer_payment["customer"], customer_payment["amount_inr"], customer_payment["method"]) == (
+        "record_payment", "Kumar", 500, "cash")
+    supplier_payment = parse("paid 750 to Ravi by UPI", customers=CUSTOMERS, suppliers=SUPPLIERS)
+    assert (supplier_payment["intent"], supplier_payment["supplier"], supplier_payment["amount_inr"], supplier_payment["method"]) == (
+        "record_payment", "Ravi", 750, "upi")
+    assert parse("Kumar outstanding balance evlo", suppliers=SUPPLIERS)["intent"] == "ask_balance"
+
+
+def test_credit_policy_slots_are_explicit():
+    parsed = parse("set Kumar monthly credit limit to 5000", customers=[*CUSTOMERS, "Kumar"])
+    assert (parsed["intent"], parsed["customer"], parsed["policy_type"], parsed["amount_inr"]) == (
+        "set_credit_policy", "Kumar", "monthly", 5000)
+
+
 def test_illa_alone_is_not_no_without_pending():
     assert parse("illa", pending=False)["intent"] == "unknown"
 
@@ -57,6 +81,10 @@ def test_llm_output_is_cleaned():
     assert (out["qty"], out["customer"], out["from"]) == (None, None, None)
     assert clean({"intent": "delete everything"}, False, CUSTOMERS, SUPPLIERS) is None
     assert clean({"intent": "no"}, False, CUSTOMERS, SUPPLIERS)["intent"] == "unknown"
+    assert clean({"intent": "receive_stock", "qty": 8, "unit_cost": "24.75", "supplier": "Ravi"},
+                 False, CUSTOMERS, SUPPLIERS)["unit_cost"] == 24.75
+    assert clean({"intent": "receive_stock", "unit_cost": "not a price"},
+                 False, CUSTOMERS, SUPPLIERS)["unit_cost"] is None
 
 
 def test_tamil_script_fields():

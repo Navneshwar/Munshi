@@ -26,6 +26,7 @@ describe('browser speech recognition', () => {
   afterEach(() => {
     delete (window as Window & { SpeechRecognition?: unknown }).SpeechRecognition
     delete (window as Window & { MediaRecorder?: unknown }).MediaRecorder
+    Reflect.deleteProperty(navigator, 'mediaDevices')
     recognitions = []
   })
 
@@ -150,6 +151,60 @@ describe('browser speech recognition', () => {
     expect(speech.supported).toBe(true)
     expect(transcribe).toHaveBeenCalledOnce()
     expect(track.stop).toHaveBeenCalledOnce()
+    time.mockRestore()
+  })
+
+  it('reports a denied microphone request and releases the stream', async () => {
+    const getUserMedia = vi.fn().mockRejectedValue(new DOMException('', 'NotAllowedError'))
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+    Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: class {} })
+    const onResult = vi.fn()
+    const speech = createAudioTranscription(onResult, vi.fn())
+    speech.start()
+
+    await vi.waitFor(() => expect(onResult).toHaveBeenCalledOnce())
+    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'Microphone permission was denied. Allow microphone access and try again.' })
+  })
+
+  it('catches MediaRecorder startup failures without leaving the mic open', async () => {
+    const track = { stop: vi.fn() }
+    const stream = { getTracks: () => [track] } as unknown as MediaStream
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn().mockResolvedValue(stream) } })
+    Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: class { constructor() { throw new Error('unsupported codec') } } })
+    const onResult = vi.fn()
+    createAudioTranscription(onResult, vi.fn()).start()
+
+    await vi.waitFor(() => expect(onResult).toHaveBeenCalledOnce())
+    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'Audio recording is unavailable in this browser. Use Type instead.' })
+    expect(track.stop).toHaveBeenCalledOnce()
+  })
+
+  it('does not send an empty audio blob to the transcription service', async () => {
+    const stream = { getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn().mockResolvedValue(stream) } })
+    class EmptyRecorder {
+      state = 'inactive'
+      mimeType = 'audio/webm'
+      ondataavailable: ((event: { data: Blob }) => void) | null = null
+      onerror: (() => void) | null = null
+      onstop: (() => void) | null = null
+      constructor(_stream: MediaStream) {}
+      start() { this.state = 'recording' }
+      stop() { this.state = 'inactive'; this.onstop?.() }
+    }
+    Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: EmptyRecorder })
+    const transcribe = vi.fn()
+    const onResult = vi.fn()
+    const time = vi.spyOn(Date, 'now').mockReturnValue(0)
+    const speech = createAudioTranscription(onResult, transcribe)
+    speech.start()
+    await vi.waitFor(() => expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce())
+    await Promise.resolve()
+    time.mockReturnValue(1200)
+    speech.stop()
+
+    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'No audio was captured. Please try again.' })
+    expect(transcribe).not.toHaveBeenCalled()
     time.mockRestore()
   })
 })

@@ -172,7 +172,16 @@ class BillCreateIn(BaseModel):
 
 
 def _keys() -> dict:
+    stt_provider = os.environ.get("VOICE_STT_PROVIDER", "groq").strip().lower()
+    stt_keys = {"groq": "GROQ_API_KEY", "sarvam": "SARVAM_API_KEY",
+                "openai": "OPENAI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}
     return {"openai": bool(os.environ.get("OPENAI_API_KEY")), "groq": bool(os.environ.get("GROQ_API_KEY")),
+            "gemini": bool(os.environ.get("GEMINI_API_KEY")),
+            "elevenlabs": bool(os.environ.get("ELEVENLABS_API_KEY")),
+            "sarvam": bool(os.environ.get("SARVAM_API_KEY")),
+            "krisp": bool(os.environ.get("KRISP_API_KEY")),
+            "voice_stt_provider": stt_provider,
+            "voice_stt_ready": bool(os.environ.get(stt_keys.get(stt_provider, ""))),
             "local_ai": parser_llm.local_model_ready(), "google_tts": bool(os.environ.get("GOOGLE_TTS_API_KEY"))}
 
 

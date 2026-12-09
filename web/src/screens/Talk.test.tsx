@@ -2,13 +2,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Talk from './Talk'
 
-const mocks = vi.hoisted(() => ({ interpret: vi.fn(), createSpeechRecognition: vi.fn(), createAudioTranscription: vi.fn(), transcribeAudio: vi.fn() }))
+const mocks = vi.hoisted(() => ({ interpret: vi.fn(), confirm: vi.fn(), getHealth: vi.fn(), getPayments: vi.fn(), getCustomerCredit: vi.fn(), createSpeechRecognition: vi.fn(), createAudioTranscription: vi.fn(), transcribeAudio: vi.fn() }))
 
 vi.mock('../api', () => ({
   interpret: mocks.interpret,
+  getHealth: mocks.getHealth,
+  getPayments: mocks.getPayments,
+  getCustomerCredit: mocks.getCustomerCredit,
   transcribeAudio: mocks.transcribeAudio,
   cancel: vi.fn(),
-  confirm: vi.fn(),
+  confirm: mocks.confirm,
   undoRequest: vi.fn(),
 }))
 
@@ -18,9 +21,40 @@ describe('Talk follow-up input', () => {
   beforeEach(() => {
     mocks.interpret.mockReset()
     mocks.interpret.mockResolvedValue({ reply_ta: 'Showcase-la 2, godown-la 8.', reply_en: 'Showcase 2, godown 8.' })
+    mocks.getHealth.mockReset().mockResolvedValue({ keys: { voice_stt_ready: false } })
+    mocks.confirm.mockReset().mockResolvedValue({ reply_ta: 'Maathitten.', reply_en: 'Updated.' })
+    mocks.getCustomerCredit.mockReset().mockResolvedValue({})
     mocks.createSpeechRecognition.mockReset().mockReturnValue({ supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() })
     mocks.createAudioTranscription.mockReset().mockReturnValue({ supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() })
     mocks.transcribeAudio.mockReset()
+  })
+
+  it('uses configured server speech recognition before browser recognition', async () => {
+    mocks.getHealth.mockResolvedValue({ keys: { voice_stt_ready: true } })
+    render(<Talk />)
+    await waitFor(() => expect(mocks.getHealth).toHaveBeenCalledOnce())
+    await mocks.getHealth.mock.results[0].value
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+
+    expect(mocks.createAudioTranscription).toHaveBeenCalledWith(expect.any(Function), mocks.transcribeAudio, expect.any(Function))
+    expect(mocks.createSpeechRecognition).not.toHaveBeenCalled()
+  })
+
+  it('switches to browser recognition after configured server ASR fails', async () => {
+    let serverResult: (result: { text: string; error?: string }) => void = () => undefined
+    mocks.getHealth.mockResolvedValue({ keys: { voice_stt_ready: true } })
+    mocks.createAudioTranscription.mockImplementation((onResult: (result: { text: string; error?: string }) => void) => {
+      serverResult = onResult
+      return { supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }
+    })
+    render(<Talk />)
+    await mocks.getHealth.mock.results[0]?.value
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    serverResult({ text: '', error: 'Speech transcription failed.' })
+    expect((await screen.findByRole('alert')).textContent).toContain('try browser speech')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    expect(mocks.createSpeechRecognition).toHaveBeenCalledOnce()
   })
 
   it('sends a one-word answer to the backend', async () => {
@@ -33,6 +67,23 @@ describe('Talk follow-up input', () => {
     expect(await screen.findByText('Showcase 2, godown 8.')).toBeTruthy()
     expect(screen.getByText('8mm').closest('.user-message')).toBeTruthy()
     expect(screen.getByText('Showcase 2, godown 8.').closest('.munshi-message')).toBeTruthy()
+  })
+
+  it('shows and confirms a customer credit policy proposal', async () => {
+    mocks.interpret.mockResolvedValueOnce({
+      reply_ta: 'Kumar-ku monthly credit limit set pannattuma?',
+      reply_en: "Set Kumar's monthly credit limit to ₹5000?",
+      proposal: { id: 'proposal-1', type: 'credit_policy', customer_id: 'customer-1', kind: 'customer', name: 'Kumar', amount_inr: 5000, policy_type: 'monthly' },
+    })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'set Kumar monthly credit limit to 5000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText("Set Kumar's monthly credit limit to ₹5000")).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledWith('proposal-1', expect.any(String)))
+    expect(mocks.getCustomerCredit).toHaveBeenCalledWith('customer-1')
   })
 
   it('offers the WhatsApp order link for "Ravi-ku anuppu"', async () => {
@@ -107,8 +158,21 @@ describe('Talk follow-up input', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
     expect(recognition.start).toHaveBeenCalledOnce()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'Live microphone volume' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Stop recording' }))
     expect(recognition.stop).toHaveBeenCalledOnce()
+  })
+
+  it('opens typed input after a speech recognition error and sends nothing', async () => {
+    mocks.createSpeechRecognition.mockImplementation((onResult: (result: { text: string; error?: string }) => void) => ({
+      supported: true, start: () => onResult({ text: '', error: 'Speech recognition had a problem. Please try again.' }), stop: vi.fn(), cancel: vi.fn(),
+    }))
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+
+    expect(await screen.findByLabelText('Type what happened')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('Speech recognition had a problem')
+    expect(mocks.interpret).not.toHaveBeenCalled()
   })
 
   it('cancels a recording without sending it', () => {

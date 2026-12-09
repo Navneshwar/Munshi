@@ -2,6 +2,7 @@
 import hashlib
 import json
 import uuid
+from contextlib import nullcontext
 from decimal import Decimal
 from uuid import UUID
 
@@ -43,7 +44,8 @@ def _finish(db: Session, shop: UUID, key: str, result: UUID) -> None:
 
 def record_payment(db: Session, *, counterparty_type: str, customer_id: UUID | None,
                    supplier_id: UUID | None, direction: str, amount: Decimal, method: str,
-                   paid_at, idempotency_key: str, reference: str | None = None) -> dict:
+                   paid_at, idempotency_key: str, reference: str | None = None,
+                   transactional: bool = True) -> dict:
     if amount <= 0:
         raise ValueError("payment amount must be greater than zero")
     if counterparty_type not in ("customer", "supplier") or direction != ("in" if counterparty_type == "customer" else "out"):
@@ -59,7 +61,7 @@ def record_payment(db: Session, *, counterparty_type: str, customer_id: UUID | N
     payload = {"counterparty_type": counterparty_type, "customer_id": customer_id,
                "supplier_id": supplier_id, "direction": direction, "amount": amount,
                "method": method, "paid_at": paid_at, "reference": reference}
-    with db.begin():
+    with db.begin() if transactional else nullcontext():
         replay = _claim(db, shop, idempotency_key, "payments.record", payload)
         if replay:
             return {"id": replay, "replayed": True}

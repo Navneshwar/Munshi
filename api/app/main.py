@@ -12,6 +12,7 @@ from . import actions, briefing, management, parser_llm, replies, sample_data
 from .db import get_db
 from .models import Item
 from .modules.catalogue.routes import router as catalogue_router
+from .modules.purchasing.routes import router as purchasing_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")  # shows the "munshi" sentence log
 
@@ -383,3 +384,4 @@ async def stt(request: Request):
 
 app.include_router(api)
 app.include_router(catalogue_router, prefix="/api")
+app.include_router(purchasing_router, prefix="/api")

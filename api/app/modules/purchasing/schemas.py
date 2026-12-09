@@ -1,0 +1,23 @@
+from datetime import date
+from decimal import Decimal
+
+from pydantic import BaseModel, Field
+
+
+class PurchaseLineIn(BaseModel):
+    product_id: int
+    quantity: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
+    unit_cost: Decimal = Field(ge=0, max_digits=14, decimal_places=4)
+    unit: str = Field(min_length=1, max_length=40)
+    description: str | None = Field(default=None, max_length=500)
+    discount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
+    tax: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
+
+
+class PurchaseCreateIn(BaseModel):
+    supplier_id: int
+    bill_number: str | None = Field(default=None, max_length=100)
+    bill_date: date
+    due_date: date | None = None
+    payment_terms_snapshot: str | None = Field(default=None, max_length=500)
+    lines: list[PurchaseLineIn] = Field(min_length=1, max_length=100)

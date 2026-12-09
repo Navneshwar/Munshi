@@ -47,6 +47,9 @@ For screen-by-screen UI mapping, mutation refresh guidance and proposal renderin
 | GET | `/catalogue/products/{product_id}/price-history` | Read append-only selling-price history. |
 | GET | `/catalogue/products/resolve?q=` | Resolve exact code/name/alias or return ambiguous candidates. |
 | POST | `/catalogue/products/{product_id}/price` | Change selling price and append price history. |
+| GET/POST | `/purchases` | List purchase bills or create a draft with immutable line snapshots. |
+| GET | `/purchases/{bill_id}` | Read a purchase bill and its lines. |
+| POST | `/purchases/{bill_id}/post` | Post a draft once, receive quantities into godown, and record stock movements atomically. |
 
 ## Product and inventory payloads
 

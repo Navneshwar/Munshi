@@ -29,7 +29,7 @@ If the shop is empty, open **Settings → Load sample shop**. The microphone wor
 | Frontend | React, TypeScript, Vite, Tailwind CSS |
 | Web server | Nginx |
 | Backend | Python 3.12, FastAPI |
-| ORM / persistence | SQLAlchemy and SQLite |
+| ORM / persistence | SQLAlchemy, PostgreSQL and Alembic |
 | Default speech input | Browser Web Speech API (`ta-IN`; `en-IN` fallback when Tamil is unsupported) |
 | Language processing | Tamil/Tanglish normalization and rule-based parser |
 | Catalogue matching | RapidFuzz |
@@ -49,6 +49,7 @@ If the shop is empty, open **Settings → Load sample shop**. The microphone wor
 - [Optional AI providers and local model](docs/features/optional-ai.md)
 - [Screen and frontend flow](docs/features/frontend-screens.md)
 - [Database schema](docs/development/database-schema.md)
+- [PostgreSQL migrations and legacy data transfer](docs/development/docker-and-setup.md#database-and-data-volumes)
 - [API reference](docs/development/api-reference.md)
 - [Docker and local setup](docs/development/docker-and-setup.md)
 - [Testing](docs/development/testing.md)

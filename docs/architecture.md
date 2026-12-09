@@ -2,9 +2,9 @@
 
 ## 1. Purpose and scope
 
-This document describes the implementation represented by the inspected repository snapshot. It distinguishes current behaviour from optional integrations and future ideas.
+This document describes the implementation represented by the current repository. It distinguishes current behaviour from staged modules and future integrations.
 
-Munshi is a mobile-first React web application backed by a FastAPI service and SQLite database. Its main interaction is a voice/text conversation that translates shop-floor language into a bounded set of inventory and customer-request operations.
+Munshi is a mobile-first React web application backed by a FastAPI service and PostgreSQL database. Its main interaction is a voice/text conversation that translates shop-floor language into a bounded set of inventory and customer-request operations.
 
 ## 2. Runtime topology
 
@@ -12,10 +12,11 @@ The default Docker Compose deployment contains two services:
 
 | Service | Build / image | Responsibility | Network |
 |---|---|---|---|
+| `db` | `postgres:18.7` | Persistent PostgreSQL database | Internal Compose network |
 | `web` | `web/Dockerfile` (Vite build, then Nginx) | Serves the React application on host port 8080 and proxies `/api/` to the API service | Host `8080:80`; internal API proxy |
-| `api` | `api/Dockerfile` (Python 3.12 slim) | FastAPI routes, parsing, business rules and persistence | Internal port 8000; not published to host |
+| `api` | `api/Dockerfile` (Python 3.12 slim) | Alembic migrations, FastAPI routes, parsing, business rules and persistence | Internal port 8000; not published to host |
 
-The API stores SQLite at `/data/munshi.db` in the named `munshi-data` volume. The web service depends on the API service. Nginx forwards `/api/` requests to `http://api:8000/api/`.
+The API connects to the PostgreSQL `db` service. The web service depends on the API service. Nginx forwards `/api/` requests to `http://api:8000/api/`. The prior SQLite volume is retained read-only for explicit data transfer.
 
 The optional `local-ai` Compose profile adds `ollama` and `ollama-pull` services and a separate `ollama-models` volume. The default `docker compose up` does not start or download Ollama.
 
@@ -25,7 +26,7 @@ The optional `local-ai` Compose profile adds `ollama` and `ollama-pull` services
 
 - `App.tsx`: top-level tab navigation and Settings view switching.
 - `screens/Talk.tsx`: voice/text interaction, transcript, replies, candidate choice, proposal confirmation/cancellation and request Undo.
-- `screens/Today.tsx`: briefing, low stock, turned-away requests, callbacks and WhatsApp draft review.
+- `screens/Dashboard.tsx`: briefing, low stock, turned-away requests, callbacks and WhatsApp draft review.
 - `screens/Requests.tsx`: request list, status and callback/Undo actions.
 - `screens/Stock.tsx`: stock search and manual stock receipt.
 - `screens/Settings.tsx`: service/key status, voice capability status and sample-shop loading.
@@ -45,14 +46,16 @@ The optional `local-ai` Compose profile adds `ollama` and `ollama-pull` services
 - `parser_llm.py`: optional Groq/OpenAI/Ollama adapter and shortlist item picker.
 - `briefing.py`: stock balances, request views, reorder suggestions, callbacks, supplier drafts and insights.
 - `replies.py`: Tanglish spoken response and English display templates.
-- `models.py`: SQLAlchemy data model.
+- `models.py`: legacy operational SQLAlchemy models, retained for compatibility.
+- `modules/catalogue/`: catalogue service, routes, schemas, categories and price history.
+- `migrations/`: Alembic PostgreSQL schema history.
 - `db.py`: engine, session factory, base class and UTC-naive timestamp helper.
 - `sample_data.py`: idempotent fictional demo-shop loader.
 
 ## 4. End-to-end application lifecycle
 
 1. Docker Compose starts the API and web containers.
-2. The API imports its SQLAlchemy models and runs `Base.metadata.create_all(engine)` at startup.
+2. The API waits for PostgreSQL health and runs `alembic upgrade head` before starting FastAPI.
 3. Nginx serves the built React application at `http://localhost:8080`.
 4. The user loads sample data through Settings. `POST /api/sample-data` calls `sample_data.load()`. It only inserts the fictional dataset if no shop data exists; the all-or-nothing load includes suppliers, customers, catalogue items, aliases, inventory and requests, and returns actual counts.
 5. The owner speaks through the browser recognition interface or types a sentence.

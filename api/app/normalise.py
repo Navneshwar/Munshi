@@ -118,6 +118,11 @@ def normalise(text: str) -> str:
     return re.sub(r"[A-Za-z]+", repl, text)
 
 
+def normalize_alias(text: str) -> str:
+    """Return the stable case- and whitespace-normalized form stored for catalogue aliases."""
+    return " ".join(normalise(text).casefold().split())
+
+
 def find_size(text: str) -> tuple[str | None, str]:
     """Return ("3/4 inch", text without the size) or (None, text)."""
     m = SIZE_RE.search(text)

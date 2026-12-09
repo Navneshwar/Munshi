@@ -3,6 +3,7 @@ import logging
 import os
 import uuid
 from datetime import timedelta
+from decimal import Decimal
 
 from rapidfuzz import fuzz
 from sqlalchemy import func, select
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 from . import briefing, matcher, parser_llm, parser_rules, replies
 from .briefing import balances, request_view
 from .db import now
-from .normalise import normalise
+from .normalise import normalise, normalize_alias
 from .models import (Bill, Customer, CustomerRequest, CustomerRequestHistory, Inventory, Item, ItemAlias,
                      Operation, Proposal, StockMovement, Supplier)
 
@@ -125,6 +126,16 @@ def _log_sentence(text: str, understood: dict | None, out: dict) -> None:
     choices = [c["label"] for c in out.get("candidates", [])]
     log.info("HEARD %r | %s | %s%s -> %s", text, fields or "intent=unknown",
              f"item={picked} " if picked else "", f"choices={choices} " if choices else "", out.get("reply_en"))
+
+
+def _json_safe(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(child) for child in value]
+    return value
 
 
 def _interpret(db: Session, text: str, item_id: int | None) -> tuple[dict, dict | None]:
@@ -338,7 +349,7 @@ def _learn_alias(db: Session, item: Item, phrase: str | None, size: str | None) 
     # A pick between sizes of one item ("anchor pole" -> 10 mm) is not a new word: learning it would pick that size silently.
     if db.scalar(select(func.count()).select_from(Item).where(func.lower(Item.name) == item.name.lower())) > 1:
         return
-    db.add(ItemAlias(item_id=item.id, alias=phrase))
+    db.add(ItemAlias(item_id=item.id, alias=phrase, normalized_alias=normalize_alias(phrase), source="voice_learned"))
     db.commit()
 
 
@@ -433,6 +444,7 @@ def confirm(db: Session, proposal_id: int, idempotency_key: str) -> dict:
             result = {"ok": True, "intent": f"add_{a['kind']}", "contact": contact,
                       "reply_ta": f"{contact['name']} contact list-la add pannitten.",
                       "reply_en": f"Added {contact['name']} to the {a['kind']} list."}
+        result = _json_safe(result)
         prop.status = "committed"
         db.add(Operation(idempotency_key=idempotency_key, proposal_id=prop.id, result=result))
         try:

@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from . import actions, briefing
 from .db import now
+from .normalise import normalize_alias
+from .modules.catalogue import service as catalogue_service
 from .models import (
     Bill,
     BillLine,
@@ -66,7 +68,8 @@ def create_item(db: Session, data: dict, commit: bool = True) -> dict:
         price_inr=data.get("price_inr"),
         reorder_level=data.get("reorder_level", 0),
         supplier=supplier,
-        aliases=[ItemAlias(alias=a.strip().lower()) for a in data.get("aliases", []) if a.strip()],
+        aliases=[ItemAlias(alias=a.strip().lower(), normalized_alias=normalize_alias(a), source="legacy_api")
+                 for a in data.get("aliases", []) if a.strip()],
     )
     try:
         db.add(row)
@@ -75,6 +78,7 @@ def create_item(db: Session, data: dict, commit: bool = True) -> dict:
             Inventory(item_id=row.id, location="showcase", qty=data.get("showcase", 0)),
             Inventory(item_id=row.id, location="godown", qty=data.get("godown", 0)),
         ])
+        catalogue_service.record_initial_price(db, row, "legacy_item_create")
         if commit:
             db.commit()
         else:
@@ -93,6 +97,8 @@ def update_item(db: Session, item_id: int, changes: dict) -> dict:
     if "supplier_id" in changes:
         row.supplier = _supplier(db, changes["supplier_id"])
         changes.pop("supplier_id")
+    if "price_inr" in changes:
+        catalogue_service.record_price_change(db, row, changes.pop("price_inr"), "legacy_item_update")
     has_aliases = "aliases" in changes
     aliases = changes.pop("aliases", None) if has_aliases else None
     if has_aliases and aliases is None:
@@ -112,7 +118,8 @@ def update_item(db: Session, item_id: int, changes: dict) -> dict:
     for key, value in changes.items():
         setattr(row, key, value)
     if aliases is not None:
-        row.aliases = [ItemAlias(alias=a.strip().lower()) for a in aliases if a.strip()]
+        row.aliases = [ItemAlias(alias=a.strip().lower(), normalized_alias=normalize_alias(a), source="legacy_api")
+                       for a in aliases if a.strip()]
     try:
         db.commit()
     except Exception:

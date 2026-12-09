@@ -1,10 +1,27 @@
 services:
+  db:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-munshi}
+      POSTGRES_USER: ${POSTGRES_USER:-munshi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-munshi-dev-only}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-munshi} -d ${POSTGRES_DB:-munshi}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - munshi-postgres:/var/lib/postgresql
   api:
     build: ./api
     expose:
       - "8000" # reached by web via /api; no host port, so it never clashes
     environment:
-      DATABASE_URL: sqlite:////data/munshi.db
+      DB_HOST: db
+      DB_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-munshi}
+      POSTGRES_USER: ${POSTGRES_USER:-munshi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-munshi-dev-only}
       # Used only when started with --profile local-ai; otherwise the API finds nothing there and uses the rules.
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
@@ -12,7 +29,10 @@ services:
       - path: .env
         required: false # app must start with no keys at all
     volumes:
-      - munshi-data:/data
+      - munshi-data:/legacy-data:ro
+    depends_on:
+      db:
+        condition: service_healthy
   web:
     build: ./web
     ports:
@@ -40,5 +60,6 @@ services:
     restart: on-failure
 
 volumes:
+  munshi-postgres:
   munshi-data:
   ollama-models:

@@ -9,12 +9,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import actions, briefing, management, parser_llm, replies, sample_data
-from .db import Base, engine, get_db
+from .db import get_db
 from .models import Item
+from .modules.catalogue.routes import router as catalogue_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")  # shows the "munshi" sentence log
-
-Base.metadata.create_all(engine)
 
 app = FastAPI(title="Munshi API")
 api = APIRouter(prefix="/api")
@@ -383,3 +382,4 @@ async def stt(request: Request):
 
 
 app.include_router(api)
+app.include_router(catalogue_router, prefix="/api")

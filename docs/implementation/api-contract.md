@@ -41,8 +41,16 @@ For screen-by-screen UI mapping, mutation refresh guidance and proposal renderin
 | POST | `/bills/{bill_id}/complete` | Confirm bill, atomically deduct showcase stock and record movements. Completion is idempotent. |
 | POST | `/sample-data` | Load the fictional sample store only into an empty shop; repeat calls do not duplicate or overwrite data. |
 | POST | `/stt` | Optional Whisper transcription; browser speech recognition remains the default. |
+| GET/POST | `/catalogue/categories` | List categories or create a category with an optional parent. |
+| GET/POST | `/catalogue/products` | Search active products or create a product with structured identity fields and aliases. |
+| GET/PATCH | `/catalogue/products/{product_id}` | Read or update product identity; changes to selling price append history. |
+| GET | `/catalogue/products/{product_id}/price-history` | Read append-only selling-price history. |
+| GET | `/catalogue/products/resolve?q=` | Resolve exact code/name/alias or return ambiguous candidates. |
+| POST | `/catalogue/products/{product_id}/price` | Change selling price and append price history. |
 
 ## Product and inventory payloads
+
+The new catalogue endpoints use the existing integer product IDs and `items` records. Product creation accepts `name`, `brand`, `manufacturer_name`, `variant`, optional `product_code`, `category_id`, `size_value`, `size_unit`, `base_unit`, `description`, `current_selling_price`, and language-tagged aliases. The old `/items` payload and response remain available for the existing frontend.
 
 Product create example:
 

@@ -50,6 +50,9 @@ For screen-by-screen UI mapping, mutation refresh guidance and proposal renderin
 | GET/POST | `/purchases` | List purchase bills or create a draft with immutable line snapshots. |
 | GET | `/purchases/{bill_id}` | Read a purchase bill and its lines. |
 | POST | `/purchases/{bill_id}/post` | Post a draft once, receive quantities into godown, and record stock movements atomically. |
+| POST | `/data/imports/{module}/preview?file_name=` | Validate CSV or XLSX for `customers` or `suppliers` and persist row diagnostics without writing contacts. Send the file bytes as the request body and set `file_name` to retain its format. |
+| POST | `/data/imports/{job_id}/commit` | Atomically commit a valid import preview; retries return the existing committed result. |
+| GET | `/data/exports/{module}?format=csv\|xlsx` | Download a CSV or XLSX export for `customers` or `suppliers`; defaults to CSV. |
 
 ## Product and inventory payloads
 

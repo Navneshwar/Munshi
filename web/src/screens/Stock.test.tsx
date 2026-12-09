@@ -11,6 +11,7 @@ vi.mock('../api', () => ({
   getMovements: mocks.getMovements,
   getSuppliers: mocks.getSuppliers,
   receiveStock: mocks.receiveStock,
+  parseApiDate: (value: string) => new Date(/(?:[zZ]|[+-]\d{2}:\d{2})$/.test(value) ? value : `${value}Z`),
 }))
 
 describe('Stock receiving', () => {
@@ -72,6 +73,13 @@ describe('Stock receiving', () => {
 })
 
 describe('Stock overview', () => {
+  it('renders stock movement timestamps that already include a timezone offset', async () => {
+    mocks.getMovements.mockResolvedValueOnce([{ id: 1, item_id: 11, item: 'Truck air filter', from: null, to: 'godown', qty: 4, reason: 'receive', created_at: '2026-12-09T10:00:00+00:00' }])
+    render(<Stock />)
+    expect(await screen.findByText(/receive · Truck air filter/)).toBeTruthy()
+    expect(screen.queryByText(/Invalid Date/)).toBeNull()
+  })
+
   it('shows totals, the replenishment list first, and what to do for each item', async () => {
     const base = { name: 'x', size: null, unit: 'pcs', price_inr: 10, reorder_level: 5, supplier: 'Ravi', low: false }
     mocks.getInventory.mockReset().mockResolvedValue([

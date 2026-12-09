@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import SupplierOrders from './SupplierOrders'
-import { getBriefing, getInventoryAttention, type AttentionItem, type Briefing, type RequestItem } from '../api'
+import { getBriefing, getInventoryAttention, parseApiDate, type AttentionItem, type Briefing, type RequestItem } from '../api'
 
 type Page = 'Billing' | 'Stock' | 'Requests' | 'People' | 'Business'
 type Insight = 'stock' | 'waiting' | 'callbacks'
@@ -60,7 +60,7 @@ export default function Dashboard({ onNavigate, onTalk }: { onNavigate: (page: P
       <div className="quick-actions"><button onClick={() => onNavigate('Billing')}>New bill</button><button onClick={() => onNavigate('Stock')}>Receive stock</button><button onClick={() => onNavigate('Stock')}>Add product</button><button onClick={() => onNavigate('Requests')}>View requests</button><button onClick={() => onNavigate('People')}>People</button><button onClick={onTalk}>Talk to Munshi</button></div>
       <section className="data-section dashboard-activity">
         <div className="dashboard-section-heading"><h3>Recent activity</h3></div>
-        {activity.length ? activity.slice(0, showMoreActivity ? activity.length : 3).map((event, index) => <article className="data-row" key={`${event.type}-${event.created_at}-${index}`}><strong>{event.description}</strong><span>{event.total_inr == null ? '' : `₹${event.total_inr.toLocaleString('en-IN')} · `}{new Date(event.created_at.endsWith('Z') ? event.created_at : `${event.created_at}Z`).toLocaleString('en-IN')}</span></article>) : <p className="empty-note">No recent sales or stock activity.</p>}
+        {activity.length ? activity.slice(0, showMoreActivity ? activity.length : 3).map((event, index) => <article className="data-row" key={`${event.type}-${event.created_at}-${index}`}><strong>{event.description}</strong><span>{event.total_inr == null ? '' : `₹${event.total_inr.toLocaleString('en-IN')} · `}{parseApiDate(event.created_at).toLocaleString('en-IN')}</span></article>) : <p className="empty-note">No recent sales or stock activity.</p>}
         {activity.length > 3 && <button className="view-more" onClick={() => setShowMoreActivity(value => !value)}>{showMoreActivity ? 'View less' : `View more (${activity.length - 3})`}</button>}
       </section>
       <SupplierOrders orders={briefing.reorder}/>

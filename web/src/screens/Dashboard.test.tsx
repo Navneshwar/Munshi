@@ -45,6 +45,16 @@ describe('Home dashboard', () => {
     await waitFor(() => expect(mocks.getBriefing).toHaveBeenCalledOnce())
   })
 
+  it('renders PostgreSQL timestamps with an offset in recent activity', async () => {
+    mocks.getBriefing.mockResolvedValueOnce({
+      reply_ta: '', reply_en: '', low_stock: [], turned_away: [], turned_away_value_inr: 0, turned_away_unknown_count: 0,
+      callbacks: [], reorder: [], recent_activity: [{ type: 'move', description: 'Moved anchor bolt', created_at: '2026-11-30T10:00:00+00:00' }],
+    })
+    render(<Dashboard onNavigate={mocks.onNavigate} onTalk={mocks.onTalk} />)
+    expect(await screen.findByText('Moved anchor bolt')).toBeTruthy()
+    expect(screen.queryByText('Invalid Date')).toBeNull()
+  })
+
   it('uses equal follow-up tabs and reveals longer lists on demand', async () => {
     render(<Dashboard onNavigate={mocks.onNavigate} onTalk={mocks.onTalk} />)
     expect(await screen.findByRole('tab', { name: /Stock actions/ })).toBeTruthy()

@@ -5,7 +5,7 @@ import { speak, stopSpeaking } from '../voice/tts'
 
 type Turn = { transcript: string; reply: Reply | null }
 type PendingTurn = { text: string; alternatives?: string[]; itemId?: RecordId; key: string }
-export default function Talk({ active = true }: { active?: boolean }) {
+export default function Talk({ active = true, recordingRequest = 0 }: { active?: boolean; recordingRequest?: number }) {
   const [transcript, setTranscript] = useState('')
   const [interim, setInterim] = useState('')
   const [history, setHistory] = useState<Turn[]>([])
@@ -85,6 +85,10 @@ export default function Talk({ active = true }: { active?: boolean }) {
     setRecording(true)
     speech.start()
   }
+
+  useEffect(() => {
+    if (active && recordingRequest > 0) startListening()
+  }, [active, recordingRequest])
 
   function stopListening() {
     if (!recording || stopping) return

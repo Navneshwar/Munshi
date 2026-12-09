@@ -11,7 +11,7 @@ vi.mock('./api', () => ({
     getInsights: mocks.getInsights, getBills: mocks.getBills,
   },
   getOrderDraft: vi.fn(), updateSettings: vi.fn(), markCalled: vi.fn(), undoRequest: vi.fn(), receiveStock: vi.fn(),
-  interpret: vi.fn(), confirm: vi.fn(), cancel: vi.fn(), loadSampleData: vi.fn(),
+  interpret: vi.fn(), confirm: vi.fn(), cancel: vi.fn(), loadSampleData: vi.fn(), transcribeAudio: vi.fn(),
   speechRecognitionSupported: () => false,
 }))
 
@@ -49,6 +49,16 @@ describe('main navigation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close Talk' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
+  })
+
+  it('opens Talk and starts the microphone with Shift+Space', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(screen.getByRole('button', { name: 'Close Talk' }))
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', shiftKey: true })
+    expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('Speech recognition is not supported')
   })
 
   it('opens Talk from the navigation as a split panel without replacing the current page', async () => {

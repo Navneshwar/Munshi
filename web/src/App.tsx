@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Talk from './screens/Talk'
 import Dashboard from './screens/Dashboard'
 import Requests from './screens/Requests'
@@ -25,11 +25,25 @@ const tabs: (Page | 'Talk')[] = ['Home', 'Talk', 'Billing', 'Stock', 'Requests',
 export default function App() {
   const [active, setActive] = useState<Page>('Home')
   const [talkOpen, setTalkOpen] = useState(true)  // voice first: Talk is open when the app starts
+  const [recordingRequest, setRecordingRequest] = useState(0)
   const page = active === 'Home' ? <Dashboard onNavigate={setActive} onTalk={() => setTalkOpen(true)} />
     : active === 'Billing' ? <Billing />
     : active === 'Stock' ? <Stock />
     : active === 'Requests' ? <Requests />
     : active === 'People' ? <People /> : active === 'Modules' ? <Modules /> : <Settings onBack={() => setActive('Home')} />
+
+  useEffect(() => {
+    function onShortcut(event: KeyboardEvent) {
+      const target = event.target
+      const isTyping = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+      if (event.code !== 'Space' || !event.shiftKey || event.repeat || isTyping) return
+      event.preventDefault()
+      setTalkOpen(true)
+      setRecordingRequest(value => value + 1)
+    }
+    window.addEventListener('keydown', onShortcut)
+    return () => window.removeEventListener('keydown', onShortcut)
+  }, [])
 
   return <main className={`app-shell ${talkOpen ? 'talk-open' : ''}`}>
     <header className="app-header">
@@ -40,6 +54,6 @@ export default function App() {
     </header>
     <div className="screen-content" key={active}>{page}</div>
     <nav className="bottom-nav" aria-label="Main navigation">{tabs.map(name => { const selected = name === 'Talk' ? talkOpen : active === name; return <button key={name} className={selected ? 'active' : ''} aria-current={selected ? 'page' : undefined} onClick={() => name === 'Talk' ? setTalkOpen(true) : setActive(name)}><svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{icons[name]}</svg><span>{name}</span></button> })}</nav>
-    <div className="talk-overlay" role="dialog" aria-modal="false" hidden={!talkOpen} aria-label="Talk to Munshi"><div className="overlay-heading"><strong>Talk to Munshi</strong><button onClick={() => setTalkOpen(false)} aria-label="Close Talk">Close</button></div><Talk active={talkOpen} /></div>
+    <div className="talk-overlay" role="dialog" aria-modal="false" hidden={!talkOpen} aria-label="Talk to Munshi"><div className="overlay-heading"><strong>Talk to Munshi</strong><button onClick={() => setTalkOpen(false)} aria-label="Close Talk">Close</button></div><Talk active={talkOpen} recordingRequest={recordingRequest} /></div>
   </main>
 }

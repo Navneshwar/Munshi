@@ -31,7 +31,7 @@ The optional LLM choice is not accepted merely because the model picked an item.
 - The matcher must not silently change 3/4 inch to 1 inch, or choose A38 over A42 without distinguishing evidence.
 - Short words are not aggressively sound-normalized because terms such as “belt”, “bolt” and “blade” can collapse to similar sound skeletons.
 - If the result remains ambiguous, the UI displays candidate buttons.
-- If no catalogue item is suitable, the reply asks whether a new item should be added. The current voice `add_item` action is not implemented.
+- If no catalogue item is suitable, the owner can request a new item. The backend returns an `add_item` proposal and creates the catalogue record only after explicit confirmation.
 
 ## 5. Alias learning
 

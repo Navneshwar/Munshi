@@ -60,3 +60,18 @@ def test_xlsx_preview_and_export_round_trip_contacts(db):
     assert rows[0] == ("name", "phone")
     assert ("XLSX Contact", "9000000002") in rows
     exported.close()
+
+
+def test_product_csv_import_creates_price_snapshot_aliases_and_export(db):
+    preview = service.preview(db, "products", "products.csv",
+        b"name,base_unit,product_code,current_selling_price,reorder_level,aliases\n"
+        b"Seal Washer,pcs,SW-01,2.50,4,seal|washer\n")
+    assert preview["status"] == "ready"
+    result = service.commit_import(db, preview["id"])
+    assert result["status"] == "committed"
+    from app.models import Item
+    from app.modules.catalogue.models import ProductPriceHistory
+    item = db.scalar(select(Item).where(Item.product_code == "SW-01"))
+    assert item.price_inr == 2.5
+    assert db.scalar(select(ProductPriceHistory).where(ProductPriceHistory.product_id == item.id))
+    assert "seal|washer" in service.export_contacts(db, "products")[0].decode("utf-8-sig")

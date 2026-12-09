@@ -230,8 +230,14 @@ def update_request_status(db: Session, request_id: int, status: str) -> dict:
 
 def _contact_view(row: Customer | Supplier) -> dict:
     if isinstance(row, Customer):
-        return {"id": row.id, "name": row.name, "phone": row.phone}
-    return {"id": row.id, "name": row.name, "whatsapp": row.whatsapp}
+        return {"id": row.id, "name": row.name, "phone": row.phone, "email": row.email,
+                "address": row.address, "customer_type": row.customer_type, "status": row.status,
+                "notes": row.notes, "created_at": row.created_at, "updated_at": row.updated_at}
+    return {"id": row.id, "name": row.name, "whatsapp": row.whatsapp, "contact_person": row.contact_person,
+            "phone": row.phone, "email": row.email, "address": row.address,
+            "tax_business_identifier": row.tax_business_identifier, "payment_terms": row.payment_terms,
+            "credit_period_days": row.credit_period_days, "credit_limit": row.credit_limit,
+            "status": row.status, "notes": row.notes, "created_at": row.created_at, "updated_at": row.updated_at}
 
 
 def _contact_name_check(db: Session, model, name: str, exclude_id: int | None = None) -> str:
@@ -258,17 +264,21 @@ def get_contact(db: Session, kind: str, contact_id: int) -> dict:
     if row is None:
         raise actions.NotFound(f"{kind} not found")
     if kind == "customer":
-        return next(c for c in briefing.customer_directory(db) if c["id"] == row.id)
-    return next(s for s in briefing.supplier_directory(db) if s["id"] == row.id)
+        profile = next(c for c in briefing.customer_directory(db) if c["id"] == row.id)
+        return {**profile, **_contact_view(row)}
+    profile = next(s for s in briefing.supplier_directory(db) if s["id"] == row.id)
+    return {**profile, **_contact_view(row)}
 
 
 def create_contact(db: Session, kind: str, data: dict, commit: bool = True) -> dict:
     model = Customer if kind == "customer" else Supplier
     fields = {"name": _contact_name_check(db, model, data["name"])}
-    if kind == "customer":
-        fields["phone"] = data.get("phone")
-    else:
-        fields["whatsapp"] = data.get("whatsapp") or ""  # voice add sends None when no number was said
+    allowed = ({"phone", "email", "address", "customer_type", "status", "notes"} if kind == "customer"
+               else {"whatsapp", "contact_person", "phone", "email", "address", "tax_business_identifier",
+                     "payment_terms", "credit_period_days", "credit_limit", "status", "notes"})
+    fields.update({key: value for key, value in data.items() if key in allowed})
+    if kind == "supplier":
+        fields["whatsapp"] = fields.get("whatsapp") or ""
     row = model(**fields)
     db.add(row)
     if commit:
@@ -287,6 +297,11 @@ def update_contact(db: Session, kind: str, contact_id: int, changes: dict) -> di
         if changes["name"] is None:
             raise ValueError("name cannot be null")
         changes["name"] = _contact_name_check(db, model, changes["name"], contact_id)
+    allowed = ({"name", "phone", "email", "address", "customer_type", "status", "notes"} if kind == "customer"
+               else {"name", "whatsapp", "contact_person", "phone", "email", "address",
+                     "tax_business_identifier", "payment_terms", "credit_period_days", "credit_limit", "status", "notes"})
+    if set(changes) - allowed:
+        raise ValueError("unsupported contact fields")
     if kind == "supplier" and "whatsapp" in changes and changes["whatsapp"] is None:
         raise ValueError("whatsapp cannot be null")
     for key, value in changes.items():

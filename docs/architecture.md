@@ -146,7 +146,7 @@ All application routes are under `/api`. Nginx proxies browser requests to the A
 ## 11. Current limitations to preserve in documentation
 
 - The application is a single-shop local prototype; there is no authentication or multi-tenant boundary.
-- `add_item` is parsed but not implemented as a write operation.
+- `add_item` uses the shared proposal/confirmation path and creates the catalogue record only after confirmation.
 - The optional local-model setup is performed through Docker Compose; there is no in-app download popup/progress flow.
 - Turned-away request value is a separate estimate based on current catalogue prices; it is not sales revenue.
 - Talk supports confirmed single-item sale commands, product creation and customer/supplier creation. Multi-line bills and customer/supplier reads or updates still use the structured APIs.

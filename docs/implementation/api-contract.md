@@ -50,9 +50,13 @@ For screen-by-screen UI mapping, mutation refresh guidance and proposal renderin
 | GET/POST | `/purchases` | List purchase bills or create a draft with immutable line snapshots. |
 | GET | `/purchases/{bill_id}` | Read a purchase bill and its lines. |
 | POST | `/purchases/{bill_id}/post` | Post a draft once, receive quantities into godown, and record stock movements atomically. |
-| POST | `/data/imports/{module}/preview?file_name=` | Validate CSV or XLSX for `customers` or `suppliers` and persist row diagnostics without writing contacts. Send the file bytes as the request body and set `file_name` to retain its format. |
+| POST | `/data/imports/{module}/preview?file_name=` | Validate CSV or XLSX for `customers`, `suppliers`, or `products` and persist row diagnostics without business writes. Send file bytes as the request body and set `file_name` to retain its format. Product aliases are pipe-separated in the `aliases` column. |
 | POST | `/data/imports/{job_id}/commit` | Atomically commit a valid import preview; retries return the existing committed result. |
-| GET | `/data/exports/{module}?format=csv\|xlsx` | Download a CSV or XLSX export for `customers` or `suppliers`; defaults to CSV. |
+| GET | `/data/exports/{module}?format=csv\|xlsx` | Download a CSV or XLSX export for `customers`, `suppliers`, or `products`; defaults to CSV. |
+| GET/POST | `/suppliers/{supplier_id}/products` | List or create a supplier-to-product catalogue mapping. |
+| GET/POST | `/suppliers/product-mappings/{mapping_id}/quotes` | Read append-only quote history or record a new observed quote. |
+
+Supplier product mappings capture the supplier’s product name/code, MOQ, lead time and availability. Quote submissions append a history row and update the mapping’s latest quoted price; they do not change the product selling price.
 
 ## Product and inventory payloads
 

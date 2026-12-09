@@ -14,6 +14,7 @@ from .models import Item
 from .modules.catalogue.routes import router as catalogue_router
 from .modules.purchasing.routes import router as purchasing_router
 from .modules.imports_exports.routes import router as data_router
+from .modules.suppliers.routes import router as supplier_catalogue_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")  # shows the "munshi" sentence log
 
@@ -102,21 +103,47 @@ class RequestStatusIn(BaseModel):
 class CustomerCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=320)
+    address: str | None = Field(default=None, max_length=500)
+    customer_type: str | None = Field(default=None, max_length=40)
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class CustomerUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=320)
+    address: str | None = Field(default=None, max_length=500)
+    customer_type: str | None = Field(default=None, max_length=40)
+    status: Literal["active", "inactive"] | None = None
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class SupplierCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     whatsapp: str = Field(default="", max_length=40)
+    contact_person: str | None = Field(default=None, max_length=200)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=320)
+    address: str | None = Field(default=None, max_length=500)
+    payment_terms: str | None = Field(default=None, max_length=500)
+    credit_period_days: int | None = Field(default=None, ge=0)
+    credit_limit: float | None = Field(default=None, ge=0)
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class SupplierUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     whatsapp: str | None = Field(default=None, max_length=40)
+    contact_person: str | None = Field(default=None, max_length=200)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=320)
+    address: str | None = Field(default=None, max_length=500)
+    payment_terms: str | None = Field(default=None, max_length=500)
+    credit_period_days: int | None = Field(default=None, ge=0)
+    credit_limit: float | None = Field(default=None, ge=0)
+    status: Literal["active", "inactive"] | None = None
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class SettingsUpdateIn(BaseModel):
@@ -387,3 +414,4 @@ app.include_router(api)
 app.include_router(catalogue_router, prefix="/api")
 app.include_router(purchasing_router, prefix="/api")
 app.include_router(data_router, prefix="/api")
+app.include_router(supplier_catalogue_router, prefix="/api")

@@ -96,7 +96,7 @@ def movement_history(db: Session, *, product_id: UUID | None = None, limit: int 
         JOIN products p ON p.id=m.product_id AND p.shop_id=m.shop_id
         LEFT JOIN stock_locations src ON src.id=m.from_location_id AND src.shop_id=m.shop_id
         LEFT JOIN stock_locations dst ON dst.id=m.to_location_id AND dst.shop_id=m.shop_id
-        WHERE m.shop_id=:shop AND (:product IS NULL OR m.product_id=:product)
+        WHERE m.shop_id=:shop AND (CAST(:product AS uuid) IS NULL OR m.product_id=:product)
         ORDER BY m.created_at DESC, m.id DESC LIMIT :limit
     """), {"shop": _shop_id(db), "product": product_id, "limit": limit}).mappings().all()
     return [dict(row) for row in rows]
@@ -198,7 +198,7 @@ def receive_stock(db: Session, *, product_id: UUID, location_id: UUID, quantity:
 
 def transfer_stock(db: Session, *, product_id: UUID, from_location_id: UUID,
                    to_location_id: UUID, quantity: Decimal, unit: str,
-                   idempotency_key: str, owner_approved: bool) -> dict:
+                   idempotency_key: str, owner_approved: bool, transactional: bool = True) -> dict:
     if not owner_approved:
         raise ValueError("owner approval is required before moving stock")
     if quantity <= 0 or from_location_id == to_location_id:
@@ -206,7 +206,7 @@ def transfer_stock(db: Session, *, product_id: UUID, from_location_id: UUID,
     shop = _shop_id(db)
     payload = {"product_id": product_id, "from": from_location_id, "to": to_location_id,
                "quantity": quantity, "unit": unit}
-    with db.begin():
+    with (db.begin() if transactional else nullcontext()):
         replay = _idempotency(db, shop, idempotency_key, "inventory.transfer", payload)
         if replay:
             return {"transfer_id": replay, "replayed": True}

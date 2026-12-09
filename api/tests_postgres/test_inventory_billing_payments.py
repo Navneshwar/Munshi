@@ -4,10 +4,12 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.actions import Conflict
-from app.db import SessionLocal
+from app.db import SessionLocal, get_db
+from app.main import app
 from app.modules.billing import service as billing
 from app.modules.credit import service as credit
 from app.modules.inventory import service as inventory
@@ -233,3 +235,75 @@ def test_supplier_payment_allocation_and_customer_credit_policy(shop_db):
     db.commit()
     assert allocated["unallocated_amount"] == Decimal("0.00")
     assert payments.supplier_outstanding(db, supplier_id)["outstanding"] == Decimal("0.00")
+
+
+def test_voice_turn_retry_replays_the_same_customer_request(shop_db):
+    db, product_id, _, _, _ = shop_db
+
+    def test_db():
+        yield db
+
+    previous = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = test_db
+    try:
+        client = TestClient(app)
+        headers = {"Idempotency-Key": "voice-request-retry"}
+        body = {"text": "Test fastener kettaaru illa"}
+        first = client.post("/api/interpret", headers=headers, json=body)
+        assert first.status_code == 200, first.text
+        replay = client.post("/api/interpret", headers=headers, json=body)
+        assert replay.status_code == 200 and replay.json() == first.json()
+        changed = client.post("/api/interpret", headers=headers, json={"text": "Different voice turn"})
+        assert changed.status_code == 409
+        count = db.execute(text("SELECT count(*) FROM customer_requests WHERE shop_id=:shop AND resolved_product_id=:product"),
+                           {"shop": db.info["shop_id"], "product": product_id}).scalar_one()
+        assert count == 1
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+
+
+def test_stock_and_catalogue_routes_accept_unfiltered_queries(shop_db):
+    db, product_id, _, _, _ = shop_db
+
+    def test_db():
+        yield db
+
+    previous = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = test_db
+    try:
+        client = TestClient(app)
+        products = client.get("/api/catalogue/products", params={"q": "", "status": "active"})
+        movements = client.get("/api/inventory/movements")
+        filtered = client.get("/api/inventory/movements", params={"product_id": str(product_id)})
+        assert products.status_code == 200, products.text
+        assert movements.status_code == 200, movements.text
+        assert filtered.status_code == 200 and all(
+            str(row["item_id"]) == str(product_id) for row in filtered.json())
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)
+
+
+def test_frontend_read_routes_are_wired_to_postgresql_api(shop_db):
+    db, _, _, _, _ = shop_db
+
+    def test_db():
+        yield db
+
+    previous = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = test_db
+    try:
+        client = TestClient(app)
+        paths = [
+            "/api/health", "/api/settings", "/api/catalogue/categories", "/api/catalogue/products",
+            "/api/items", "/api/inventory", "/api/inventory/attention", "/api/inventory/movements",
+            "/api/customers", "/api/suppliers", "/api/requests", "/api/bills", "/api/purchases",
+            "/api/briefing", "/api/insights", "/api/payments", "/api/data/exports/products?format=csv",
+        ]
+        failures = {path: (response.status_code, response.text) for path in paths
+                    if (response := client.get(path)).status_code != 200}
+        assert not failures, failures
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)

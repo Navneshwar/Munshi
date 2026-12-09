@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import uuid
+from contextlib import nullcontext
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
@@ -64,12 +65,13 @@ def _view(db: Session, shop, bill_id: uuid.UUID) -> dict:
             "lines": [dict(line) for line in lines]}
 
 
-def create_bill_draft(db: Session, *, customer_id: uuid.UUID | None, lines: list[dict], idempotency_key: str) -> dict:
+def create_bill_draft(db: Session, *, customer_id: uuid.UUID | None, lines: list[dict], idempotency_key: str,
+                      transactional: bool = True) -> dict:
     if not lines:
         raise ValueError("at least one bill line is required")
     shop = _shop_id(db)
     request = {"customer_id": customer_id, "lines": lines}
-    with db.begin():
+    with (db.begin() if transactional else nullcontext()):
         replay = _claim(db, shop, idempotency_key, "billing.create_draft", request)
         if replay:
             return _view(db, shop, replay)
@@ -122,10 +124,10 @@ def create_bill_draft(db: Session, *, customer_id: uuid.UUID | None, lines: list
     return _view(db, shop, bill_id)
 
 
-def complete_bill(db: Session, bill_id: uuid.UUID, idempotency_key: str) -> dict:
+def complete_bill(db: Session, bill_id: uuid.UUID, idempotency_key: str, *, transactional: bool = True) -> dict:
     shop = _shop_id(db)
     payload = {"bill_id": bill_id}
-    with db.begin():
+    with (db.begin() if transactional else nullcontext()):
         replay = _claim(db, shop, idempotency_key, "billing.complete", payload)
         if replay:
             return _view(db, shop, replay)

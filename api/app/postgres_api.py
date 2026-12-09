@@ -9,18 +9,21 @@ import hashlib
 import csv
 import io
 import json
+import os
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
 from pydantic import AliasChoices, BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .db import DEFAULT_SHOP_ID, get_db
+from .modules.billing import service as billing_service
 from .modules.inventory import service as inventory_service
 
 router = APIRouter()
@@ -230,8 +233,21 @@ class CancelBody(BaseModel):
 @router.get("/health")
 def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
+    from . import parser_llm
+
+    stt_provider = os.environ.get("VOICE_STT_PROVIDER", "groq").strip().lower()
+    stt_keys = {"groq": "GROQ_API_KEY", "sarvam": "SARVAM_API_KEY",
+                "openai": "OPENAI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}
     return {"ok": True, "database": "postgresql", "shop_id": str(_shop(db)),
-            "keys": {"openai": False, "groq": False, "local_ai": False, "google_tts": False}}
+            "keys": {"openai": bool(os.environ.get("OPENAI_API_KEY")),
+                     "groq": bool(os.environ.get("GROQ_API_KEY")),
+                     "gemini": bool(os.environ.get("GEMINI_API_KEY")),
+                     "elevenlabs": bool(os.environ.get("ELEVENLABS_API_KEY")),
+                     "sarvam": bool(os.environ.get("SARVAM_API_KEY")),
+                     "krisp": bool(os.environ.get("KRISP_API_KEY")),
+                     "voice_stt_provider": stt_provider,
+                     "voice_stt_ready": bool(os.environ.get(stt_keys.get(stt_provider, ""))),
+                     "local_ai": parser_llm.local_model_ready(), "google_tts": False}}
 
 
 def _session_id(db: Session) -> uuid.UUID:
@@ -337,9 +353,9 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         parsed = parser_llm.parse(text_input, pending is not None, names, suppliers) or parsed
     intent = parsed["intent"]
     if intent == "yes" and pending:
-        return _confirm_proposal(db, pending["id"], str(uuid.uuid4()))
+        return _confirm_proposal(db, pending["id"], str(uuid.uuid4()), commit=False)
     if intent == "no" and pending:
-        return _cancel_proposal(db, pending["id"])
+        return _cancel_proposal(db, pending["id"], commit=False)
     if intent == "briefing":
         return {"intent": intent, **get_briefing(db)}
     if intent == "send_order":
@@ -364,7 +380,6 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         if not row:
             return {"intent": intent, "reply_ta": "Maraka edhuvum illa.", "reply_en": "Nothing recent to forget."}
         _audit(db, "customer_request.cancelled", "customer_request", row["id"], "Forgot recent request")
-        db.commit()
         return {"intent": intent, "reply_ta": "Seri, note-a maranthutten.", "reply_en": "OK, removed the recent request."}
     if intent in ("ask_stock", "shortage", "move", "sale", "refused"):
         if intent == "move" and (not parsed.get("qty") or not parsed.get("from") or not parsed.get("to")):
@@ -390,7 +405,6 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                  shop=_shop(db), customer=customer["id"] if customer else None, name=product["name"], product=product["id"],
                  qty=Decimal(str(parsed["qty"])) if parsed.get("qty") is not None else None, unit=product["base_unit"])
             _audit(db, "customer_request.created", "customer_request", request_row["id"], "Recorded turned-away customer demand", after=request_row)
-            db.commit()
             return {**replies.refused_saved(customer["name"] if customer else None, product["name"]),
                     "ok": True, "saved_request_id": request_row["id"]}
         loc = _locations(db)
@@ -418,7 +432,6 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
             prop = _save_proposal(db, "stock_transfer", "product", product["id"],
                 {"type": "move", "product_id": str(product["id"]), "quantity": qty,
                  "from": parsed["from"], "to": parsed["to"]})
-            db.commit()
             return {**replies.move_readback(qty, product["base_unit"], product["name"], parsed["to"]),
                     "intent": intent, "confirmation_required": True,
                     "proposal": {"id": prop["id"], "type": "move", "item_id": product["id"],
@@ -429,11 +442,11 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                 return replies.did_not_hear()
             customer = _one(db, "SELECT id FROM customers WHERE shop_id=:shop AND status='active' AND lower(name)=lower(:name) LIMIT 1",
                 shop=_shop(db), name=parsed.get("customer") or "") if parsed.get("customer") else None
-            draft = create_bill(BillIn(idempotency_key=str(uuid.uuid4()), customer_id=customer["id"] if customer else None,
-                lines=[BillLineIn(product_id=product["id"], quantity=Decimal(parsed["qty"]))]), db)
+            draft = _create_bill(BillIn(idempotency_key=str(uuid.uuid4()), customer_id=customer["id"] if customer else None,
+                lines=[BillLineIn(product_id=product["id"], quantity=Decimal(parsed["qty"]))]), db,
+                transactional=False)
             prop = _save_proposal(db, "sale", "sales_bill", draft["id"],
                                   {"type": "bill", "bill_id": str(draft["id"]), "product_id": str(product["id"]), "quantity": parsed["qty"]})
-            db.commit()
             return {"intent": "sale", "confirmation_required": True,
                 "reply_ta": f"{parsed['qty']} {product['base_unit']} {product['name']} bill confirm pannattuma?",
                 "reply_en": f"Confirm the bill for {parsed['qty']} {product['base_unit']} {product['name']}?",
@@ -446,7 +459,6 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         entity_type = "product" if intent == "add_item" else "customer" if intent == "add_customer" else "supplier"
         payload = {"type": intent, "name": name, "phone": parsed.get("phone") or parsed.get("whatsapp")}
         prop = _save_proposal(db, intent, entity_type, uuid.uuid4(), payload)
-        db.commit()
         return {"intent": intent, "confirmation_required": True,
                 "reply_ta": f"{name}-a add pannattuma? Sariya?", "reply_en": f"Add {name}? Please confirm.",
                 "proposal": {"id": prop["id"], "type": "add_item" if entity_type == "product" else "add_contact",
@@ -458,25 +470,55 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
 
 
 @router.post("/interpret")
-def interpret(body: InterpretBody, db: Session = Depends(get_db)):
+def interpret(body: InterpretBody, idempotency_key: str | None = Header(default=None, min_length=1, max_length=200),
+              db: Session = Depends(get_db)):
+    key = idempotency_key.strip() if idempotency_key else None
+    request_data = {"text": body.text.strip(), "item_id": str(body.item_id) if body.item_id else None,
+                    "alternatives": [value.strip() for value in body.alternatives if value.strip()]}
+    request_hash = hashlib.sha256(json.dumps(request_data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    turn_id = key or str(uuid.uuid4())
+    if key:
+        inserted = _one(db, """INSERT INTO idempotency_records(shop_id,idempotency_key,operation_type,request_hash,status)
+            VALUES(:shop,:key,'voice.interpret',:hash,'processing')
+            ON CONFLICT(shop_id,idempotency_key) DO NOTHING RETURNING id""",
+            shop=_shop(db), key=key, hash=request_hash)
+        if not inserted:
+            prior = _one(db, """SELECT operation_type,request_hash,status FROM idempotency_records
+                WHERE shop_id=:shop AND idempotency_key=:key FOR UPDATE""", shop=_shop(db), key=key)
+            if prior["operation_type"] != "voice.interpret" or prior["request_hash"] != request_hash:
+                raise HTTPException(409, "Idempotency key was already used for another voice request.")
+            if prior["status"] != "completed":
+                raise HTTPException(409, "This voice request is still processing. Retry with the same key.")
+            replay = _one(db, """SELECT extracted_slots->'response' AS response FROM conversation_turns
+                WHERE shop_id=:shop AND direction='outbound' AND extracted_slots->>'voice_turn_id'=:key
+                ORDER BY created_at DESC LIMIT 1""", shop=_shop(db), key=key)
+            if replay and replay["response"]:
+                return replay["response"]
+            raise HTTPException(409, "The saved voice response is unavailable. Start a new message.")
     session_id = _session_id(db)
-    _turn(db, session_id, "inbound", body.text)
+    _turn(db, session_id, "inbound", body.text, slots={"voice_turn_id": turn_id, "request": request_data})
     try:
         result = _voice_reply(db, body, session_id)
     except Exception:
         db.rollback()
         raise
     slots = result.pop("_clarification_slots", None)
+    response = {"heard": body.text, **result}
     _turn(db, session_id, "outbound", result.get("reply_en", ""), result.get("intent"),
-          "clarification" if slots else "confirmation" if result.get("confirmation_required") else "answered", slots or result)
+          "clarification" if slots else "confirmation" if result.get("confirmation_required") else "answered",
+          {"voice_turn_id": turn_id, "response": jsonable_encoder(response), "extracted": slots or result})
     if not slots and not result.get("confirmation_required"):
         db.execute(text("UPDATE conversation_sessions SET ended_at=now() WHERE shop_id=:shop AND id=:id"),
                    {"shop": _shop(db), "id": session_id})
+    if key:
+        db.execute(text("""UPDATE idempotency_records SET status='completed',result_ref=:result
+            WHERE shop_id=:shop AND idempotency_key=:key"""),
+            {"result": str(session_id), "shop": _shop(db), "key": key})
     db.commit()
-    return {"heard": body.text, **result}
+    return response
 
 
-def _cancel_proposal(db: Session, proposal_id: uuid.UUID):
+def _cancel_proposal(db: Session, proposal_id: uuid.UUID, *, commit: bool = True):
     row = _one(db, "SELECT * FROM approval_proposals WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=_shop(db), id=proposal_id)
     if not row:
         raise HTTPException(404, "proposal not found")
@@ -488,7 +530,8 @@ def _cancel_proposal(db: Session, proposal_id: uuid.UUID):
             db.execute(text("UPDATE sales_bills SET bill_status='cancelled' WHERE shop_id=:shop AND id=:id AND bill_status='draft'"),
                        {"shop": _shop(db), "id": payload["bill_id"]})
         _audit(db, "approval.cancelled", "approval_proposal", proposal_id, "Cancelled pending proposal")
-        db.commit()
+        if commit:
+            db.commit()
     return {"ok": True, "reply_ta": "Seri, vittudren.", "reply_en": "OK, cancelled."}
 
 
@@ -497,7 +540,7 @@ def cancel(body: CancelBody, db: Session = Depends(get_db)):
     return _cancel_proposal(db, body.proposal_id)
 
 
-def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str):
+def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str, *, commit: bool = True):
     shop = _shop(db)
     record = _one(db, "SELECT * FROM idempotency_records WHERE shop_id=:shop AND idempotency_key=:key FOR UPDATE",
                   shop=shop, key=idempotency_key)
@@ -519,7 +562,9 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str)
             {"shop": shop, "key": idempotency_key, "hash": row["payload_hash"], "ref": str(proposal_id)})
     payload = row["payload_json"]
     if payload.get("type") == "bill":
-        bill_result = _complete_bill_tx(db, uuid.UUID(payload["bill_id"]))
+        bill_id = uuid.UUID(payload["bill_id"])
+        billing_service.complete_bill(db, bill_id, f"voice-bill:{proposal_id}", transactional=False)
+        bill_result = _sales_bill(db, bill_id)
         result = {"ok": True, "intent": "sale", "bill": bill_result,
                   "reply_ta": f"Bill mudinjiduchu. Total ₹{bill_result['total_inr']}.",
                   "reply_en": f"Bill completed. Total ₹{bill_result['total_inr']}."}
@@ -528,34 +573,12 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str)
         product_id = uuid.UUID(payload["product_id"])
         src, dst = loc[payload["from"]], loc[payload["to"]]
         quantity = Decimal(str(payload["quantity"]))
-        balance = _one(db, "SELECT quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:product AND location_id=:location FOR UPDATE",
-                       shop=shop, product=product_id, location=src)
-        if not balance or balance["quantity"] < quantity:
-            raise HTTPException(409, "stock changed; there is not enough at the source location")
-        db.execute(text("UPDATE inventory_balances SET quantity=quantity-:qty,updated_at=now() WHERE shop_id=:shop AND product_id=:product AND location_id=:src"),
-                   {"qty": quantity, "shop": shop, "product": product_id, "src": src})
-        db.execute(text("""INSERT INTO inventory_balances(shop_id,product_id,location_id,quantity) VALUES(:shop,:product,:dst,:qty)
-            ON CONFLICT(shop_id,product_id,location_id) DO UPDATE SET quantity=inventory_balances.quantity+EXCLUDED.quantity,updated_at=now()"""),
-                   {"shop": shop, "product": product_id, "dst": dst, "qty": quantity})
         product = _one(db, "SELECT base_unit,name FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=product_id)
-        remaining = quantity
-        batches = _all(db, "SELECT * FROM stock_batches WHERE shop_id=:shop AND product_id=:product AND location_id=:src AND remaining_quantity>0 ORDER BY received_at,id FOR UPDATE",
-                       shop=shop, product=product_id, src=src)
-        for batch in batches:
-            moved = min(remaining, batch["remaining_quantity"])
-            if moved <= 0: continue
-            db.execute(text("UPDATE stock_batches SET remaining_quantity=remaining_quantity-:qty WHERE shop_id=:shop AND id=:id"),
-                       {"qty": moved, "shop": shop, "id": batch["id"]})
-            db.execute(text("""INSERT INTO stock_batches(shop_id,product_id,supplier_id,received_quantity,remaining_quantity,
-                unit,unit_cost_snapshot,location_id) VALUES(:shop,:product,:supplier,:qty,:qty,:unit,:cost,:dst)"""),
-                {"shop": shop, "product": product_id, "supplier": batch["supplier_id"], "qty": moved,
-                 "unit": batch["unit"], "cost": batch["unit_cost_snapshot"], "dst": dst})
-            remaining -= moved
-        if remaining > 0:
-            raise HTTPException(409, "stock batches do not reconcile with inventory")
-        db.execute(text("""INSERT INTO stock_movements(shop_id,product_id,from_location_id,to_location_id,movement_type,quantity,unit,source_type)
-            VALUES(:shop,:product,:src,:dst,'transfer',:qty,:unit,'voice')"""),
-            {"shop": shop, "product": product_id, "src": src, "dst": dst, "qty": quantity, "unit": product["base_unit"]})
+        if not product:
+            raise HTTPException(404, "product not found")
+        inventory_service.transfer_stock(db, product_id=product_id, from_location_id=src,
+            to_location_id=dst, quantity=quantity, unit=product["base_unit"], owner_approved=True,
+            idempotency_key=f"voice-transfer:{proposal_id}", transactional=False)
         _audit(db, "inventory.transferred", "product", product_id, "Confirmed voice stock transfer",
                after={"from": payload["from"], "to": payload["to"], "quantity": quantity})
         result = {"ok": True, "reply_ta": "Seri, maathitten.", "reply_en": f"Moved {quantity} {product['base_unit']} {product['name']}."}
@@ -586,7 +609,8 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str)
     db.execute(text("UPDATE idempotency_records SET status='completed' WHERE shop_id=:shop AND idempotency_key=:key"),
                {"shop": shop, "key": idempotency_key})
     _audit(db, "approval.committed", "approval_proposal", proposal_id, "Confirmed proposal", after=result)
-    db.commit()
+    if commit:
+        db.commit()
     return result
 
 
@@ -875,7 +899,7 @@ def catalogue_products(q: str = "", category_id: uuid.UUID | None = None,
     if status not in ("active", "inactive", "archived", "all"):
         raise HTTPException(422, "invalid product status filter")
     return _all(db, """SELECT * FROM products WHERE shop_id=:shop
-        AND (:status='all' OR status=:status) AND (:category IS NULL OR category_id=:category)
+        AND (:status='all' OR status=:status) AND (CAST(:category AS uuid) IS NULL OR category_id=:category)
         AND (:q='' OR name ILIKE :pattern OR product_code ILIKE :pattern) ORDER BY name""",
         shop=_shop(db), status=status, category=category_id, q=q.strip(), pattern=f"%{q.strip()}%")
 
@@ -1267,7 +1291,7 @@ def inventory_movements(product_id: uuid.UUID | None = None, item_id: uuid.UUID 
         FROM stock_movements m JOIN products p ON p.shop_id=m.shop_id AND p.id=m.product_id
         LEFT JOIN stock_locations src ON src.shop_id=m.shop_id AND src.id=m.from_location_id
         LEFT JOIN stock_locations dst ON dst.shop_id=m.shop_id AND dst.id=m.to_location_id
-        WHERE m.shop_id=:shop AND (:product IS NULL OR m.product_id=:product)
+        WHERE m.shop_id=:shop AND (CAST(:product AS uuid) IS NULL OR m.product_id=:product)
         ORDER BY m.created_at DESC,m.id DESC LIMIT :limit""", shop=_shop(db), product=selected, limit=limit)
     return [{"id": r["id"], "item_id": r["product_id"], "item": r["product_name"],
              "from": r["source_location"].lower() if r["source_location"] else None,
@@ -1301,12 +1325,13 @@ def transfer_stock(body: TransferBody, db: Session = Depends(get_db)):
 
 
 @router.post("/inventory/receive")
-def receive_stock(product_id: uuid.UUID, quantity: Decimal = Query(gt=0), location: str = "godown", db: Session = Depends(get_db)):
-    return _receive_stock(product_id, quantity, location, db)
+def receive_stock(product_id: uuid.UUID, quantity: Decimal = Query(gt=0), location: str = "godown",
+                  idempotency_key: str | None = None, db: Session = Depends(get_db)):
+    return _receive_stock(product_id, quantity, location, db, idempotency_key=idempotency_key)
 
 
 def _receive_stock(product_id: uuid.UUID, quantity: Decimal, location: str, db: Session,
-                   commit: bool = True):
+                   commit: bool = True, idempotency_key: str | None = None):
     if location not in ("showcase", "godown"):
         raise HTTPException(422, "location must be showcase or godown")
     loc = _locations(db)[location]
@@ -1317,18 +1342,11 @@ def _receive_stock(product_id: uuid.UUID, quantity: Decimal, location: str, db: 
     locs = _locations(db)
     previous = _one(db, "SELECT COALESCE(sum(quantity),0) AS quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:id",
                     shop=shop, id=product_id)["quantity"]
-    db.execute(text("""INSERT INTO inventory_balances(shop_id,product_id,location_id,quantity)
-        VALUES(:shop,:product,:location,:quantity) ON CONFLICT(shop_id,product_id,location_id)
-        DO UPDATE SET quantity=inventory_balances.quantity+EXCLUDED.quantity,updated_at=now()"""),
-        {"shop": shop, "product": product_id, "location": loc, "quantity": quantity})
-    db.execute(text("""INSERT INTO stock_batches(shop_id,product_id,received_quantity,remaining_quantity,unit,location_id)
-        SELECT :shop,:product,:quantity,:quantity,base_unit,:location FROM products WHERE shop_id=:shop AND id=:product"""),
-        {"shop": shop, "product": product_id, "quantity": quantity, "location": loc})
-    db.execute(text("""INSERT INTO stock_movements(shop_id,product_id,to_location_id,movement_type,quantity,unit,source_type)
-        SELECT :shop,:product,:location,'receipt',:quantity,base_unit,'manual' FROM products WHERE shop_id=:shop AND id=:product"""),
-        {"shop": shop, "product": product_id, "location": loc, "quantity": quantity})
+    receipt = inventory_service.receive_stock(db, product_id=product_id, location_id=loc,
+        quantity=quantity, unit=product["base_unit"], idempotency_key=idempotency_key or str(uuid.uuid4()),
+        transactional=False)
     callback_ids = []
-    if previous == 0:
+    if not receipt.get("replayed") and previous == 0:
         requests_to_notify = _all(db, """SELECT r.id,r.customer_id,r.requested_product_text,r.quantity,r.unit,r.status,
             r.requested_at,r.fulfilled_at,r.notes,c.name AS customer_name,c.phone AS customer_phone
             FROM customer_requests r LEFT JOIN customers c ON c.shop_id=r.shop_id AND c.id=r.customer_id
@@ -1340,7 +1358,8 @@ def _receive_stock(product_id: uuid.UUID, quantity: Decimal, location: str, db: 
             _audit(db, "customer_request.available", "customer_request", req["id"], "Requested item received",
                    before={"status": "waiting"}, after={"status": "available"})
             callback_ids.append(req["id"])
-    _audit(db, "inventory.received", "product", product_id, f"Received stock into {location}", after={"quantity": quantity})
+    if not receipt.get("replayed"):
+        _audit(db, "inventory.received", "product", product_id, f"Received stock into {location}", after={"quantity": quantity})
     if commit:
         db.commit()
     callbacks = [{**request_detail(request_id, db),
@@ -1361,11 +1380,13 @@ class ReceiveBody(BaseModel):
     product_id: uuid.UUID = Field(validation_alias=AliasChoices("product_id", "item_id"))
     quantity: Decimal = Field(gt=0, validation_alias=AliasChoices("quantity", "qty"))
     location: str = "godown"
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 @router.post("/receive")
 def legacy_receive(body: ReceiveBody, db: Session = Depends(get_db)):
-    result = receive_stock(body.product_id, body.quantity, body.location, db)
+    result = _receive_stock(body.product_id, body.quantity, body.location, db,
+                            idempotency_key=body.idempotency_key)
     balances = result["balances"]
     return {"item_id": body.product_id, "balances": {**balances, "total": balances["showcase"]+balances["godown"]},
             "callbacks": result["callbacks"]}
@@ -1373,51 +1394,16 @@ def legacy_receive(body: ReceiveBody, db: Session = Depends(get_db)):
 
 @router.post("/bills")
 def create_bill(body: BillIn, db: Session = Depends(get_db)):
-    shop = _shop(db)
-    request_payload = body.model_dump(mode="json")
-    request_hash = hashlib.sha256(json.dumps(request_payload, sort_keys=True).encode()).hexdigest()
-    existing = _one(db, "SELECT * FROM idempotency_records WHERE shop_id=:shop AND idempotency_key=:key FOR UPDATE",
-                    shop=shop, key=body.idempotency_key)
-    if existing:
-        if existing["request_hash"] != request_hash:
-            raise HTTPException(409, "idempotency key was used for a different request")
-        if existing["result_ref"]:
-            result = _sales_bill(db, uuid.UUID(existing["result_ref"]))
-            db.commit()
-            return result
-    else:
-        db.execute(text("INSERT INTO idempotency_records(shop_id,idempotency_key,operation_type,request_hash,status) VALUES(:shop,:key,'sale_bill',:hash,'processing')"),
-                   {"shop": shop, "key": body.idempotency_key, "hash": request_hash})
-    locations = _locations(db)
-    lines = []
-    subtotal = Decimal("0.00")
-    for line in body.lines:
-        product = _one(db, "SELECT * FROM products WHERE shop_id=:shop AND id=:id AND status='active' FOR UPDATE",
-                       shop=shop, id=line.product_id)
-        if not product:
-            raise HTTPException(404, f"product {line.product_id} not found")
-        price = product["current_selling_price"]
-        if price is None:
-            raise HTTPException(422, f"selling price is not set for {product['name']}")
-        amount = (price * line.quantity).quantize(Decimal("0.01"))
-        subtotal += amount
-        lines.append((product, line, amount, price))
-    if body.customer_id and not _one(db, "SELECT id FROM customers WHERE shop_id=:shop AND id=:id", shop=shop, id=body.customer_id):
-        raise HTTPException(404, "customer not found")
-    bill = _one(db, """INSERT INTO sales_bills(shop_id,customer_id,bill_number,subtotal,grand_total,bill_status)
-        VALUES(:shop,:customer,:number,:total,:total,'draft') RETURNING *""",
-        shop=shop, customer=body.customer_id, number=f"M-{uuid.uuid4().hex[:12].upper()}", total=subtotal)
-    for product, line, amount, price in lines:
-        _one(db, """INSERT INTO sales_bill_lines(shop_id,sales_bill_id,product_id,product_name_snapshot,
-            product_code_snapshot,quantity,unit,selling_price_snapshot,line_total)
-            VALUES(:shop,:bill,:product,:name,:code,:quantity,:unit,:price,:amount) RETURNING id""",
-            shop=shop, bill=bill["id"], product=product["id"], name=_product_label(product), code=product["product_code"],
-            quantity=line.quantity, unit=product["base_unit"], price=price, amount=amount)
-    db.execute(text("UPDATE idempotency_records SET status='completed',result_ref=:ref WHERE shop_id=:shop AND idempotency_key=:key"),
-               {"ref": str(bill["id"]), "shop": shop, "key": body.idempotency_key})
-    _audit(db, "sales_bill.drafted", "sales_bill", bill["id"], "Created sales bill draft", after=bill)
-    db.commit()
-    return _sales_bill(db, bill["id"])
+    return _create_bill(body, db)
+
+
+def _create_bill(body: BillIn, db: Session, *, transactional: bool = True):
+    saved = billing_service.create_bill_draft(
+        db, customer_id=body.customer_id,
+        lines=[{"product_id": line.product_id, "quantity": line.quantity} for line in body.lines],
+        idempotency_key=body.idempotency_key, transactional=transactional,
+    )
+    return _sales_bill(db, saved["id"])
 
 
 @router.get("/bills")
@@ -1453,45 +1439,13 @@ def _sales_bill(db: Session, bill_id: uuid.UUID) -> dict:
 
 @router.post("/bills/{bill_id}/complete")
 def complete_sales_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
-    result = _complete_bill_tx(db, bill_id)
-    db.commit()
-    return result
+    billing_service.complete_bill(db, bill_id, f"api-bill-complete:{bill_id}")
+    return _sales_bill(db, bill_id)
 
 
-def _complete_bill_tx(db: Session, bill_id: uuid.UUID) -> dict:
-    shop = _shop(db)
-    bill = _one(db, "SELECT * FROM sales_bills WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=bill_id)
-    if not bill:
-        raise HTTPException(404, "bill not found")
-    if bill["bill_status"] == "posted":
-        return _sales_bill(db, bill_id)
-    if bill["bill_status"] != "draft":
-        raise HTTPException(409, "only a draft bill can be completed")
-    showcase = _locations(db)["showcase"]
-    lines = _all(db, "SELECT * FROM sales_bill_lines WHERE shop_id=:shop AND sales_bill_id=:bill ORDER BY id FOR UPDATE",
-                 shop=shop, bill=bill_id)
-    # Validate every line before changing stock so the bill and all deductions are atomic.
-    requested_by_product: dict[uuid.UUID, Decimal] = {}
-    for line in lines:
-        requested_by_product[line["product_id"]] = requested_by_product.get(line["product_id"], Decimal(0)) + line["quantity"]
-    for product_id, requested in requested_by_product.items():
-        balance = _one(db, "SELECT quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:product AND location_id=:location FOR UPDATE",
-                       shop=shop, product=product_id, location=showcase)
-        available = balance["quantity"] if balance else Decimal(0)
-        if available < requested:
-            product = _one(db, "SELECT name FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=product_id)
-            raise HTTPException(409, f"insufficient showcase stock for {product['name']}")
-    for line in lines:
-        db.execute(text("UPDATE inventory_balances SET quantity=quantity-:qty,updated_at=now() WHERE shop_id=:shop AND product_id=:product AND location_id=:location"),
-                   {"qty": line["quantity"], "shop": shop, "product": line["product_id"], "location": showcase})
-        db.execute(text("""INSERT INTO stock_movements(shop_id,product_id,from_location_id,movement_type,quantity,unit,source_type,source_id)
-            VALUES(:shop,:product,:location,'sale',:qty,:unit,'sales_bill',:bill)"""),
-            {"shop": shop, "product": line["product_id"], "location": showcase, "qty": line["quantity"],
-             "unit": line["unit"], "bill": bill_id})
-        _allocate_batches(db, shop, line["product_id"], showcase, line["id"], line["quantity"])
-    db.execute(text("UPDATE sales_bills SET bill_status='posted' WHERE shop_id=:shop AND id=:id"), {"shop": shop, "id": bill_id})
-    _audit(db, "sales_bill.posted", "sales_bill", bill_id, "Posted sales bill and deducted showcase stock",
-           before=bill, after={**bill, "bill_status": "posted"})
+@router.post("/bills/{bill_id}/cancel")
+def cancel_sales_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
+    billing_service.cancel_draft(db, bill_id)
     return _sales_bill(db, bill_id)
 
 
@@ -1978,25 +1932,3 @@ def export_data(module: str, format: str = Query(default="csv", pattern="^(csv|x
     _audit(db, "export.completed", "export_job", export["id"], f"Exported {module} as {format}", after={"rows": len(rows)})
     db.commit()
     return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{module}.{extension}"'})
-
-
-def _allocate_batches(db: Session, shop: uuid.UUID, product: uuid.UUID, location: uuid.UUID,
-                      bill_line: uuid.UUID, quantity: Decimal) -> None:
-    remaining = quantity
-    batches = _all(db, """SELECT id,remaining_quantity,unit_cost_snapshot FROM stock_batches
-        WHERE shop_id=:shop AND product_id=:product AND location_id=:location AND status='active'
-        AND remaining_quantity>0 ORDER BY received_at,id FOR UPDATE""", shop=shop, product=product, location=location)
-    for batch in batches:
-        take = min(remaining, batch["remaining_quantity"])
-        if take <= 0:
-            continue
-        db.execute(text("UPDATE stock_batches SET remaining_quantity=remaining_quantity-:qty WHERE shop_id=:shop AND id=:id"),
-                   {"qty": take, "shop": shop, "id": batch["id"]})
-        db.execute(text("INSERT INTO stock_batch_allocations(shop_id,batch_id,sales_bill_line_id,quantity,unit_cost_snapshot) VALUES(:shop,:batch,:line,:qty,:cost)"),
-                   {"shop": shop, "batch": batch["id"], "line": bill_line, "qty": take,
-                    "cost": batch["unit_cost_snapshot"]})
-        remaining -= take
-        if remaining <= 0:
-            return
-    if remaining > 0:
-        raise HTTPException(409, "showcase quantity has no matching stock batch; reconcile inventory first")

@@ -7,7 +7,7 @@ because the regular conftest selects the SQLite prototype for unit tests.
 from __future__ import annotations
 
 import os
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi.testclient import TestClient
 
@@ -33,12 +33,21 @@ def main() -> None:
 
     supplier = expect(client.post("/api/suppliers", json={"name": "Smoke Supplier", "phone": "919700000000"}), 201)
     customer = expect(client.post("/api/customers", json={"name": "Smoke Customer", "phone": "919800000000"}), 201)
+    category = expect(client.post("/api/catalogue/categories", json={"name": "Smoke Hardware"}), 201)
+    catalogue_product = expect(client.post("/api/catalogue/products", json={
+        "name": "Smoke Catalogue Bolt", "base_unit": "pcs", "category_id": category["id"],
+        "current_selling_price": 3.25, "aliases": ["smoke bolt"],
+    }), 201)
+    assert catalogue_product["category_id"] == category["id"]
+    expect(client.post(f"/api/catalogue/products/{catalogue_product['id']}/price", json={"price": 3.5}))
+    assert len(expect(client.get(f"/api/catalogue/products/{catalogue_product['id']}/price-history"))) == 2
+    assert expect(client.get("/api/catalogue/products/resolve?q=smoke%20bolt"))["status"] == "matched"
     product = expect(client.post("/api/items", json={
         "name": "Smoke PVC Pipe", "size": "3/4 inch", "unit": "length", "price_inr": 10,
         "reorder_level": 2, "supplier_id": supplier["id"], "aliases": ["smoke pipe"], "godown": 3,
     }), 201)
     assert product["size"] == "0.75 inch" and product["supplier_id"] == supplier["id"]
-    stock = expect(client.get("/api/inventory"))[0]
+    stock = next(row for row in expect(client.get("/api/inventory")) if row["id"] == product["id"])
     assert stock["size"] == "0.75 inch" and stock["price_inr"] == 10 and stock["supplier"] == "Smoke Supplier"
     expect(client.post("/api/receive", json={"item_id": product["id"], "qty": 4, "location": "showcase"}))
 
@@ -52,9 +61,13 @@ def main() -> None:
         "customer_id": customer["id"], "item_id": empty["id"], "count": 3,
     }), 201)
     assert waiting["value_inr"] == 15
-    receipt = expect(client.post("/api/receive", json={"item_id": empty["id"], "qty": 1, "location": "godown"}))
+    receipt = expect(client.post("/api/receive", json={"item_id": empty["id"], "qty": 1, "location": "godown",
+        "idempotency_key": "smoke-empty-item-receipt"}))
     assert receipt["callbacks"][0]["id"] == waiting["id"]
     assert receipt["callbacks"][0]["status"] == "arrived"
+    repeated_receipt = expect(client.post("/api/receive", json={"item_id": empty["id"], "qty": 1, "location": "godown",
+        "idempotency_key": "smoke-empty-item-receipt"}))
+    assert repeated_receipt["balances"]["godown"] == 1 and not repeated_receipt["callbacks"]
 
     # Drafts reserve nothing; completion consumes Showcase only and is safe to retry.
     draft = expect(client.post("/api/bills", json={"idempotency_key": "smoke-bill", "customer_id": customer["id"],
@@ -66,6 +79,28 @@ def main() -> None:
     expect(client.post(f"/api/bills/{draft['id']}/complete"))
     after = next(item for item in expect(client.get("/api/inventory")) if item["id"] == product["id"])
     assert after["showcase"] == 2 and after["godown"] == 3
+    assert expect(client.get(f"/api/credit/customers/{customer['id']}"))["outstanding"] == 20
+    policy = expect(client.put(f"/api/credit/customers/{customer['id']}/policy",
+        headers={"Idempotency-Key": "smoke-credit-policy"}, json={
+            "policy_type": "monthly", "limit_amount": 500, "period_timezone": "Asia/Kolkata",
+            "owner_approved": True,
+        }))
+    assert policy["policy_type"] == "monthly"
+    customer_payment = expect(client.post("/api/payments", headers={"Idempotency-Key": "smoke-customer-payment"}, json={
+        "counterparty_type": "customer", "customer_id": customer["id"], "direction": "in",
+        "amount": 20, "method": "cash", "paid_at": datetime.now(timezone.utc).isoformat(),
+        "owner_approved": True,
+    }))
+    expect(client.post(f"/api/payments/{customer_payment['id']}/allocations",
+        headers={"Idempotency-Key": "smoke-customer-payment-allocation"}, json={
+            "allocations": [{"bill_id": draft["id"], "amount": 20}], "owner_approved": True,
+        }))
+    assert expect(client.get(f"/api/payments/customers/{customer['id']}/outstanding"))["outstanding"] == 0
+    assert expect(client.get(f"/api/bills/{draft['id']}"))["payment_status"] == "paid"
+    abandoned_draft = expect(client.post("/api/bills", json={"idempotency_key": "smoke-cancel-draft",
+        "lines": [{"item_id": product["id"], "qty": 1}]}))
+    cancelled_draft = expect(client.post(f"/api/bills/{abandoned_draft['id']}/cancel"))
+    assert cancelled_draft["status"] == "cancelled"
     too_large = expect(client.post("/api/bills", json={"idempotency_key": "smoke-insufficient",
         "lines": [{"item_id": product["id"], "qty": 99}]}), 200)
     expect(client.post(f"/api/bills/{too_large['id']}/complete"), 409)
@@ -84,8 +119,12 @@ def main() -> None:
     # Talk uses the same product resolver and confirmation engine as structured actions.
     lookup = expect(client.post("/api/interpret", json={"text": "How many smoke pvc pipe in stock?"}))
     assert lookup["intent"] == "ask_stock" and lookup["item"]["id"] == product["id"]
-    voice_sale = expect(client.post("/api/interpret", json={"text": "Sold 1 smoke pvc pipe"}))
+    voice_headers = {"Idempotency-Key": "smoke-voice-sale-request"}
+    voice_sale = expect(client.post("/api/interpret", headers=voice_headers, json={"text": "Sold 1 smoke pvc pipe"}))
     assert voice_sale["intent"] == "sale" and voice_sale["confirmation_required"] is True
+    replayed_voice_sale = expect(client.post("/api/interpret", headers=voice_headers, json={"text": "Sold 1 smoke pvc pipe"}))
+    assert replayed_voice_sale == voice_sale
+    expect(client.post("/api/interpret", headers=voice_headers, json={"text": "Sold 2 smoke pvc pipe"}), 409)
     voice_confirm = {"proposal_id": voice_sale["proposal"]["id"], "idempotency_key": "smoke-voice-sale"}
     expect(client.post("/api/confirm", json=voice_confirm))
     expect(client.post("/api/confirm", json=voice_confirm))
@@ -99,6 +138,17 @@ def main() -> None:
     expect(client.post(f"/api/purchases/{purchase['id']}/post"))
     received = next(item for item in expect(client.get("/api/inventory")) if item["id"] == purchase_product["id"])
     assert received["godown"] == 5
+    supplier_payment = expect(client.post("/api/payments", headers={"Idempotency-Key": "smoke-supplier-payment"}, json={
+        "counterparty_type": "supplier", "supplier_id": supplier["id"], "direction": "out",
+        "amount": purchase["grand_total"], "method": "bank transfer",
+        "paid_at": datetime.now(timezone.utc).isoformat(), "owner_approved": True,
+    }))
+    expect(client.post(f"/api/payments/{supplier_payment['id']}/allocations",
+        headers={"Idempotency-Key": "smoke-supplier-payment-allocation"}, json={
+            "allocations": [{"bill_id": purchase["id"], "amount": purchase["grand_total"]}],
+            "owner_approved": True,
+        }))
+    assert expect(client.get(f"/api/payments/suppliers/{supplier['id']}/outstanding"))["outstanding"] == 0
 
     # Data summaries use recorded demand and known price, rather than placeholder zeroes.
     expect(client.patch(f"/api/requests/{requested['id']}/status", json={"status": "arrived"}))

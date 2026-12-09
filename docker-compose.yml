@@ -14,6 +14,23 @@ services:
       retries: 20
     volumes:
       - munshi-postgres:/var/lib/postgresql
+  backup:
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: 5432
+      PGDATABASE: ${POSTGRES_DB:-munshi}
+      PGUSER: ${POSTGRES_USER:-munshi}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-munshi-dev-only}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+    volumes:
+      - munshi-backups:/backups
+      - ./ops/backup-postgres.sh:/usr/local/bin/backup-postgres.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/backup-postgres.sh"]
   api:
     build: ./api
     expose:
@@ -63,5 +80,6 @@ services:
 
 volumes:
   munshi-postgres:
+  munshi-backups:
   munshi-data:
   ollama-models:

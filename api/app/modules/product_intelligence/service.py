@@ -37,6 +37,11 @@ def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
         LEFT JOIN suppliers s ON s.shop_id=b.shop_id AND s.id=b.supplier_id
         WHERE b.shop_id=:shop AND b.product_id=:product ORDER BY b.received_at DESC,b.id DESC LIMIT 100"""),
         {"shop": shop, "product": product_id}).mappings().all()
+    investment = db.execute(text("""SELECT
+        COALESCE(sum(remaining_quantity*unit_cost_snapshot) FILTER (WHERE unit_cost_snapshot IS NOT NULL),0) AS known_cost,
+        COALESCE(sum(remaining_quantity) FILTER (WHERE unit_cost_snapshot IS NULL),0) AS unknown_quantity
+        FROM stock_batches WHERE shop_id=:shop AND product_id=:product AND status='active'"""),
+        {"shop": shop, "product": product_id}).mappings().one()
     suppliers = db.execute(text("""SELECT s.id,s.name,sp.supplier_product_name,sp.quoted_price,
         sp.currency_code,sp.moq,sp.lead_time_days,sp.last_verified_at
         FROM supplier_products sp JOIN suppliers s ON s.shop_id=sp.shop_id AND s.id=sp.supplier_id
@@ -78,10 +83,6 @@ def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
 
     stock = sum((Decimal(row["quantity"]) for row in locations), Decimal(0))
     velocity = Decimal(sales["units_sold"]) / Decimal(days)
-    known_investment = sum((Decimal(batch["remaining_quantity"]) * Decimal(batch["unit_cost_snapshot"])
-                            for batch in batches if batch["status"] == "active" and batch["unit_cost_snapshot"] is not None), Decimal(0))
-    unknown_batch_quantity = sum((Decimal(batch["remaining_quantity"]) for batch in batches
-                                  if batch["status"] == "active" and batch["unit_cost_snapshot"] is None), Decimal(0))
     result = dict(product)
     result.update(
         aliases=[dict(row) for row in aliases], price_history=[dict(row) for row in prices],
@@ -93,6 +94,6 @@ def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
                "classification": ("selling" if sales["units_sold"] else
                                   "no_sales_in_stock" if stock > 0 else "no_sales_out_of_stock"),
                "gross_profit_on_known_cost": Decimal(sales["known_cost_revenue"])-Decimal(sales["known_cogs"])},
-        stock_investment={"known_cost_inr": known_investment, "unknown_cost_quantity": unknown_batch_quantity},
+        stock_investment={"known_cost_inr": investment["known_cost"], "unknown_cost_quantity": investment["unknown_quantity"]},
     )
     return result

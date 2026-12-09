@@ -66,3 +66,17 @@ def test_product_information_is_shop_scoped(product_db):
     db.info["shop_id"] = uuid4()
     with pytest.raises(NotFound, match="product not found"):
         product_information(db, product)
+
+
+def test_product_stock_investment_includes_batches_beyond_display_limit(product_db):
+    db, product = product_db
+    location = db.execute(text("SELECT id FROM stock_locations WHERE shop_id=:shop LIMIT 1"),
+                          {"shop": db.info["shop_id"]}).scalar_one()
+    db.execute(text("""INSERT INTO stock_batches(id,shop_id,product_id,received_quantity,remaining_quantity,
+        unit,unit_cost_snapshot,location_id)
+        SELECT gen_random_uuid(),:shop,:product,1,1,'pcs',1,:location FROM generate_series(1,101)"""),
+        {"shop": db.info["shop_id"], "product": product, "location": location})
+
+    info = product_information(db, product)
+    assert len(info["batches"]) == 100
+    assert info["stock_investment"]["known_cost_inr"] == Decimal("117.0000")

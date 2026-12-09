@@ -1,6 +1,8 @@
 services:
   db:
     image: pgvector/pgvector:0.8.7-pg18-trixie
+    ports:
+      - "127.0.0.1:5433:5432"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-munshi}
       POSTGRES_USER: ${POSTGRES_USER:-munshi}

@@ -1,0 +1,235 @@
+"""PostgreSQL-only end-to-end checks; run with tests_postgres instructions in docs."""
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+
+from app.actions import Conflict
+from app.db import SessionLocal
+from app.modules.billing import service as billing
+from app.modules.credit import service as credit
+from app.modules.inventory import service as inventory
+from app.modules.payments import service as payments
+from app.modules.purchasing import service as purchasing
+
+
+@pytest.fixture
+def shop_db():
+    db = SessionLocal()
+    shop_id, product_id, customer_id = uuid4(), uuid4(), uuid4()
+    showcase_id, godown_id = uuid4(), uuid4()
+    with db.begin():
+        db.execute(text("INSERT INTO shops(id,name) VALUES (:id,'Workflow test shop')"), {"id": shop_id})
+        db.execute(text("""INSERT INTO stock_locations(id,shop_id,name,location_type)
+            VALUES (:showcase,:shop,'Showcase','showcase'),(:godown,:shop,'Godown','storage')"""),
+            {"showcase": showcase_id, "godown": godown_id, "shop": shop_id})
+        db.execute(text("""INSERT INTO products(id,shop_id,name,base_unit,current_selling_price)
+            VALUES (:id,:shop,'Test fastener','pcs',1.25)"""), {"id": product_id, "shop": shop_id})
+        db.execute(text("INSERT INTO customers(id,shop_id,name) VALUES (:id,:shop,'Test customer')"),
+                   {"id": customer_id, "shop": shop_id})
+    db.info["shop_id"] = shop_id
+    try:
+        yield db, product_id, customer_id, showcase_id, godown_id
+    finally:
+        db.close()
+
+
+def _receive(db, product_id, location_id, quantity, key):
+    result = inventory.receive_stock(db, product_id=product_id, location_id=location_id,
+        quantity=Decimal(quantity), unit="pcs", idempotency_key=key)
+    db.commit()  # Each service call mirrors a separate HTTP request/session.
+    return result
+
+
+def _bill(db, product_id, customer_id, quantity, key):
+    result = billing.create_bill_draft(db, customer_id=customer_id,
+        lines=[{"product_id": product_id, "quantity": Decimal(quantity)}], idempotency_key=key)
+    db.commit()
+    return result
+
+
+def _complete(db, bill_id, key):
+    result = billing.complete_bill(db, bill_id, key)
+    db.commit()
+    return result
+
+
+def test_receipts_drafts_and_confirmation_keep_showcase_and_godown_separate(shop_db):
+    db, product_id, customer_id, showcase, godown = shop_db
+    _receive(db, product_id, godown, "5", "godown-in")
+    first = _receive(db, product_id, showcase, "4", "showcase-in")
+    replay = _receive(db, product_id, showcase, "4", "showcase-in")
+    assert replay["replayed"] is True
+    assert first["batch_id"] == replay["batch_id"]
+
+    draft = _bill(db, product_id, customer_id, "3", "draft-sale")
+    assert draft["grand_total"] == Decimal("3.75")
+    assert inventory.product_stock(db, product_id)["locations"] == [
+        {"id": godown, "name": "Godown", "quantity": Decimal("5.000")},
+        {"id": showcase, "name": "Showcase", "quantity": Decimal("4.000")},
+    ]
+    db.commit()
+
+    posted = _complete(db, draft["id"], "confirm-sale")
+    assert posted["bill_status"] == "posted"
+    assert posted["payment_status"] == "unpaid"
+    duplicate = _complete(db, draft["id"], "confirm-sale")
+    assert duplicate["id"] == posted["id"]
+    quantities = {row["id"]: row["quantity"] for row in inventory.product_stock(db, product_id)["locations"]}
+    assert quantities == {godown: Decimal("5.000"), showcase: Decimal("1.000")}
+
+
+def test_payment_allocates_across_bills_and_reconciles_customer_outstanding(shop_db):
+    db, product_id, customer_id, showcase, _ = shop_db
+    _receive(db, product_id, showcase, "10", "payment-stock")
+    bill_a = _complete(db, _bill(db, product_id, customer_id, "1", "bill-a")["id"], "post-a")
+    bill_b = _complete(db, _bill(db, product_id, customer_id, "1", "bill-b")["id"], "post-b")
+    payment = payments.record_payment(db, counterparty_type="customer", customer_id=customer_id,
+        supplier_id=None, direction="in", amount=Decimal("2.50"), method="cash",
+        paid_at=datetime.now(timezone.utc), idempotency_key="cash-payment")
+    result = payments.allocate_payment(db, payment["id"], [
+        {"bill_id": bill_a["id"], "amount": Decimal("1.25")},
+        {"bill_id": bill_b["id"], "amount": Decimal("1.25")},
+    ], "allocate-cash")
+    db.commit()
+    assert result["unallocated_amount"] == Decimal("0.00")
+    assert payments.customer_outstanding(db, customer_id)["outstanding"] == Decimal("0.00")
+    assert len(payments.bill_payment_history(db, bill_a["id"])) == 1
+
+
+def test_insufficient_showcase_stock_rolls_back_sale(shop_db):
+    db, product_id, customer_id, showcase, godown = shop_db
+    _receive(db, product_id, showcase, "1", "short-showcase")
+    draft = _bill(db, product_id, customer_id, "2", "short-draft")
+    with pytest.raises(Conflict, match="insufficient Showcase stock"):
+        billing.complete_bill(db, draft["id"], "short-confirm")
+    db.rollback()
+    quantities = {row["name"]: row["quantity"] for row in inventory.product_stock(db, product_id)["locations"]}
+    assert quantities == {"Godown": Decimal("0.000"), "Showcase": Decimal("1.000")}
+    assert billing.get_bill(db, draft["id"])["bill_status"] == "draft"
+    db.rollback()
+
+
+def test_transfer_threshold_idempotency_and_batch_reconciliation(shop_db):
+    db, product_id, _, showcase, godown = shop_db
+    _receive(db, product_id, godown, "4", "transfer-source")
+    inventory.transfer_stock(db, product_id=product_id, from_location_id=godown,
+        to_location_id=showcase, quantity=Decimal("2"), unit="pcs", idempotency_key="move-stock",
+        owner_approved=True)
+    db.commit()
+    replay = inventory.transfer_stock(db, product_id=product_id, from_location_id=godown,
+        to_location_id=showcase, quantity=Decimal("2"), unit="pcs", idempotency_key="move-stock",
+        owner_approved=True)
+    assert replay["replayed"] is True
+    db.commit()
+    inventory.set_reorder_threshold(db, product_id=product_id, minimum_quantity=Decimal("3"),
+        idempotency_key="set-threshold", owner_approved=True)
+    db.commit()
+    rows = {row["id"]: row for row in inventory.list_inventory(db)}
+    assert rows[product_id]["showcase"] == Decimal("2.000")
+    assert rows[product_id]["godown"] == Decimal("2.000")
+    assert rows[product_id]["recommended_action"] == "bring_from_godown"
+    assert all(row["matches"] for row in inventory.reconcile_inventory(db))
+
+
+def test_concurrent_duplicate_bill_confirmation_is_idempotent(shop_db):
+    from concurrent.futures import ThreadPoolExecutor
+
+    db, product_id, customer_id, showcase, _ = shop_db
+    shop_id = db.info["shop_id"]
+    _receive(db, product_id, showcase, "4", "concurrent-stock")
+    bill = _bill(db, product_id, customer_id, "4", "concurrent-draft")
+    db.close()
+
+    def complete():
+        session = SessionLocal()
+        session.info["shop_id"] = shop_id
+        try:
+            result = billing.complete_bill(session, bill["id"], "concurrent-confirm")
+            session.commit()
+            return result["id"]
+        finally:
+            session.close()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(lambda _: complete(), range(2)))
+    assert results == [bill["id"], bill["id"]]
+    verify = SessionLocal()
+    verify.info["shop_id"] = shop_id
+    try:
+        assert inventory.product_stock(verify, product_id)["locations"][0]["quantity"] == Decimal("0.000")
+        movements = inventory.movement_history(verify, product_id=product_id)
+        assert sum((row["quantity"] for row in movements if row["movement_type"] == "sale"), Decimal(0)) == Decimal("4.000")
+    finally:
+        verify.close()
+
+
+def test_payment_cannot_be_allocated_to_another_customers_bill(shop_db):
+    db, product_id, customer_id, showcase, _ = shop_db
+    other_customer = uuid4()
+    db.execute(text("INSERT INTO customers(id,shop_id,name) VALUES (:id,:shop,'Other customer')"),
+               {"id": other_customer, "shop": db.info["shop_id"]})
+    db.commit()
+    _receive(db, product_id, showcase, "4", "mismatch-stock")
+    bill = _complete(db, _bill(db, product_id, other_customer, "1", "other-bill")["id"], "post-other")
+    payment = payments.record_payment(db, counterparty_type="customer", customer_id=customer_id,
+        supplier_id=None, direction="in", amount=Decimal("1.25"), method="cash",
+        paid_at=datetime.now(timezone.utc), idempotency_key="wrong-customer-payment")
+    with pytest.raises(Conflict, match="same counterparty"):
+        payments.allocate_payment(db, payment["id"], [{"bill_id": bill["id"], "amount": Decimal("1.25")}],
+                                  "wrong-customer-allocation")
+
+
+def test_purchase_post_routes_receipt_through_inventory(shop_db):
+    db, product_id, _, _, godown = shop_db
+    supplier_id = uuid4()
+    db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES (:id,:shop,'Test supplier')"),
+               {"id": supplier_id, "shop": db.info["shop_id"]})
+    db.commit()
+    draft = purchasing.create(db, {
+        "supplier_id": supplier_id, "bill_date": datetime.now(timezone.utc).date(),
+        "lines": [{"product_id": product_id, "quantity": Decimal("3"), "unit_cost": Decimal("2.50"), "unit": "pcs"}],
+    })
+    db.commit()
+    posted = purchasing.post(db, draft["id"])
+    assert posted["status"] == "posted"
+    assert posted["lines"][0]["received_quantity"] == Decimal("3.000")
+    quantities = {row["name"]: row["quantity"] for row in inventory.product_stock(db, product_id)["locations"]}
+    assert quantities["Godown"] == Decimal("3.000")
+    assert quantities["Showcase"] == Decimal("0.000")
+    assert inventory.movement_history(db, product_id=product_id)[0]["movement_type"] == "receipt"
+
+
+def test_supplier_payment_allocation_and_customer_credit_policy(shop_db):
+    db, product_id, customer_id, _, _ = shop_db
+    supplier_id = uuid4()
+    db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES (:id,:shop,'Credit test supplier')"),
+               {"id": supplier_id, "shop": db.info["shop_id"]})
+    db.commit()
+    with pytest.raises(Conflict, match="owner approval"):
+        credit.set_policy(db, customer_id=customer_id, policy_type="monthly", limit_amount=Decimal("200"),
+            period_timezone="Asia/Kolkata", idempotency_key="credit-no-approval", owner_approved=False)
+    policy = credit.set_policy(db, customer_id=customer_id, policy_type="monthly", limit_amount=Decimal("200"),
+        period_timezone="Asia/Kolkata", idempotency_key="credit-approved", owner_approved=True)
+    db.commit()
+    replay = credit.set_policy(db, customer_id=customer_id, policy_type="monthly", limit_amount=Decimal("200"),
+        period_timezone="Asia/Kolkata", idempotency_key="credit-approved", owner_approved=True)
+    assert replay["id"] == policy["id"]
+    db.commit()
+
+    bill = purchasing.create(db, {"supplier_id": supplier_id, "bill_date": datetime.now(timezone.utc).date(),
+        "lines": [{"product_id": product_id, "quantity": Decimal("2"), "unit_cost": Decimal("4"), "unit": "pcs"}]})
+    db.commit()
+    purchasing.post(db, bill["id"])
+    db.commit()
+    payment = payments.record_payment(db, counterparty_type="supplier", customer_id=None, supplier_id=supplier_id,
+        direction="out", amount=Decimal("8"), method="bank", paid_at=datetime.now(timezone.utc),
+        idempotency_key="supplier-settlement")
+    db.commit()
+    allocated = payments.allocate_payment(db, payment["id"], [{"bill_id": bill["id"], "amount": Decimal("8")}],
+        "supplier-allocation")
+    db.commit()
+    assert allocated["unallocated_amount"] == Decimal("0.00")
+    assert payments.supplier_outstanding(db, supplier_id)["outstanding"] == Decimal("0.00")

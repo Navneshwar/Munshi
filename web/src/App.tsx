@@ -6,8 +6,9 @@ import Stock from './screens/Stock'
 import People from './screens/People'
 import Billing from './screens/Billing'
 import Settings from './screens/Settings'
+import Modules from './screens/Modules'
 
-type Page = 'Home' | 'Billing' | 'Stock' | 'Requests' | 'People' | 'Settings'
+type Page = 'Home' | 'Billing' | 'Stock' | 'Requests' | 'People' | 'Modules' | 'Settings'
 // Line icons (24px grid, drawn with currentColor) so they follow the tab's text colour.
 const icons: Record<Page | 'Talk', React.ReactNode> = {
   Home: <><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></>,
@@ -16,9 +17,10 @@ const icons: Record<Page | 'Talk', React.ReactNode> = {
   Stock: <><path d="M3 7.5 12 3l9 4.5-9 4.5z"/><path d="M3 7.5v9L12 21l9-4.5v-9"/><path d="M12 12v9"/></>,
   Requests: <><path d="M9 4h6v3H9z"/><path d="M9 5.5H6V21h12V5.5h-3"/><path d="M9 12h6M9 16h4"/></>,
   People: <><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.5A6.5 6.5 0 0 1 21.5 20"/></>,
+  Modules: <><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></>,
   Settings: <><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M2.5 12h3M18.5 12h3M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></>,
 }
-const tabs: (Page | 'Talk')[] = ['Home', 'Talk', 'Billing', 'Stock', 'Requests', 'People', 'Settings']
+const tabs: (Page | 'Talk')[] = ['Home', 'Talk', 'Billing', 'Stock', 'Requests', 'People', 'Modules', 'Settings']
 
 export default function App() {
   const [active, setActive] = useState<Page>('Home')
@@ -27,7 +29,7 @@ export default function App() {
     : active === 'Billing' ? <Billing />
     : active === 'Stock' ? <Stock />
     : active === 'Requests' ? <Requests />
-    : active === 'People' ? <People /> : <Settings onBack={() => setActive('Home')} />
+    : active === 'People' ? <People /> : active === 'Modules' ? <Modules /> : <Settings onBack={() => setActive('Home')} />
 
   return <main className={`app-shell ${talkOpen ? 'talk-open' : ''}`}>
     <header className="app-header">

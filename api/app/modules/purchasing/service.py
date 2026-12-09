@@ -1,11 +1,14 @@
 from decimal import Decimal
+import uuid
+from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...actions import Conflict, NotFound
 from ...models import Inventory, Item, StockMovement, Supplier
+from ..inventory import service as inventory_service
 from .models import PurchaseBill, PurchaseBillLine
 
 
@@ -23,6 +26,8 @@ def _view(db: Session, bill: PurchaseBill) -> dict:
 
 
 def create(db: Session, data: dict) -> dict:
+    if db.bind.dialect.name == "postgresql":
+        return _create_postgres(db, data)
     supplier = db.get(Supplier, data["supplier_id"])
     if supplier is None or supplier.status != "active":
         raise NotFound("active supplier not found")
@@ -67,11 +72,18 @@ def create(db: Session, data: dict) -> dict:
 
 
 def list_bills(db: Session, limit: int = 100) -> list[dict]:
+    if db.bind.dialect.name == "postgresql":
+        shop = _shop_id(db)
+        rows = db.execute(text("SELECT id FROM purchase_bills WHERE shop_id=:shop ORDER BY bill_date DESC,id DESC LIMIT :limit"),
+                          {"shop": shop, "limit": limit}).scalars().all()
+        return [_get_postgres(db, shop, row) for row in rows]
     rows = db.scalars(select(PurchaseBill).order_by(PurchaseBill.bill_date.desc(), PurchaseBill.id.desc()).limit(limit)).all()
     return [_view(db, row) for row in rows]
 
 
 def get_bill(db: Session, bill_id: int) -> dict:
+    if db.bind.dialect.name == "postgresql":
+        return _get_postgres(db, _shop_id(db), UUID(str(bill_id)))
     row = db.get(PurchaseBill, bill_id)
     if row is None:
         raise NotFound("purchase bill not found")
@@ -79,6 +91,8 @@ def get_bill(db: Session, bill_id: int) -> dict:
 
 
 def post(db: Session, bill_id: int) -> dict:
+    if db.bind.dialect.name == "postgresql":
+        return _post_postgres(db, UUID(str(bill_id)))
     bill = db.scalar(select(PurchaseBill).where(PurchaseBill.id == bill_id).with_for_update())
     if bill is None:
         raise NotFound("purchase bill not found")
@@ -102,3 +116,111 @@ def post(db: Session, bill_id: int) -> dict:
     bill.status = "posted"
     db.commit()
     return _view(db, bill)
+
+
+def _shop_id(db: Session) -> UUID:
+    value = db.info.get("shop_id")
+    if value is None:
+        raise RuntimeError("active shop context is missing")
+    return UUID(str(value))
+
+
+def _get_postgres(db: Session, shop: UUID, bill_id: UUID) -> dict:
+    bill = db.execute(text("SELECT * FROM purchase_bills WHERE shop_id=:shop AND id=:id"),
+                      {"shop": shop, "id": bill_id}).mappings().first()
+    if bill is None:
+        raise NotFound("purchase bill not found")
+    lines = db.execute(text("SELECT * FROM purchase_bill_lines WHERE shop_id=:shop AND purchase_bill_id=:id ORDER BY id"),
+                       {"shop": shop, "id": bill_id}).mappings().all()
+    return {"id": bill["id"], "supplier_id": bill["supplier_id"], "bill_number": bill["bill_number"],
+            "bill_date": bill["bill_date"], "due_date": bill["due_date"], "status": bill["status"],
+            "subtotal": bill["subtotal"], "discount_total": bill["discount_total"],
+            "tax_total": bill["tax_total"], "grand_total": bill["grand_total"],
+            "lines": [{"id": line["id"], "product_id": line["product_id"],
+                       "description": line["description_snapshot"], "quantity": line["quantity"],
+                       "received_quantity": line["received_quantity"], "unit": line["unit"],
+                       "unit_cost": line["unit_cost"], "line_total": line["line_total"]} for line in lines]}
+
+
+def _create_postgres(db: Session, data: dict) -> dict:
+    shop = _shop_id(db)
+    with db.begin():
+        bill_id = _create_postgres_in_transaction(db, shop, data)
+    return _get_postgres(db, shop, bill_id)
+
+
+def _create_postgres_in_transaction(db: Session, shop: UUID, data: dict) -> UUID:
+    supplier_id = UUID(str(data["supplier_id"]))
+    if not db.execute(text("SELECT 1 FROM suppliers WHERE shop_id=:shop AND id=:id AND status='active'"),
+                      {"shop": shop, "id": supplier_id}).scalar_one_or_none():
+        raise NotFound("active supplier not found")
+    if data.get("due_date") and data["due_date"] < data["bill_date"]:
+        raise ValueError("due date cannot be before bill date")
+    subtotal = discount_total = tax_total = Decimal(0)
+    prepared = []
+    for source in data["lines"]:
+        product_id = UUID(str(source["product_id"]))
+        product = db.execute(text("SELECT name,base_unit FROM products WHERE shop_id=:shop AND id=:id AND status='active'"),
+                             {"shop": shop, "id": product_id}).mappings().first()
+        if not product:
+            raise NotFound("active product not found")
+        quantity, cost = Decimal(source["quantity"]), Decimal(source["unit_cost"])
+        discount, tax = Decimal(source.get("discount", 0)), Decimal(source.get("tax", 0))
+        gross = (quantity * cost).quantize(Decimal("0.01"))
+        total = gross - discount + tax
+        if discount > gross or total < 0:
+            raise ValueError("line discount cannot exceed line subtotal")
+        subtotal += gross
+        discount_total += discount
+        tax_total += tax
+        prepared.append({"product_id": product_id, "quantity": quantity, "cost": cost,
+                         "discount": discount, "tax": tax, "total": total,
+                         "unit": source["unit"], "description": source.get("description") or product["name"]})
+    bill_id = uuid.uuid4()
+    db.execute(text("""INSERT INTO purchase_bills(id,shop_id,supplier_id,bill_number,bill_date,due_date,
+        subtotal,discount_total,tax_total,grand_total,payment_terms_snapshot)
+        VALUES (:id,:shop,:supplier,:number,:date,:due,:subtotal,:discount,:tax,:grand,:terms)"""),
+        {"id": bill_id, "shop": shop, "supplier": supplier_id, "number": (data.get("bill_number") or "").strip() or None,
+         "date": data["bill_date"], "due": data.get("due_date"), "subtotal": subtotal,
+         "discount": discount_total, "tax": tax_total, "grand": subtotal-discount_total+tax_total,
+         "terms": data.get("payment_terms_snapshot")})
+    for line in prepared:
+        db.execute(text("""INSERT INTO purchase_bill_lines(id,shop_id,purchase_bill_id,product_id,
+            description_snapshot,quantity,unit,unit_cost,discount,tax,line_total)
+            VALUES (:id,:shop,:bill,:product,:description,:quantity,:unit,:cost,:discount,:tax,:total)"""),
+            {"id": uuid.uuid4(), "shop": shop, "bill": bill_id, "product": line["product_id"],
+             "description": line["description"], "quantity": line["quantity"], "unit": line["unit"],
+             "cost": line["cost"], "discount": line["discount"], "tax": line["tax"], "total": line["total"]})
+    return bill_id
+
+
+def _post_postgres(db: Session, bill_id: UUID) -> dict:
+    shop = _shop_id(db)
+    with db.begin():
+        bill = db.execute(text("SELECT status,supplier_id FROM purchase_bills WHERE shop_id=:shop AND id=:id FOR UPDATE"),
+                          {"shop": shop, "id": bill_id}).mappings().first()
+        if not bill:
+            raise NotFound("purchase bill not found")
+        if bill["status"] == "posted":
+            return _get_postgres(db, shop, bill_id)
+        if bill["status"] != "draft":
+            raise Conflict("only draft purchase bills can be posted")
+        lines = db.execute(text("SELECT * FROM purchase_bill_lines WHERE shop_id=:shop AND purchase_bill_id=:id FOR UPDATE"),
+                           {"shop": shop, "id": bill_id}).mappings().all()
+        location_id = db.execute(text("SELECT id FROM stock_locations WHERE shop_id=:shop AND lower(name)='godown' AND status='active'"),
+                                 {"shop": shop}).scalar_one_or_none()
+        if not location_id:
+            raise Conflict("active Godown location is not configured")
+        db.execute(text("UPDATE purchase_bills SET status='posted' WHERE shop_id=:shop AND id=:id"),
+                   {"shop": shop, "id": bill_id})
+        for line in lines:
+            remaining = Decimal(line["quantity"]) - Decimal(line["received_quantity"])
+            if remaining <= 0:
+                continue
+            product_unit = db.execute(text("SELECT base_unit FROM products WHERE shop_id=:shop AND id=:id"),
+                                      {"shop": shop, "id": line["product_id"]}).scalar_one()
+            inventory_service.receive_stock(db, product_id=line["product_id"], location_id=location_id,
+                quantity=remaining, unit=product_unit, idempotency_key=f"purchase.post:{bill_id}:{line['id']}",
+                supplier_id=bill["supplier_id"], purchase_bill_line_id=line["id"],
+                unit_cost=line["unit_cost"], transactional=False)
+    return _get_postgres(db, shop, bill_id)

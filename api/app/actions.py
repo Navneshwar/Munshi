@@ -2,7 +2,7 @@
 import logging
 import os
 import uuid
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from rapidfuzz import fuzz
@@ -131,6 +131,10 @@ def _log_sentence(text: str, understood: dict | None, out: dict) -> None:
 def _json_safe(value):
     if isinstance(value, Decimal):
         return float(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, uuid.UUID):
+        return str(value)
     if isinstance(value, dict):
         return {key: _json_safe(child) for key, child in value.items()}
     if isinstance(value, (list, tuple)):
@@ -441,6 +445,11 @@ def confirm(db: Session, proposal_id: int, idempotency_key: str) -> dict:
                       "reply_en": f"Added {item['label']} to the catalogue."}
         else:
             contact = management.create_contact(db, a["kind"], a, commit=False)
+            if a["kind"] == "customer":
+                contact = {key: contact.get(key) for key in ("id", "name", "phone")}
+            else:
+                contact = {"id": contact.get("id"), "name": contact.get("name"),
+                           "whatsapp": contact.get("whatsapp") or ""}
             result = {"ok": True, "intent": f"add_{a['kind']}", "contact": contact,
                       "reply_ta": f"{contact['name']} contact list-la add pannitten.",
                       "reply_en": f"Added {contact['name']} to the {a['kind']} list."}

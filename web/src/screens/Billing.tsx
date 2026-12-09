@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { completeBill, createBill, getBills, getCustomers, getItems, type Bill, type CustomerProfile, type StockItem } from '../api'
+import { completeBill, createBill, getBills, getCustomers, getItems, type Bill, type CustomerProfile, type RecordId, type StockItem } from '../api'
 
-type Line = { item_id: number; qty: number }
+type Line = { item_id: RecordId; qty: number }
 export default function Billing() {
   const [items, setItems] = useState<StockItem[]>([])
   const [customers, setCustomers] = useState<CustomerProfile[]>([])
@@ -23,9 +23,9 @@ export default function Billing() {
   function addLine() {
     const quantity = Number(qty)
     if (!itemId || !Number.isInteger(quantity) || quantity < 1) { setError('Choose a product and a positive whole quantity.'); return }
-    const product = items.find(row => row.id === Number(itemId))
+    const product = items.find(row => String(row.id) === itemId)
     if (!product || product.price_inr == null || product.price_inr < 0) { setError('This product needs a known price before it can be billed.'); return }
-    setError(''); setLines(current => [...current, { item_id: Number(itemId), qty: quantity }]); setQty('1')
+    setError(''); setLines(current => [...current, { item_id: itemId, qty: quantity }]); setQty('1')
   }
   async function saveDraft() {
     if (!lines.length) { setError('Add at least one product to the bill.'); return }
@@ -33,7 +33,7 @@ export default function Billing() {
     try {
       const signature = JSON.stringify({ customerId, lines })
       if (!draftKey.current || draftKey.current.signature !== signature) draftKey.current = { signature, key: crypto.randomUUID() }
-      const saved = await createBill({ idempotency_key: draftKey.current.key, customer_id: customerId ? Number(customerId) : null, lines })
+      const saved = await createBill({ idempotency_key: draftKey.current.key, customer_id: customerId || null, lines })
       setDraft(saved); setSelected(null); draftKey.current = null
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save the bill draft.') }
     finally { setBusy(false) }
@@ -56,7 +56,7 @@ export default function Billing() {
     {error && <p className="error-card" role="alert">{error}</p>}
     {!draft && <section className="data-section"><h3>New bill</h3><label className="field-label">Customer (optional)<select value={customerId} onChange={event => setCustomerId(event.target.value)}><option value="">Walk-in customer</option>{customers.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
       <div className="bill-add-line"><label className="field-label">Find product<input aria-label="Search products" value={productQuery} onChange={event => setProductQuery(event.target.value)} placeholder="Name or item ID" /></label><label className="field-label">Product<select value={itemId} onChange={event => setItemId(event.target.value)}><option value="">Choose a product</option>{items.filter(product => `${product.id} ${product.label}`.toLowerCase().includes(productQuery.toLowerCase())).map(product => <option key={product.id} value={product.id}>{product.label} · {product.price_inr == null ? 'Price unknown' : `₹${product.price_inr}`}</option>)}</select></label><label className="field-label">Qty<input type="number" min="1" step="1" value={qty} onChange={event => setQty(event.target.value)} /></label><button onClick={addLine}>Add line</button></div>
-      {lines.map((line, index) => { const product = items.find(row => row.id === line.item_id); return <article className="data-row bill-line" key={`${line.item_id}-${index}`}><strong>{product?.label ?? `Item ${line.item_id}`}</strong><label>Qty<input aria-label={`Quantity for ${product?.label ?? `item ${line.item_id}`}`} type="number" min="1" step="1" value={line.qty} onChange={event => { const value = Number(event.target.value); if (Number.isInteger(value) && value > 0) setLines(current => current.map((entry, i) => i === index ? { ...entry, qty: value } : entry)) }} /></label><span>{line.qty} × ₹{product?.price_inr} = ₹{line.qty * (product?.price_inr ?? 0)}</span><button className="inline-action" onClick={() => setLines(current => current.filter((_, i) => i !== index))}>Remove</button></article>})}
+      {lines.map((line, index) => { const product = items.find(row => String(row.id) === String(line.item_id)); return <article className="data-row bill-line" key={`${line.item_id}-${index}`}><strong>{product?.label ?? `Item ${line.item_id}`}</strong><label>Qty<input aria-label={`Quantity for ${product?.label ?? `item ${line.item_id}`}`} type="number" min="1" step="1" value={line.qty} onChange={event => { const value = Number(event.target.value); if (Number.isInteger(value) && value > 0) setLines(current => current.map((entry, i) => i === index ? { ...entry, qty: value } : entry)) }} /></label><span>{product?.price_inr == null ? 'Price unknown' : `${line.qty} × ₹${product.price_inr} = ₹${line.qty * product.price_inr}`}</span><button className="inline-action" onClick={() => setLines(current => current.filter((_, i) => i !== index))}>Remove</button></article>})}
       <button className="primary-action" disabled={busy || lines.length === 0} onClick={() => void saveDraft()}>{busy ? 'Saving draft…' : 'Review bill'}</button>
     </section>}
     {draft && <section className="data-section bill-waiting"><h3>New bill</h3><p className="empty-note">Draft #{draft.id} is ready. Check it, then complete the bill or go back to edit it.</p></section>}

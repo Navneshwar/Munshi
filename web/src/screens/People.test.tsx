@@ -19,8 +19,8 @@ describe('People directory', () => {
     mocks.createCustomer.mockReset().mockResolvedValue({ id: 2, name: 'Murugan', phone: '919800000001', requests: [] })
     mocks.createSupplier.mockReset().mockResolvedValue({ id: 3, name: 'Ravi', whatsapp: '919000000001', items: [] })
     mocks.updateCustomer.mockReset(); mocks.updateSupplier.mockReset()
-    mocks.deleteCustomer.mockReset().mockResolvedValue({ deleted: true })
-    mocks.deleteSupplier.mockReset().mockResolvedValue({ deleted: true })
+    mocks.deleteCustomer.mockReset().mockResolvedValue({ disabled: true, kind: 'customer', id: 2 })
+    mocks.deleteSupplier.mockReset().mockResolvedValue({ disabled: true, kind: 'supplier', id: 3 })
   })
 
   it('adds customers through the customer API', async () => {
@@ -47,24 +47,24 @@ describe('People directory', () => {
     expect(mocks.createCustomer).not.toHaveBeenCalled()
   })
 
-  it('confirms customer deletion and removes the deleted contact from the list', async () => {
+  it('confirms customer deactivation and removes the inactive contact from the list', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     mocks.getCustomers.mockResolvedValue([{ id: 2, name: 'Murugan', phone: null, requests: [] }])
     render(<People />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete Murugan' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate Murugan' }))
     await waitFor(() => expect(mocks.deleteCustomer).toHaveBeenCalledWith(2))
-    expect(await screen.findByText('Murugan deleted. Their requests and bills will remain, but will no longer show this customer.')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Delete Murugan' })).toBeNull()
+    expect(await screen.findByText('Murugan deactivated. Their requests and bills will remain, but will no longer show this customer.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Deactivate Murugan' })).toBeNull()
   })
 
-  it('confirms supplier deletion and removes the supplier from the list', async () => {
+  it('confirms supplier deactivation and removes the inactive supplier from the list', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     mocks.getSuppliers.mockResolvedValue([{ id: 3, name: 'Ravi', whatsapp: '', items: [] }])
     render(<People />)
     fireEvent.click(screen.getByRole('button', { name: 'Suppliers' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete Ravi' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate Ravi' }))
     await waitFor(() => expect(mocks.deleteSupplier).toHaveBeenCalledWith(3))
-    expect(await screen.findByText('Ravi deleted. Their products and stock will remain, but will no longer be linked to this supplier.')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Delete Ravi' })).toBeNull()
+    expect(await screen.findByText('Ravi deactivated. Their products and stock will remain, but will no longer be linked to this supplier.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Deactivate Ravi' })).toBeNull()
   })
 })

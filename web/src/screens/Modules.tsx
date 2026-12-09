@@ -1,0 +1,173 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { allocatePayment, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
+
+type Area = 'catalogue' | 'purchases' | 'payments' | 'data'
+export default function Modules() {
+  const [area, setArea] = useState<Area>('catalogue')
+  return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">CATALOGUE · PURCHASING · DATA</span><h2>Shop operations</h2></div></div>
+    <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Payments &amp; credit</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button></div>
+    {area === 'catalogue' ? <Catalogue /> : area === 'purchases' ? <Purchases /> : area === 'payments' ? <PaymentsCredit /> : <DataTools />}
+  </section>
+}
+
+function Catalogue() {
+  const [products, setProducts] = useState<CatalogueProduct[]>([])
+  const [categories, setCategories] = useState<Category[]>([])
+  const [query, setQuery] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [selected, setSelected] = useState<RecordId | null>(null)
+  const [history, setHistory] = useState<{ old_price: number | null; new_price: number; effective_at: string; source: string }[]>([])
+  async function refresh(search = query) { setBusy(true); setError(''); try { const [rows, groups] = await Promise.all([getCatalogue(search), getCategories()]); setProducts(rows); setCategories(groups) } catch (e) { setError(e instanceof Error ? e.message : 'Could not load catalogue.') } finally { setBusy(false) } }
+  useEffect(() => { void refresh('') }, [])
+  async function addProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const formElement = event.currentTarget; const form = new FormData(formElement)
+    const name = String(form.get('name') || '').trim(); const price = String(form.get('price') || '').trim()
+    setBusy(true); setError('')
+    try { await createCatalogueProduct({ name, base_unit: String(form.get('unit') || 'pcs'), brand: String(form.get('brand') || '') || null, product_code: String(form.get('code') || '') || null, size_value: form.get('size') ? Number(form.get('size')) : null, size_unit: String(form.get('sizeUnit') || '') || null, reorder_level: Number(form.get('reorder') || 0), current_selling_price: price ? Number(price) : null, aliases: String(form.get('aliases') || '').split(',').map(x => x.trim()).filter(Boolean), category_id: String(form.get('category') || '') || null }); formElement.reset(); await refresh() }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not add this product.') } finally { setBusy(false) }
+  }
+  async function editPrice(product: CatalogueProduct) { const answer = window.prompt(`New selling price for ${product.name}`, String(product.current_selling_price ?? '')); if (answer == null || !answer.trim()) return; const price = Number(answer); if (!Number.isFinite(price) || price < 0) { setError('Enter a valid nonnegative price.'); return } setBusy(true); setError(''); try { await changeSellingPrice(product.id, price); await refresh() } catch (e) { setError(e instanceof Error ? e.message : 'Could not update price.') } finally { setBusy(false) } }
+  async function showHistory(id: RecordId) { setSelected(id); try { setHistory(await getPriceHistory(id)) } catch (e) { setError(e instanceof Error ? e.message : 'Could not load price history.') } }
+  async function addCategory() { const name = window.prompt('Category name'); if (!name?.trim()) return; setError(''); try { await createCategory(name.trim()); await refresh() } catch (e) { setError(e instanceof Error ? e.message : 'Could not add category.') } }
+  return <>
+    <section className="data-section"><div className="card-top"><h3>Product catalogue</h3><div className="row-actions"><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button><button className="small-action" onClick={() => void addCategory()}>Add category</button></div></div>
+      <form className="stock-search" onSubmit={e => { e.preventDefault(); void refresh() }}><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search name or product code" aria-label="Search catalogue"/><button disabled={busy}>Search</button></form>
+      {error && <p className="error-card" role="alert">{error}</p>}
+      <form className="receive-form" onSubmit={e => void addProduct(e)}><label>Product name<input name="name" required/></label><label>Category<select name="category"><option value="">No category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Brand<input name="brand"/></label><label>Product code<input name="code"/></label><label>Size value<input name="size" type="number" min="0.001" step="any"/></label><label>Size unit<input name="sizeUnit" placeholder="inch, mm, litre"/></label><label>Base unit<input name="unit" defaultValue="pcs" required/></label><label>Selling price (₹)<input name="price" type="number" min="0" step="0.01"/></label><label>Reorder level<input name="reorder" type="number" min="0" step="any" defaultValue="0"/></label><label>Aliases<input name="aliases" placeholder="Comma separated"/></label><button className="primary-action" disabled={busy}>Add product to catalogue</button></form>
+      {!busy && products.length === 0 && <p className="empty-card">No catalogue products found.</p>}
+      {products.map(product => <article className="data-row" key={product.id}><strong>{product.name}{product.product_code ? ` · ${product.product_code}` : ''}</strong><span>{[product.brand, product.size_value && product.size_unit ? `${product.size_value} ${product.size_unit}` : null].filter(Boolean).join(' · ') || 'No brand or size'} · {product.current_selling_price == null ? 'Price unknown' : `₹${product.current_selling_price}`} · reorder at {product.reorder_level} {product.base_unit}</span><div className="row-actions"><button onClick={() => void editPrice(product)}>Change price</button><button className="secondary" onClick={() => void showHistory(product.id)}>Price history</button><button className="secondary" onClick={async () => { const status = product.status === 'active' ? 'inactive' : 'active'; try { await updateCatalogueProduct(product.id, { status }); await refresh() } catch (e) { setError(e instanceof Error ? e.message : 'Could not update product status.') } }}>{product.status === 'active' ? 'Deactivate' : 'Activate'}</button></div>{String(selected) === String(product.id) && <div className="contact-history"><strong>Selling price history</strong>{history.map((row, i) => <p key={`${row.effective_at}-${i}`}>{row.old_price == null ? 'Initial' : `₹${row.old_price}`} → ₹{row.new_price} · {row.source} · {new Date(row.effective_at).toLocaleString('en-IN')}</p>)}{!history.length && <p>No price changes recorded.</p>}</div>}</article>)}
+    </section>
+  </>
+}
+
+function Purchases() {
+  const [suppliers, setSuppliers] = useState<SupplierProfile[]>([]); const [products, setProducts] = useState<StockItem[]>([]); const [bills, setBills] = useState<PurchaseBill[]>([])
+  const [bill, setBill] = useState<PurchaseBill | null>(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false)
+  async function refresh() { setBusy(true); setError(''); try { const [s, p, b] = await Promise.all([getSuppliers(), getItems(), getPurchases()]); setSuppliers(s); setProducts(p); setBills(b) } catch (e) { setError(e instanceof Error ? e.message : 'Could not load purchases.') } finally { setBusy(false) } }
+  useEffect(() => { void refresh() }, [])
+  async function save(event: FormEvent<HTMLFormElement>) { event.preventDefault(); const form = new FormData(event.currentTarget); const product = products.find(p => String(p.id) === String(form.get('product'))); if (!product) { setError('Choose a product.'); return } setBusy(true); setError(''); try { const saved = await createPurchase({ supplier_id: String(form.get('supplier')), bill_number: String(form.get('number') || '') || undefined, bill_date: String(form.get('date')), due_date: String(form.get('due') || '') || null, lines: [{ product_id: product.id, quantity: Number(form.get('qty')), unit: product.unit, unit_cost: Number(form.get('cost')), discount: Number(form.get('discount') || 0), tax: Number(form.get('tax') || 0) }] }); setBill(saved); await refresh() } catch (e) { setError(e instanceof Error ? e.message : 'Could not save purchase draft.') } finally { setBusy(false) } }
+  async function open(id: RecordId) { setError(''); try { setBill(await getPurchase(id)) } catch (e) { setError(e instanceof Error ? e.message : 'Could not load purchase bill.') } }
+  async function post() { if (!bill) return; if (!window.confirm('Post this supplier bill and receive all listed quantities into Godown?')) return; setBusy(true); setError(''); try { setBill(await postPurchase(bill.id)); await refresh() } catch (e) { setError(e instanceof Error ? e.message : 'Could not post purchase bill.') } finally { setBusy(false) } }
+  return <section className="data-section"><h3>Supplier purchases</h3><p className="settings-description">Save a supplier bill as a draft, verify its line and total, then post it to receive stock into Godown.</p>{error && <p className="error-card" role="alert">{error}</p>}
+    {!bill && <form className="receive-form" onSubmit={e => void save(e)}><label>Supplier<select required name="supplier"><option value="">Choose supplier</option>{suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Supplier bill number<input name="number"/></label><label>Bill date<input required name="date" type="date" defaultValue={new Date().toISOString().slice(0,10)}/></label><label>Due date<input name="due" type="date"/></label><label>Product<select required name="product"><option value="">Choose product</option>{products.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label><label>Quantity<input required name="qty" type="number" min="0.001" step="any" defaultValue="1"/></label><label>Unit cost (₹)<input required name="cost" type="number" min="0" step="0.0001"/></label><label>Discount (₹)<input name="discount" type="number" min="0" step="0.01" defaultValue="0"/></label><label>Tax (₹)<input name="tax" type="number" min="0" step="0.01" defaultValue="0"/></label><button className="primary-action" disabled={busy || !suppliers.length || !products.length}>Save purchase draft</button></form>}
+    {bill && <article className="data-card"><div className="card-top"><strong>Purchase bill {bill.bill_number || `#${bill.id}`}</strong><span className={`status-chip ${bill.status}`}>{bill.status}</span></div><p>Bill date {bill.bill_date}{bill.due_date ? ` · Due ${bill.due_date}` : ''}</p>{bill.lines.map(line => <div className="data-row" key={line.id}><strong>{line.description_snapshot}</strong><span>{line.quantity} {line.unit} × ₹{line.unit_cost} · ₹{line.line_total}</span></div>)}<p>Subtotal ₹{bill.subtotal} · Discount ₹{bill.discount_total} · Tax ₹{bill.tax_total}</p><strong>Grand total ₹{bill.grand_total}</strong><div className="row-actions">{bill.status === 'draft' && <button className="primary-action" disabled={busy} onClick={() => void post()}>Post bill and receive stock</button>}<button className="refresh" onClick={() => setBill(null)}>Back to purchases</button></div></article>}
+    <h3>Purchase history</h3>{!bills.length && <p className="empty-note">No supplier bills recorded.</p>}{bills.map(row => <button className="data-row bill-history" key={row.id} onClick={() => void open(row.id)}><strong>{row.bill_number || `Purchase #${row.id}`} · {row.status}</strong><span>{row.bill_date} · ₹{row.grand_total}</span></button>)}
+  </section>
+}
+
+function PaymentsCredit() {
+  const [kind, setKind] = useState<'customer' | 'supplier'>('customer')
+  const [customers, setCustomers] = useState<Awaited<ReturnType<typeof getCustomers>>>([])
+  const [suppliers, setSuppliers] = useState<SupplierProfile[]>([])
+  const [partyId, setPartyId] = useState('')
+  const [payments, setPayments] = useState<Payment[]>([])
+  const [credit, setCredit] = useState<CreditOutstanding | null>(null)
+  const [payables, setPayables] = useState<SupplierOutstanding | null>(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [creditType, setCreditType] = useState<'none' | 'weekly' | 'monthly'>('none')
+  const [creditLimit, setCreditLimit] = useState('0')
+  const parties = kind === 'customer' ? customers : suppliers
+
+  async function refresh() {
+    setBusy(true); setError('')
+    try {
+      const rows = await getPayments(kind, partyId || undefined)
+      setPayments(rows)
+      if (kind === 'customer' && partyId) {
+        const summary = await getCustomerCredit(partyId)
+        setCredit(summary)
+        setPayables(null)
+        setCreditType(summary.policy?.policy_type ?? 'none')
+        setCreditLimit(String(summary.policy?.limit_amount ?? 0))
+      } else if (kind === 'supplier' && partyId) {
+        setCredit(null)
+        setPayables(await getSupplierOutstanding(partyId))
+      } else { setCredit(null); setPayables(null) }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not load payments and credit.') }
+    finally { setBusy(false) }
+  }
+
+  useEffect(() => { void Promise.all([getCustomers(), getSuppliers()]).then(([c, s]) => { setCustomers(c); setSuppliers(s) }).catch(e => setError(e instanceof Error ? e.message : 'Could not load contacts.')) }, [])
+  useEffect(() => { void refresh() }, [kind, partyId])
+
+  async function savePayment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!partyId) { setError('Choose a customer or supplier first.'); return }
+    const data = new FormData(event.currentTarget)
+    const amount = Number(data.get('amount'))
+    if (!Number.isFinite(amount) || amount <= 0) { setError('Enter a payment amount greater than zero.'); return }
+    if (!window.confirm('Record this payment?')) return
+    setBusy(true); setError(''); setNotice('')
+    const formElement = event.currentTarget
+    try {
+      const paidAt = new Date(String(data.get('paid_at')))
+      if (Number.isNaN(paidAt.getTime())) throw new Error('Enter a valid payment date and time.')
+      await recordPayment({ counterparty_type: kind, customer_id: kind === 'customer' ? partyId : undefined,
+        supplier_id: kind === 'supplier' ? partyId : undefined, direction: kind === 'customer' ? 'in' : 'out',
+        amount, method: String(data.get('method')), paid_at: paidAt.toISOString(),
+        reference: String(data.get('reference') || '') || undefined }, crypto.randomUUID())
+      setNotice('Payment recorded. Allocate it to posted bills to update outstanding balances.')
+      formElement.reset()
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not record payment.') }
+    finally { setBusy(false) }
+  }
+
+  async function allocate(payment: Payment, billId: RecordId, amount: number) {
+    if (!window.confirm('Allocate this payment to the selected bill?')) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      await allocatePayment(payment.id, [{ bill_id: billId, amount }], crypto.randomUUID())
+      setNotice('Payment allocated.')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not allocate payment.') }
+    finally { setBusy(false) }
+  }
+
+  async function savePolicy(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!partyId || kind !== 'customer') return
+    const limit = Number(creditLimit)
+    if (!Number.isFinite(limit) || limit < 0) { setError('Enter a valid nonnegative credit limit.'); return }
+    if (!window.confirm('Save this customer credit policy?')) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      await setCustomerCreditPolicy(partyId, { policy_type: creditType, limit_amount: limit, period_timezone: 'Asia/Kolkata' }, crypto.randomUUID())
+      setNotice('Credit policy saved.')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not save credit policy.') }
+    finally { setBusy(false) }
+  }
+
+  const localNow = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16) }
+  return <section className="data-section"><div className="card-top"><h3>Payments and customer credit</h3><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div>
+    <div className="section-tabs" aria-label="Payment counterparty"><button aria-pressed={kind === 'customer'} onClick={() => setKind('customer')}>Customer receipts</button><button aria-pressed={kind === 'supplier'} onClick={() => setKind('supplier')}>Supplier payments</button></div>
+    <label className="field-label">{kind === 'customer' ? 'Customer' : 'Supplier'}<select value={partyId} onChange={e => setPartyId(e.target.value)}><option value="">Choose {kind}</option>{parties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+    {error && <p className="error-card" role="alert">{error}</p>}{notice && <p className="success-card" role="status">{notice}</p>}
+    {(credit || payables) && <><article className="stat-grid"><div className="stat-tile"><span>Invoiced</span><b>₹{(credit ?? payables)!.invoiced.toFixed(2)}</b></div><div className="stat-tile"><span>Paid</span><b>₹{(credit ?? payables)!.paid.toFixed(2)}</b></div><div className="stat-tile"><span>{kind === 'customer' ? 'Outstanding' : 'Payable'}</span><b>₹{(credit ?? payables)!.outstanding.toFixed(2)}</b></div></article>
+      {kind === 'customer' && credit && <>
+      <form className="receive-form" onSubmit={e => void savePolicy(e)}><h4>Credit policy</h4><label>Period<select value={creditType} onChange={e => setCreditType(e.target.value as typeof creditType)}><option value="none">No credit</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label><label>Limit (₹)<input type="number" min="0" step="0.01" value={creditLimit} onChange={e => setCreditLimit(e.target.value)}/></label><button className="primary-action" disabled={busy}>Save credit policy</button></form>
+      <h4>Posted sales bills</h4></>}
+      {kind === 'supplier' && <h4>Posted purchase bills</h4>}
+      {(credit ?? payables)!.bills.filter(b => b.outstanding > 0).map(bill => <article className="data-row" key={bill.bill_id}><strong>{bill.bill_number} · outstanding ₹{bill.outstanding.toFixed(2)}</strong><span>{bill.bill_date} · paid ₹{bill.paid.toFixed(2)} of ₹{bill.total.toFixed(2)}</span></article>)}
+    </>}
+    <form className="receive-form" onSubmit={e => void savePayment(e)}><h4>{kind === 'customer' ? 'Record customer payment' : 'Record supplier payment'}</h4><label>Amount (₹)<input name="amount" type="number" min="0.01" step="0.01" required/></label><label>Method<input name="method" required maxLength={40} placeholder="Cash, UPI, bank transfer"/></label><label>Paid at<input name="paid_at" type="datetime-local" required defaultValue={localNow()}/></label><label>Reference<input name="reference" maxLength={200}/></label><button className="primary-action" disabled={busy || !partyId}>Record payment</button></form>
+    <h4>Recent payments</h4>{!busy && !payments.length && <p className="empty-note">No payments recorded for this contact.</p>}{payments.map(payment => {
+      const availableBills = (credit ?? payables)?.bills.filter(b => b.outstanding > 0) ?? []
+      const bill = availableBills[0]
+      const available = Math.max(0, payment.amount - payment.allocated_amount)
+      return <article className="data-card" key={payment.id}><div className="card-top"><strong>{kind === 'customer' ? 'Received' : 'Paid'} ₹{payment.amount.toFixed(2)}</strong><span>{payment.method} · {new Date(payment.paid_at).toLocaleString('en-IN')}</span></div><p>{payment.reference || 'No reference'} · allocated ₹{payment.allocated_amount.toFixed(2)} · unallocated ₹{payment.unallocated_amount.toFixed(2)}</p>{bill && available > 0 && <button className="small-action" disabled={busy} onClick={() => void allocate(payment, bill.bill_id, Math.min(available, bill.outstanding))}>Allocate to {bill.bill_number}</button>}</article>
+    })}
+  </section>
+}
+
+function DataTools() {
+  const [module, setModule] = useState<'products' | 'customers' | 'suppliers'>('products'); const [file, setFile] = useState<File | null>(null); const [preview, setPreview] = useState<ImportPreview | null>(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [message, setMessage] = useState('')
+  async function inspect() { if (!file) { setError('Choose a CSV or XLSX file.'); return } setBusy(true); setError(''); setMessage(''); try { setPreview(await previewImport(module, file)) } catch (e) { setError(e instanceof Error ? e.message : 'Could not preview import.') } finally { setBusy(false) } }
+  async function commit() { if (!preview || preview.status !== 'ready') return; setBusy(true); setError(''); try { const result = await commitImport(preview.id); setMessage(`${result.counts.committed ?? 0} records imported successfully.`); setPreview(null); setFile(null) } catch (e) { setError(e instanceof Error ? e.message : 'Could not commit import.') } finally { setBusy(false) } }
+  async function exportFile(format: 'csv' | 'xlsx') { setBusy(true); setError(''); try { await downloadExport(module, format) } catch (e) { setError(e instanceof Error ? e.message : 'Could not export data.') } finally { setBusy(false) } }
+  return <section className="data-section"><h3>Import or export records</h3><p className="settings-description">Imports are validated before changes are committed. Fix every invalid row before committing. Exports download the selected shop data.</p><label className="field-label">Data type<select value={module} onChange={e => { setModule(e.target.value as typeof module); setPreview(null); setFile(null) }}><option value="products">Products</option><option value="customers">Customers</option><option value="suppliers">Suppliers</option></select></label><div className="row-actions"><button className="small-action" disabled={busy} onClick={() => void exportFile('csv')}>Download CSV</button><button className="small-action" disabled={busy} onClick={() => void exportFile('xlsx')}>Download XLSX</button></div><label className="field-label">Import file<input type="file" accept=".csv,.xlsx,.xlsm" onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null) }}/></label><button className="primary-action" disabled={busy || !file} onClick={() => void inspect()}>{busy ? 'Working…' : 'Preview import'}</button>{error && <p className="error-card" role="alert">{error}</p>}{message && <p className="success-card" role="status">{message}</p>}{preview && <article className="data-card"><div className="card-top"><strong>Import preview · {preview.status}</strong><span>{preview.counts.valid} valid · {preview.counts.invalid} invalid</span></div>{preview.rows.slice(0, 20).map(row => <p key={row.row_number}>Row {row.row_number}: {String(row.data.name ?? '')} · {row.status}{row.errors.length ? ` · ${row.errors.join('; ')}` : ''}</p>)}{preview.rows.length > 20 && <p>Showing first 20 of {preview.rows.length} rows.</p>}<button className="primary-action" disabled={busy || preview.status !== 'ready'} onClick={() => void commit()}>Commit valid import</button></article>}</section>
+}

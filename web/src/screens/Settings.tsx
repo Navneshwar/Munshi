@@ -38,7 +38,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     event.preventDefault()
     if (!shop) return
     setSavingSettings(true); setError(''); setMessage('')
-    try { setShop(await updateSettings(shop)); setMessage('Shop settings saved.') }
+    try { setShop(await updateSettings({ shop_name: shop.shop_name })); setMessage('Shop name saved.') }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save shop settings.') }
     finally { setSavingSettings(false) }
   }
@@ -48,7 +48,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
   return <section className="data-screen settings-screen">
     <div className="screen-heading"><div><span className="eyebrow">PREFERENCES & STATUS</span><h2>Settings</h2></div><button className="refresh" onClick={onBack}>Back to shop</button></div>
 
-    <section className="data-section"><h3>Shop details</h3>{shop ? <form className="receive-form contact-form" onSubmit={event => void saveShop(event)}><label>Shop name<input value={shop.shop_name} onChange={event => setShop({ ...shop, shop_name: event.target.value })} /></label><label>Phone<input value={shop.phone} onChange={event => setShop({ ...shop, phone: event.target.value })} /></label><label>Address<input value={shop.address} onChange={event => setShop({ ...shop, address: event.target.value })} /></label><label>Language<input value={shop.language} onChange={event => setShop({ ...shop, language: event.target.value })} /></label><label>Quantity unit<input value={shop.units.quantity ?? ''} onChange={event => setShop({ ...shop, units: { ...shop.units, quantity: event.target.value } })} /></label><button className="primary-action" disabled={savingSettings}>{savingSettings ? 'Saving…' : 'Save shop details'}</button></form> : loading && <p className="status-card">Loading shop details…</p>}</section>
+    <section className="data-section"><h3>Shop details</h3>{shop ? <form className="receive-form contact-form" onSubmit={event => void saveShop(event)}><label>Shop name<input value={shop.shop_name} onChange={event => setShop({ ...shop, shop_name: event.target.value })} /></label><p className="settings-description">The current database stores the shop name only. Contact details, language and unit preferences are not available to save yet.</p><button className="primary-action" disabled={savingSettings}>{savingSettings ? 'Saving…' : 'Save shop name'}</button></form> : loading && <p className="status-card">Loading shop details…</p>}</section>
 
     <section className="data-section"><h3>Voice on this device</h3>
       <div className="data-row"><strong>Speech input</strong><span>{speechRecognitionSupported() ? 'Browser speech recognition is available. Tamil is tried first, with English as a fallback.' : 'Browser speech recognition is unavailable. Use Type instead.'}</span></div>

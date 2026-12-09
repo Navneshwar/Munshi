@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
+from uuid import UUID
 
 from ...db import get_db
 from . import service
@@ -19,10 +20,13 @@ def create_purchase(body: PurchaseCreateIn, db: Session = Depends(get_db)):
 
 
 @router.get("/{bill_id}")
-def purchase_detail(bill_id: int, db: Session = Depends(get_db)):
+def purchase_detail(bill_id: UUID | int, db: Session = Depends(get_db)):
     return service.get_bill(db, bill_id)
 
 
 @router.post("/{bill_id}/post")
-def post_purchase(bill_id: int, db: Session = Depends(get_db)):
+def post_purchase(bill_id: UUID | int, owner_approved: bool = Query(default=False), db: Session = Depends(get_db)):
+    if db.bind.dialect.name == "postgresql" and not owner_approved:
+        from ...actions import Conflict
+        raise Conflict("owner approval is required before posting a purchase")
     return service.post(db, bill_id)

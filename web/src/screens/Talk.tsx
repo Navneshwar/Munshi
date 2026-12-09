@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { cancel, confirm, getBills, getCustomers, getItems, getSuppliers, interpret, undoRequest, type Reply } from '../api'
+import { cancel, confirm, getBills, getCustomers, getItems, getSuppliers, interpret, undoRequest, type RecordId, type Reply } from '../api'
 import { createSpeechRecognition } from '../voice/stt'
 import { speak, stopSpeaking } from '../voice/tts'
 
@@ -23,7 +23,7 @@ export default function Talk({ active = true }: { active?: boolean }) {
   const [stopping, setStopping] = useState(false)
   const busy = useRef(false)
   const recognition = useRef<ReturnType<typeof createSpeechRecognition> | null>(null)
-  const confirmationKey = useRef<{ proposalId: number; key: string } | null>(null)
+  const confirmationKey = useRef<{ proposalId: RecordId; key: string } | null>(null)
 
   useEffect(() => {
     if (!undoUntil) return
@@ -128,7 +128,7 @@ export default function Talk({ active = true }: { active?: boolean }) {
     const proposal = reply.proposal
     setLoading(true); setError('')
     try {
-      if (!confirmationKey.current || confirmationKey.current.proposalId !== proposal.id) confirmationKey.current = { proposalId: proposal.id, key: crypto.randomUUID() }
+      if (!confirmationKey.current || String(confirmationKey.current.proposalId) !== String(proposal.id)) confirmationKey.current = { proposalId: proposal.id, key: crypto.randomUUID() }
       const result = action === 'confirm' ? await confirm(proposal.id, confirmationKey.current.key) : await cancel(proposal.id)
       if (action === 'confirm') confirmationKey.current = null
       setReply(result)
@@ -160,7 +160,7 @@ export default function Talk({ active = true }: { active?: boolean }) {
     <div className="talk-controls"><div className="talk-recording-actions"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label={recording ? (stopping ? 'Finishing recording' : 'Stop recording') : 'Start recording'} aria-pressed={recording} disabled={loading || stopping} onClick={recording ? stopListening : startListening}><MicIcon /></button>{recording && <button className="cancel-recording" onClick={() => cancelRecording('Recording cancelled. Nothing was sent.')}>Cancel</button>}</div><p>{recording ? stopping ? 'Finishing your recording…' : 'Recording · click the microphone to stop' : 'Tap the microphone to speak'}</p><button className="type-link" onClick={() => setTyping(value => !value)}>{typing ? 'Close typing' : 'Type instead'}</button></div>
   </section>
 
-  async function chooseCandidate(itemId: number) {
+  async function chooseCandidate(itemId: RecordId) {
     if (busy.current) return
     busy.current = true
     setLoading(true); setError('')
@@ -177,7 +177,9 @@ export default function Talk({ active = true }: { active?: boolean }) {
 function MicIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="12" rx="3" stroke="currentColor" strokeWidth="2"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg> }
 function proposalSummary(proposal: NonNullable<Reply['proposal']>) {
   if (proposal.type === 'move') return `Move ${proposal.qty} ${proposal.unit} ${proposal.item_label}`
+  if (proposal.type === 'shortage') return `Record a showcase shortage for ${proposal.item_label ?? 'this product'}`
   if (proposal.type === 'bill') return `Complete bill: ${proposal.qty} ${proposal.unit} ${proposal.item_label} · ₹${proposal.amount_inr}`
   if (proposal.type === 'add_item') return `Add ${proposal.item_label} with unknown price and zero stock`
-  return `Add ${proposal.kind ?? 'contact'} ${proposal.name ?? ''}`
+  if (proposal.type === 'add_contact') return `Add ${proposal.kind ?? 'contact'} ${proposal.name ?? ''}`
+  return 'Confirm this operation'
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { getOrderDraft, type OrderDraft, type SupplierOrder } from '../api'
+import { getOrderDraft, type OrderDraft, type RecordId, type SupplierOrder } from '../api'
 
 // Supplier-wise reorder cards on Home: review the draft, then open WhatsApp. Nothing is sent automatically.
 export default function SupplierOrders({ orders }: { orders: SupplierOrder[] }) {
@@ -7,7 +7,7 @@ export default function SupplierOrders({ orders }: { orders: SupplierOrder[] }) 
   const [draft, setDraft] = useState<OrderDraft | null>(null)
   const [busy, setBusy] = useState(false)
   const [showMore, setShowMore] = useState(false)
-  async function prepareOrder(id: number) {
+  async function prepareOrder(id: RecordId) {
     setError('')
     setDraft(null)
     setBusy(true)

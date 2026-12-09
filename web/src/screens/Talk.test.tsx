@@ -2,22 +2,25 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Talk from './Talk'
 
-const mocks = vi.hoisted(() => ({ interpret: vi.fn(), createSpeechRecognition: vi.fn() }))
+const mocks = vi.hoisted(() => ({ interpret: vi.fn(), createSpeechRecognition: vi.fn(), createAudioTranscription: vi.fn(), transcribeAudio: vi.fn() }))
 
 vi.mock('../api', () => ({
   interpret: mocks.interpret,
+  transcribeAudio: mocks.transcribeAudio,
   cancel: vi.fn(),
   confirm: vi.fn(),
   undoRequest: vi.fn(),
 }))
 
-vi.mock('../voice/stt', () => ({ createSpeechRecognition: mocks.createSpeechRecognition, speechRecognitionSupported: () => true }))
+vi.mock('../voice/stt', () => ({ createSpeechRecognition: mocks.createSpeechRecognition, createAudioTranscription: mocks.createAudioTranscription, speechRecognitionSupported: () => true }))
 
 describe('Talk follow-up input', () => {
   beforeEach(() => {
     mocks.interpret.mockReset()
     mocks.interpret.mockResolvedValue({ reply_ta: 'Showcase-la 2, godown-la 8.', reply_en: 'Showcase 2, godown 8.' })
     mocks.createSpeechRecognition.mockReset().mockReturnValue({ supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() })
+    mocks.createAudioTranscription.mockReset().mockReturnValue({ supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() })
+    mocks.transcribeAudio.mockReset()
   })
 
   it('sends a one-word answer to the backend', async () => {
@@ -26,7 +29,7 @@ describe('Talk follow-up input', () => {
     fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: '8mm' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
-    await waitFor(() => expect(mocks.interpret).toHaveBeenCalledWith('8mm'))
+    await waitFor(() => expect(mocks.interpret).toHaveBeenCalledWith('8mm', undefined, undefined, expect.any(String)))
     expect(await screen.findByText('Showcase 2, godown 8.')).toBeTruthy()
     expect(screen.getByText('8mm').closest('.user-message')).toBeTruthy()
     expect(screen.getByText('Showcase 2, godown 8.').closest('.munshi-message')).toBeTruthy()
@@ -137,6 +140,18 @@ describe('Talk follow-up input', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Service unavailable')
   })
 
+  it('retries a failed voice turn with the same idempotency key', async () => {
+    mocks.interpret.mockRejectedValueOnce(new Error('Network unavailable')).mockResolvedValueOnce({ reply_ta: 'Seri.', reply_en: 'Done.' })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Sold 1 pipe' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => expect(mocks.interpret).toHaveBeenCalledTimes(2))
+    expect(mocks.interpret.mock.calls[1][3]).toBe(mocks.interpret.mock.calls[0][3])
+  })
+
   it('starts the request undo countdown from the response time', async () => {
     const time = vi.spyOn(Date, 'now').mockReturnValueOnce(0).mockReturnValue(100000)
     mocks.interpret.mockResolvedValueOnce({ reply_ta: 'Noted.', reply_en: 'Request saved.', saved_request_id: 1 })
@@ -161,7 +176,7 @@ describe('Talk follow-up input', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Truck oil filter' }))
 
     expect(await screen.findByRole('button', { name: 'Undo (10s)' })).toBeTruthy()
-    expect(mocks.interpret).toHaveBeenLastCalledWith('Customer asked for truck oil filter but illa', 7)
+    expect(mocks.interpret).toHaveBeenLastCalledWith('Customer asked for truck oil filter but illa', 7, undefined, expect.any(String))
     time.mockRestore()
   })
 })

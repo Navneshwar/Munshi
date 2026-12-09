@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { cancel, confirm, getBills, getCustomers, getItems, getSuppliers, interpret, undoRequest, type RecordId, type Reply } from '../api'
-import { createSpeechRecognition } from '../voice/stt'
+import { cancel, confirm, getBills, getCustomers, getItems, getSuppliers, interpret, transcribeAudio, undoRequest, type RecordId, type Reply } from '../api'
+import { createAudioTranscription, createSpeechRecognition } from '../voice/stt'
 import { speak, stopSpeaking } from '../voice/tts'
 
 type Turn = { transcript: string; reply: Reply | null }
+type PendingTurn = { text: string; alternatives?: string[]; itemId?: RecordId; key: string }
 export default function Talk({ active = true }: { active?: boolean }) {
   const [transcript, setTranscript] = useState('')
   const [interim, setInterim] = useState('')
@@ -21,9 +22,12 @@ export default function Talk({ active = true }: { active?: boolean }) {
   const [now, setNow] = useState(Date.now())
   const [editTranscript, setEditTranscript] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [serverRecording, setServerRecording] = useState(false)
+  const serverRecordingRef = useRef(false)
   const busy = useRef(false)
   const recognition = useRef<ReturnType<typeof createSpeechRecognition> | null>(null)
   const confirmationKey = useRef<{ proposalId: RecordId; key: string } | null>(null)
+  const retryTurn = useRef<PendingTurn | null>(null)
 
   useEffect(() => {
     if (!undoUntil) return
@@ -41,16 +45,22 @@ export default function Talk({ active = true }: { active?: boolean }) {
     recognition.current?.cancel()
     setRecording(false)
     setStopping(false)
+    setServerRecording(false)
+    serverRecordingRef.current = false
     stopSpeaking()
     setSpeakingNow(false)
   }, [active])
 
   function showSpeechResult(result: { text: string; alternatives?: string[]; error?: string }) {
+    const usedServerAsr = serverRecordingRef.current
     setRecording(false)
     setStopping(false)
+    setServerRecording(false)
+    serverRecordingRef.current = false
     setInterim('')
     if (result.error) {
       setError(result.error)
+      if (usedServerAsr) setTyping(true)
       return
     }
     void submit(result.text, result.alternatives)
@@ -61,10 +71,17 @@ export default function Talk({ active = true }: { active?: boolean }) {
     setError('')
     setInterim('')
     setStopping(false)
+    setServerRecording(false)
+    serverRecordingRef.current = false
     recognition.current?.cancel()
-    const speech = createSpeechRecognition(showSpeechResult, setInterim)
+    let speech = createSpeechRecognition(showSpeechResult, setInterim)
+    if (!speech.supported) {
+      speech = createAudioTranscription(showSpeechResult, transcribeAudio)
+      setServerRecording(speech.supported)
+      serverRecordingRef.current = speech.supported
+    }
     recognition.current = speech
-    if (!speech.supported) { setError('Speech recognition is not supported in this browser. Use Type instead.'); setTyping(true); return }
+    if (!speech.supported) { setError('Speech recognition is not supported here. Use Type instead.'); setTyping(true); return }
     setRecording(true)
     speech.start()
   }
@@ -105,14 +122,17 @@ export default function Talk({ active = true }: { active?: boolean }) {
     }
   }
 
-  async function submit(value: string, alternatives?: string[]) {
+  async function submit(value: string, alternatives?: string[], itemId?: RecordId, retryKey?: string) {
     const clean = value.trim()
     if (!clean) { setError('Please enter or say something first. Nothing was sent.'); return }
     if (busy.current) return
-    if (transcript) setHistory(current => [...current, { transcript, reply }])
+    if (!retryKey && transcript) setHistory(current => [...current, { transcript, reply }])
+    const key = retryKey ?? crypto.randomUUID()
+    retryTurn.current = { text: clean, alternatives, itemId, key }
     busy.current = true; setTranscript(clean); setReply(null); setError(''); setLoading(true)
     try {
-      const result = alternatives?.length ? await interpret(clean, undefined, alternatives) : await interpret(clean)
+      const result = await interpret(clean, itemId, alternatives, key)
+      retryTurn.current = null
       if (result.heard) setTranscript(result.heard) // Chrome's guess that fit the shop; also re-sent after "Edhu?"
       setReply(result)
       if (result.saved_request_id) startUndoWindow()
@@ -148,7 +168,7 @@ export default function Talk({ active = true }: { active?: boolean }) {
       {transcript ? <div className="transcript chat-message user-message"><span>You said</span>{editTranscript ? <form onSubmit={event => { event.preventDefault(); setEditTranscript(false); void submit(text) }}><input aria-label="Edit transcript" value={text} onChange={event => setText(event.target.value)} /><button disabled={loading}>Send</button></form> : <p>{transcript}</p>}<button className="inline-action" onClick={() => { setText(transcript); setEditTranscript(value => !value) }}>Edit</button></div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at your shop.</p><p className="examples">“Anchor bolt evlo irukku?”</p></div>}
       {recording && interim && <p className="interim-transcript" aria-live="polite">Listening: {interim}</p>}
       {loading && <div className="status-card"><span className="spinner" />Sending to Munshi…</div>}
-      {error && <div className="error-card" role="alert">{error}</div>}
+      {error && <div className="error-card" role="alert">{error}{retryTurn.current && <button className="small-action" disabled={loading} onClick={() => { const turn = retryTurn.current; if (turn) void submit(turn.text, turn.alternatives, turn.itemId, turn.key) }}>Retry</button>}</div>}
       {reply && <>
         <article className="reply-card chat-message munshi-message"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{reply.reply_ta}</p><p className="translation">{reply.reply_en}</p><div className="reply-tools"><button aria-pressed={speaking} onClick={toggleAutoSpeech}>{speaking ? 'Voice on' : 'Voice off'}</button><button onClick={() => speakingNow ? stopReply() : sayReply(reply.reply_ta, reply.reply_en)}>{speakingNow ? 'Stop speaking' : 'Speak reply'}</button></div>{reply.wa_link && <a className="primary-action" href={reply.wa_link} target="_blank" rel="noreferrer">Open WhatsApp</a>}</article>
         {reply.saved_request_id && <article className="confirm-card"><p>Request saved</p>{now < undoUntil && <button className="small-action" disabled={undoBusy || loading} onClick={async () => { setUndoBusy(true); try { await undoRequest(reply.saved_request_id!); setReply({ reply_ta: 'Seri, vittudren.', reply_en: 'Request undone.' }); setUndoUntil(0) } catch (e) { setError(e instanceof Error ? e.message : 'Could not undo this request.') } finally { setUndoBusy(false) } }}>Undo ({Math.max(0, Math.ceil((undoUntil - now) / 1000))}s)</button>}</article>}
@@ -157,15 +177,18 @@ export default function Talk({ active = true }: { active?: boolean }) {
       </>}
     </div>
     {typing && <form className="type-form" onSubmit={event => { event.preventDefault(); void submit(text); setText(''); setTyping(false) }}><label htmlFor="typed-message">Type what happened</label><div><input id="typed-message" autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="e.g. 5 box anchor bolt move" /><button type="submit" disabled={loading || !text.trim()}>Send</button></div></form>}
-    <div className="talk-controls"><div className="talk-recording-actions"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label={recording ? (stopping ? 'Finishing recording' : 'Stop recording') : 'Start recording'} aria-pressed={recording} disabled={loading || stopping} onClick={recording ? stopListening : startListening}><MicIcon /></button>{recording && <button className="cancel-recording" onClick={() => cancelRecording('Recording cancelled. Nothing was sent.')}>Cancel</button>}</div><p>{recording ? stopping ? 'Finishing your recording…' : 'Recording · click the microphone to stop' : 'Tap the microphone to speak'}</p><button className="type-link" onClick={() => setTyping(value => !value)}>{typing ? 'Close typing' : 'Type instead'}</button></div>
+    <div className="talk-controls"><div className="talk-recording-actions"><button className={`mic-button ${recording ? 'recording' : ''}`} aria-label={recording ? (stopping ? 'Finishing recording' : 'Stop recording') : 'Start recording'} aria-pressed={recording} disabled={loading || stopping} onClick={recording ? stopListening : startListening}><MicIcon /></button>{recording && <button className="cancel-recording" onClick={() => { setServerRecording(false); serverRecordingRef.current = false; cancelRecording('Recording cancelled. Nothing was sent.') }}>Cancel</button>}</div><p>{recording ? stopping ? 'Finishing your recording…' : serverRecording ? 'Recording · audio will be transcribed by the server' : 'Recording · click the microphone to stop' : 'Tap the microphone to speak'}</p><button className="type-link" onClick={() => { if (recording) { recognition.current?.cancel(); setRecording(false); setStopping(false); setServerRecording(false); serverRecordingRef.current = false }; setTyping(value => !value) }}>{typing ? 'Close typing' : 'Type instead'}</button></div>
   </section>
 
   async function chooseCandidate(itemId: RecordId) {
     if (busy.current) return
     busy.current = true
+    const key = crypto.randomUUID()
+    retryTurn.current = { text: transcript, itemId, key }
     setLoading(true); setError('')
     try {
-      const result = await interpret(transcript, itemId)
+      const result = await interpret(transcript, itemId, undefined, key)
+      retryTurn.current = null
       setReply(result)
       if (result.saved_request_id) startUndoWindow()
     }

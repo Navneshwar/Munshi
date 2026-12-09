@@ -49,9 +49,17 @@ This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the
 | GET/POST | `/bills` | List or create a sale bill draft with frozen line snapshots. |
 | GET | `/bills/{bill_id}` | Bill header and saved line snapshots. |
 | POST | `/bills/{bill_id}/complete` | Confirm a bill; atomically deducts Showcase only and writes movement/audit records. |
+| POST | `/bills/{bill_id}/cancel` | Cancel an unposted draft without changing stock. |
 | GET/POST | `/purchases` | List/create supplier purchase bill drafts. |
 | GET | `/purchases/{bill_id}` | Purchase bill and lines. |
 | POST | `/purchases/{bill_id}/post` | Post purchase and receive into Godown atomically; retry-safe once posted. |
+| GET/POST | `/payments` | List or record an owner-approved customer receipt or supplier payment. Writes require an `Idempotency-Key` header. |
+| POST | `/payments/{payment_id}/allocations` | Allocate an owner-approved payment to posted bills for the same counterparty. Writes require an `Idempotency-Key` header. |
+| GET | `/payments/customers/{customer_id}/outstanding` | Return posted sales bills, paid totals and outstanding balance. |
+| GET | `/payments/suppliers/{supplier_id}/outstanding` | Return posted purchase bills, paid totals and outstanding payable. |
+| GET | `/payments/bills/{bill_id}` | Read customer payment allocations for a posted sales bill. |
+| GET | `/credit/customers/{customer_id}` | Read the active policy and customer outstanding balance. |
+| PUT | `/credit/customers/{customer_id}/policy` | Change a customer credit policy after owner approval; requires an `Idempotency-Key` header. |
 | GET/PATCH | `/settings` | Read/update the shop name. Other profile preferences are not persisted by the current schema. |
 | POST | `/sample-data` or `/settings/sample-store` | Load fictional demo records only into an empty shop; repeated loads report existing state. |
 | GET | `/briefing` | Sales summary, recent bills/activity, inventory attention, requests and reorder groups. |
@@ -72,7 +80,7 @@ Request creation accepts `requested_product_text`, optional `customer_id`, `reso
 
 Inventory transfer accepts `{product_id, quantity, source, destination}` where source/destination are `showcase` or `godown`; legacy aliases `item_id`, `qty`, `from`, and `to` are accepted. The response contains `confirmation_required` and a proposal ID. Confirm through `/confirm` with a newly generated key, reused unchanged on retry.
 
-Sale draft accepts `{idempotency_key, customer_id?, lines:[{product_id, quantity}]}`; legacy aliases `item_id` and `qty` are accepted for lines. Current prices and product/customer names are snapshotted at draft time. `POST /bills/{id}/complete` rechecks active product and Showcase balance. It never consumes Godown stock.
+Sale draft accepts `{idempotency_key, customer_id?, lines:[{product_id, quantity}]}`; legacy aliases `item_id` and `qty` are accepted for lines. Current prices and product/customer names are snapshotted at draft time. `POST /bills/{id}/complete` rechecks active product and Showcase balance. It never consumes Godown stock. Cancel an abandoned draft with `POST /bills/{id}/cancel`; drafts are not included in completed bill history.
 
 Purchase draft accepts `{supplier_id, bill_number?, bill_date, due_date?, payment_terms_snapshot?, lines:[{product_id, quantity, unit, unit_cost, description?, discount?, tax?}]}`. Posting receives line quantities into Godown and records stock batches, stock movements and audit events in one transaction.
 

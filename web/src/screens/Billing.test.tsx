@@ -2,11 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Billing from './Billing'
 
-const mocks = vi.hoisted(() => ({ getItems: vi.fn(), getCustomers: vi.fn(), getBills: vi.fn(), createBill: vi.fn(), completeBill: vi.fn() }))
+const mocks = vi.hoisted(() => ({ getItems: vi.fn(), getCustomers: vi.fn(), getBills: vi.fn(), createBill: vi.fn(), completeBill: vi.fn(), cancelBill: vi.fn() }))
 vi.mock('../api', async importOriginal => ({
   ...await importOriginal<typeof import('../api')>(),
   getItems: mocks.getItems, getCustomers: mocks.getCustomers, getBills: mocks.getBills,
-  createBill: mocks.createBill, completeBill: mocks.completeBill,
+  createBill: mocks.createBill, completeBill: mocks.completeBill, cancelBill: mocks.cancelBill,
 }))
 
 const product = { id: 12, name: 'CPVC pipe', size: '3/4 inch', label: 'CPVC pipe 3/4 inch', unit: 'length', price_inr: 160, reorder_level: 4, supplier: null, showcase: 5, godown: 0, total: 5, low: false }
@@ -17,6 +17,7 @@ describe('Billing workflow', () => {
   beforeEach(() => {
     mocks.getItems.mockReset().mockResolvedValue([product]); mocks.getCustomers.mockReset().mockResolvedValue([]); mocks.getBills.mockReset().mockResolvedValue([])
     mocks.createBill.mockReset().mockResolvedValue(draft); mocks.completeBill.mockReset().mockResolvedValue({ ...draft, status: 'completed', completed_at: '2026-11-30T10:05:00' })
+    mocks.cancelBill.mockReset().mockResolvedValue({ ...draft, status: 'cancelled' })
   })
 
   it('saves a backend draft and completes only after explicit confirmation', async () => {
@@ -45,7 +46,9 @@ describe('Billing workflow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review bill' }))
     expect(await screen.findByText(/Draft #7 is ready/)).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit bill' }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel draft and edit' }))
+    await waitFor(() => expect(mocks.cancelBill).toHaveBeenCalledWith(7))
     expect(screen.getByLabelText('Quantity for CPVC pipe 3/4 inch')).toBeTruthy()
     expect(mocks.completeBill).not.toHaveBeenCalled()
   })

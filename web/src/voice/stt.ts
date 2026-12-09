@@ -24,6 +24,94 @@ export type SpeechRecognitionController = {
   supported: boolean
 }
 
+export function createAudioTranscription(
+  onResult: (result: SpeechResult) => void,
+  transcribe: (audio: Blob) => Promise<{ text: string }>,
+): SpeechRecognitionController {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    return { supported: false, start() {}, stop() {}, cancel() {} }
+  }
+
+  let recorder: MediaRecorder | null = null
+  let stream: MediaStream | null = null
+  let chunks: BlobPart[] = []
+  let startedAt = 0
+  let cancelled = false
+  let stopped = false
+  let finished = false
+  let limitTimer = 0
+
+  function stopTracks() {
+    stream?.getTracks().forEach(track => track.stop())
+    stream = null
+  }
+
+  return {
+    supported: true,
+    start() {
+      cancelled = false
+      stopped = false
+      finished = false
+      window.clearTimeout(limitTimer)
+      chunks = []
+      void navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true } }).then(media => {
+        if (cancelled) { media.getTracks().forEach(track => track.stop()); return }
+        if (stopped) {
+          media.getTracks().forEach(track => track.stop())
+          finished = true
+          onResult({ text: '', error: 'Recording stopped before the microphone was ready. Please try again.' })
+          return
+        }
+        stream = media
+        recorder = new MediaRecorder(media)
+        recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
+        recorder.onerror = () => {
+          window.clearTimeout(limitTimer)
+          stopTracks()
+          if (!cancelled && !finished) { finished = true; onResult({ text: '', error: 'Audio recording failed. Please try again.' }) }
+        }
+        recorder.onstop = () => {
+          window.clearTimeout(limitTimer)
+          stopTracks()
+          if (cancelled || finished) return
+          if (Date.now() - startedAt < 1000) { finished = true; return onResult({ text: '', error: 'Please speak for at least one second.' }) }
+          const audio = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' })
+          void transcribe(audio).then(result => {
+            if (cancelled || finished) return
+            finished = true
+            const text = result.text.trim()
+            onResult(text ? { text } : { text: '', error: 'I didn’t hear anything. Please try again.' })
+          }).catch(reason => {
+            if (cancelled || finished) return
+            finished = true
+            onResult({ text: '', error: reason instanceof Error ? reason.message : 'Speech transcription failed. Please try again.' })
+          })
+        }
+        startedAt = Date.now()
+        recorder.start()
+        limitTimer = window.setTimeout(() => {
+          if (recorder?.state === 'recording') recorder.stop()
+        }, 29_000)
+      }).catch(reason => {
+        if (cancelled) return
+        const denied = reason instanceof DOMException && reason.name === 'NotAllowedError'
+        if (!finished) { finished = true; onResult({ text: '', error: denied ? 'Microphone permission was denied. Allow microphone access and try again.' : 'Could not access the microphone. Check browser permissions and try again.' }) }
+      })
+    },
+    stop() {
+      if (stopped) return
+      stopped = true
+      if (recorder?.state === 'recording') recorder.stop()
+    },
+    cancel() {
+      cancelled = true
+      window.clearTimeout(limitTimer)
+      if (recorder?.state === 'recording') recorder.stop()
+      stopTracks()
+    },
+  }
+}
+
 export function speechRecognitionSupported(): boolean {
   const speechWindow = window as SpeechWindow
   return Boolean(speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition)

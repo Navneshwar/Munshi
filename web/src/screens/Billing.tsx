@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { completeBill, createBill, getBills, getCustomers, getItems, type Bill, type CustomerProfile, type RecordId, type StockItem } from '../api'
+import { cancelBill, completeBill, createBill, getBills, getCustomers, getItems, type Bill, type CustomerProfile, type RecordId, type StockItem } from '../api'
 
 type Line = { item_id: RecordId; qty: number }
 export default function Billing() {
@@ -51,6 +51,14 @@ export default function Billing() {
     finally { setBusy(false) }
   }
 
+  async function discardDraftForEdit() {
+    if (!draft || !window.confirm('Cancel this saved draft and return to editing?')) return
+    setBusy(true); setError('')
+    try { await cancelBill(draft.id); setDraft(null) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not cancel the saved draft.') }
+    finally { setBusy(false) }
+  }
+
   const visibleBill = draft ?? selected
   return <section className="data-screen billing-screen"><div className="screen-heading"><div><span className="eyebrow">SHOP COUNTER</span><h2>Billing</h2></div><button className="refresh" disabled={busy} onClick={() => { setBusy(true); setError(''); void refreshHistory().catch(reason => setError(reason instanceof Error ? reason.message : 'Could not refresh bills.')).finally(() => setBusy(false)) }}>Refresh</button></div>
     {error && <p className="error-card" role="alert">{error}</p>}
@@ -60,7 +68,7 @@ export default function Billing() {
       <button className="primary-action" disabled={busy || lines.length === 0} onClick={() => void saveDraft()}>{busy ? 'Saving draft…' : 'Review bill'}</button>
     </section>}
     {draft && <section className="data-section bill-waiting"><h3>New bill</h3><p className="empty-note">Draft #{draft.id} is ready. Check it, then complete the bill or go back to edit it.</p></section>}
-    {visibleBill && <article className={`data-card bill-review ${visibleBill.status}`}><div className="card-top"><strong>{visibleBill.status === 'draft' ? `Review saved draft #${visibleBill.id}` : `Completed bill #${visibleBill.id}`}</strong>{visibleBill.customer && <span>{visibleBill.customer}</span>}</div><div className="bill-lines">{visibleBill.lines.map(line => <div className="data-row" key={line.id}><strong>{line.label}</strong><span>{line.qty} × ₹{line.unit_price_inr} · ₹{line.amount_inr}</span></div>)}</div><p className="bill-total">Total ₹{visibleBill.total_inr.toLocaleString('en-IN')}</p>{draft && <><p>Stock changes only after you complete this bill. Completion uses showcase stock.</p><button className="primary-action" disabled={busy} onClick={() => void finishBill()}>{busy ? 'Completing…' : 'Complete bill'}</button><button className="small-action bill-edit" disabled={busy} onClick={() => setDraft(null)}>Edit bill</button></>}</article>}
+    {visibleBill && <article className={`data-card bill-review ${visibleBill.status}`}><div className="card-top"><strong>{visibleBill.status === 'draft' ? `Review saved draft #${visibleBill.id}` : `Completed bill #${visibleBill.id}`}</strong>{visibleBill.customer && <span>{visibleBill.customer}</span>}</div><div className="bill-lines">{visibleBill.lines.map(line => <div className="data-row" key={line.id}><strong>{line.label}</strong><span>{line.qty} × ₹{line.unit_price_inr} · ₹{line.amount_inr}</span></div>)}</div><p className="bill-total">Total ₹{visibleBill.total_inr.toLocaleString('en-IN')}</p>{draft && <><p>Stock changes only after you complete this bill. Completion uses showcase stock.</p><button className="primary-action" disabled={busy} onClick={() => void finishBill()}>{busy ? 'Completing…' : 'Complete bill'}</button><button className="small-action bill-edit" disabled={busy} onClick={() => void discardDraftForEdit()}>Cancel draft and edit</button></>}</article>}
     <section className="data-section"><h3>Completed bill history</h3>{!history.length ? <p className="empty-note">No completed bills yet.</p> : history.map(bill => <button className="data-row bill-history" key={bill.id} onClick={() => { setSelected(bill); setDraft(null) }}><strong>Bill #{bill.id} · {bill.customer || 'Walk-in'}</strong><span>₹{bill.total_inr.toLocaleString('en-IN')} · {bill.completed_at ? new Date(`${bill.completed_at}Z`).toLocaleString('en-IN') : ''}</span></button>)}</section>
   </section>
 }

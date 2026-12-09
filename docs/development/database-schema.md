@@ -10,7 +10,7 @@ The API uses `DATABASE_URL`, or the `DB_HOST`/`POSTGRES_*` variables from Docker
 
 - `shops` is the tenant root. `users` and `shop_memberships` establish the future identity layer.
 - `categories` and `products` are shop scoped. `product_aliases`, `product_price_history`, and `product_embeddings` attach catalogue metadata to products.
-- `customers`, `customer_requests`, `customer_credit_policies`, and `credit_ledger_entries` hold customer records, requests, and the future credit foundation.
+- `customers`, `customer_requests`, and `customer_credit_policies` hold customer records, requests, and credit terms. Customer outstanding is calculated from posted sales bills and payment allocations; the target DDL has no credit-ledger table.
 - `suppliers`, `supplier_products`, and `supplier_product_price_history` hold suppliers, product mappings, and quoted prices.
 - `stock_locations` define Showcase/Godown. `inventory_balances` is the current quantity by product/location. `stock_batches` retains receipt/cost provenance. `stock_movements` is the operational ledger for receipts, transfers, sales and adjustments.
 - `sales_bills`/`sales_bill_lines` preserve sales snapshots. `purchase_bills`/`purchase_bill_lines` preserve supplier purchase snapshots. Confirm/post operations write associated stock records transactionally.

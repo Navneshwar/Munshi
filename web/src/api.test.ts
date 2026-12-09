@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { interpret, parseApiDate } from './api'
+import { interpret, parseApiDate, transcribeAudio } from './api'
 
 describe('API timestamps', () => {
   it('treats timezone-free backend timestamps as UTC', () => {
@@ -21,5 +21,25 @@ describe('interpret', () => {
 
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ text: 'hand belt 838', alternatives: ['fan belt a38'] })
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ text: '8mm' })
+  })
+
+  it('sends an idempotency key for retries', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ reply_ta: '', reply_en: '' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await interpret('Sold 1 pipe', undefined, undefined, 'voice-turn-1')
+    vi.unstubAllGlobals()
+
+    expect(fetchMock.mock.calls[0][1].headers['Idempotency-Key']).toBe('voice-turn-1')
+  })
+
+  it('posts raw audio and returns a transcript', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ text: 'Anchor bolt' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const audio = new Blob(['audio'], { type: 'audio/webm' })
+    await expect(transcribeAudio(audio)).resolves.toEqual({ text: 'Anchor bolt' })
+    vi.unstubAllGlobals()
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/stt')
+    expect(fetchMock.mock.calls[0][1].body).toBe(audio)
   })
 })

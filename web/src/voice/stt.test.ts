@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createSpeechRecognition, speechRecognitionSupported } from './stt'
+import { createAudioTranscription, createSpeechRecognition, speechRecognitionSupported } from './stt'
 
 class MockRecognition {
   lang = ''
@@ -25,6 +25,7 @@ class RecordingRecognition extends MockRecognition {
 describe('browser speech recognition', () => {
   afterEach(() => {
     delete (window as Window & { SpeechRecognition?: unknown }).SpeechRecognition
+    delete (window as Window & { MediaRecorder?: unknown }).MediaRecorder
     recognitions = []
   })
 
@@ -113,5 +114,42 @@ describe('browser speech recognition', () => {
     speech.stop()
     recognitions[1].onend?.()
     expect(onResult).toHaveBeenCalledWith({ text: 'anchor bolt' })
+  })
+
+  it('uses MediaRecorder transcription when browser speech recognition is unavailable', async () => {
+    const track = { stop: vi.fn() }
+    const stream = { getTracks: () => [track] } as unknown as MediaStream
+    const getUserMedia = vi.fn().mockResolvedValue(stream)
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+    class MockRecorder {
+      state = 'inactive'
+      mimeType = 'audio/webm'
+      ondataavailable: ((event: { data: Blob }) => void) | null = null
+      onerror: (() => void) | null = null
+      onstop: (() => void) | null = null
+      constructor(_stream: MediaStream) {}
+      start() { this.state = 'recording' }
+      stop() {
+        this.state = 'inactive'
+        this.ondataavailable?.({ data: new Blob(['audio'], { type: this.mimeType }) })
+        this.onstop?.()
+      }
+    }
+    Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: MockRecorder })
+    const transcribe = vi.fn().mockResolvedValue({ text: 'Anchor bolt evlo?' })
+    const onResult = vi.fn()
+    const time = vi.spyOn(Date, 'now').mockReturnValue(0)
+    const speech = createAudioTranscription(onResult, transcribe)
+    speech.start()
+    await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce())
+    await Promise.resolve()
+    time.mockReturnValue(1200)
+    speech.stop()
+    await vi.waitFor(() => expect(onResult).toHaveBeenCalledWith({ text: 'Anchor bolt evlo?' }))
+
+    expect(speech.supported).toBe(true)
+    expect(transcribe).toHaveBeenCalledOnce()
+    expect(track.stop).toHaveBeenCalledOnce()
+    time.mockRestore()
   })
 })

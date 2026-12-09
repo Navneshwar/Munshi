@@ -31,6 +31,7 @@ export default function Stock() {
   const [moveItemId, setMoveItemId] = useState('')
   const [saved, setSaved] = useState('')
   const transferKey = useRef<{ proposalId: RecordId; key: string } | null>(null)
+  const receiveKey = useRef<{ signature: string; key: string } | null>(null)
 
   async function refresh() {
     setBusy(true); setError('')
@@ -43,8 +44,10 @@ export default function Stock() {
   async function receive(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const qty = Number(quantity)
     if (!itemId || !Number.isInteger(qty) || qty <= 0) { setError('Choose an item and enter a whole quantity greater than zero.'); return }
+    const signature = JSON.stringify({ itemId, qty, location })
+    if (receiveKey.current?.signature !== signature) receiveKey.current = { signature, key: crypto.randomUUID() }
     setBusy(true); setError(''); setReceipt(null)
-    try { const result = await receiveStock(itemId, qty, location); setReceipt(result); setQuantity(''); await refresh() }
+    try { const result = await receiveStock(itemId, qty, location, receiveKey.current.key); receiveKey.current = null; setReceipt(result); setQuantity(''); await refresh() }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not receive this stock.') }
     finally { setBusy(false) }
   }

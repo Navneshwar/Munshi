@@ -24,7 +24,7 @@ export type ReceiveResult = {
   balances: { showcase: number; godown: number; total: number }
   callbacks: (RequestItem & Reply)[]
 }
-export type Health = { ok: boolean; keys: { openai: boolean; groq: boolean; local_ai: boolean; google_tts: boolean } }
+export type Health = { ok: boolean; keys: { openai: boolean; groq: boolean; local_ai: boolean; google_tts: boolean; gemini?: boolean; elevenlabs?: boolean; sarvam?: boolean; krisp?: boolean; voice_stt_provider?: string; voice_stt_ready?: boolean } }
 export type CustomerProfile = { id: RecordId; name: string; phone: string | null; requests: RequestItem[] }
 export type Insights = { days: number; turned_away_count: number; turned_away_value_inr: number; turned_away_unknown_count: number; called_back_count: number; called_back_value_inr: number; most_asked: { item: string; count: number }[]; shortages: number; deliveries: number }
 export type SupplierProfile = { id: RecordId; name: string; whatsapp: string | null; items: (StockItem & { quoted_price?: number | null })[] }
@@ -60,8 +60,20 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const getHealth = () => request<Health>('health')
 export const getSettings = () => request<ShopSettings>('settings')
 export const updateSettings = (data: Pick<ShopSettings, 'shop_name'>) => request<ShopSettings>('settings', { method: 'PATCH', body: JSON.stringify(data) })
-export const interpret = (text: string, itemId?: RecordId, alternatives?: string[]) =>
-  request<Reply>('interpret', { method: 'POST', body: JSON.stringify({ text, item_id: itemId, ...(alternatives?.length ? { alternatives } : {}) }) })
+export const interpret = (text: string, itemId?: RecordId, alternatives?: string[], idempotencyKey?: string) =>
+  request<Reply>('interpret', { method: 'POST', headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    body: JSON.stringify({ text, item_id: itemId, ...(alternatives?.length ? { alternatives } : {}) }) })
+export async function transcribeAudio(audio: Blob): Promise<{ text: string }> {
+  let response: Response
+  try {
+    response = await fetch('/api/stt', { method: 'POST', headers: { 'Content-Type': audio.type || 'audio/webm' }, body: audio })
+  } catch {
+    throw new Error('Could not reach the speech service. Check your connection and try again.')
+  }
+  const data = await response.json().catch(() => ({})) as { text?: string; detail?: string }
+  if (!response.ok) throw new Error(data.detail || `Speech transcription failed (${response.status}).`)
+  return { text: data.text?.trim() ?? '' }
+}
 export const confirm = (proposalId: RecordId, idempotencyKey: string) => request<Reply>('confirm', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId, idempotency_key: idempotencyKey }) })
 export const cancel = (proposalId: RecordId) => request<Reply>('cancel', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId }) })
 export const undoRequest = (id: RecordId) => request<RequestItem>(`requests/${id}/undo`, { method: 'POST' })
@@ -92,11 +104,12 @@ export const getBills = () => request<Bill[]>('bills')
 export const createBill = (data: { idempotency_key: string; customer_id?: RecordId | null; lines: { item_id: RecordId; qty: number }[] }) => request<Bill>('bills', { method: 'POST', body: JSON.stringify(data) })
 export const getBill = (id: RecordId) => request<Bill>(`bills/${id}`)
 export const completeBill = (id: RecordId) => request<Bill>(`bills/${id}/complete`, { method: 'POST' })
+export const cancelBill = (id: RecordId) => request<Bill>(`bills/${id}/cancel`, { method: 'POST' })
 export const getBriefing = () => request<Briefing>('briefing')
 export const getOrderDraft = (supplierId: RecordId) => request<OrderDraft>(`orders/${supplierId}/draft`)
 export const loadSampleData = () => request<{ status: 'loaded' | 'already_loaded' | 'failed'; loaded: boolean; counts?: { items: number; aliases: number; customers: number; suppliers: number; requests: number } }>('sample-data', { method: 'POST' })
-export const receiveStock = (itemId: RecordId, qty: number, location: 'showcase' | 'godown') =>
-  request<ReceiveResult>('receive', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, location }) })
+export const receiveStock = (itemId: RecordId, qty: number, location: 'showcase' | 'godown', idempotencyKey: string) =>
+  request<ReceiveResult>('receive', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, location, idempotency_key: idempotencyKey }) })
 export const getCatalogue = (query = '', status = 'active') => request<CatalogueProduct[]>(`catalogue/products?q=${encodeURIComponent(query)}&status=${status}`)
 export const getCategories = () => request<Category[]>('catalogue/categories')
 export const createCategory = (name: string) => request<Category>('catalogue/categories', { method: 'POST', body: JSON.stringify({ name }) })

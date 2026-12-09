@@ -12,7 +12,8 @@ All HTTP routes are mounted below `/api` and reached through the web Nginx proxy
 | Customers and suppliers | `GET/POST /customers`, `GET/PATCH/DELETE /customers/{id}`, corresponding `/suppliers` routes, supplier product mappings and quote history |
 | Requests | `GET/POST /requests`, `GET /requests/{id}`, `PATCH /requests/{id}/status`, `POST /requests/{id}/called`, `POST /requests/{id}/undo` |
 | Inventory | `GET /inventory`, `GET /inventory/attention`, `GET /inventory/movements`, `POST /inventory/transfers`, `POST /inventory/receive`, compatibility `POST /receive` |
-| Sales | `GET/POST /bills`, `GET /bills/{id}`, `POST /bills/{id}/complete` |
+| Sales | `GET/POST /bills`, `GET /bills/{id}`, `POST /bills/{id}/complete`, `POST /bills/{id}/cancel` |
+| Payments and credit | `GET/POST /payments`, `POST /payments/{id}/allocations`, customer/supplier outstanding and bill history routes, `GET /credit/customers/{id}`, `PUT /credit/customers/{id}/policy` |
 | Purchasing | `GET/POST /purchases`, `GET /purchases/{id}`, `POST /purchases/{id}/post` |
 | Briefing and orders | `GET /briefing`, `GET /insights`, `GET /orders/{supplier_id}/draft` |
 | Imports and exports | `POST /data/imports/{products\|customers\|suppliers}/preview`, `POST /data/imports/{job_id}/commit`, `GET /data/exports/{module}?format=csv\|xlsx` |

@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   recordPayment: vi.fn(), allocatePayment: vi.fn(), setCustomerCreditPolicy: vi.fn(),
   getReminders: vi.fn(), createReminder: vi.fn(), updateReminder: vi.fn(), snoozeReminder: vi.fn(),
   completeReminder: vi.fn(), cancelReminder: vi.fn(), getReminderHistory: vi.fn(),
-  getAuditEvents: vi.fn(),
+  getAuditEvents: vi.fn(), getProductInformation: vi.fn(),
 }))
 vi.mock('../api', async importOriginal => ({
   ...await importOriginal<typeof import('../api')>(),
@@ -30,6 +30,14 @@ describe('Catalogue, purchasing, and data tools', () => {
     mocks.getPurchases.mockResolvedValue([])
     mocks.getReminders.mockResolvedValue([])
     mocks.getAuditEvents.mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 })
+    mocks.getProductInformation.mockResolvedValue({
+      id: 'product-1', name: 'PVC pipe', brand: null, manufacturer_name: null, variant: null, product_code: null,
+      category_id: null, category_name: 'Pipes', size_value: null, size_unit: null, base_unit: 'pcs', reorder_level: 2,
+      description: null, current_selling_price: 30, status: 'active', aliases: [], locations: [{ id: 'showcase', name: 'Showcase', quantity: 8 }],
+      batches: [], suppliers: [], purchase_history: [], price_history: [], movements: [],
+      sales: { units_sold: 2, revenue: 60, known_cost_units: 2, unknown_cost_units: 0, known_cogs: 20, known_cost_revenue: 60, unknown_cost_revenue: 0, period_days: 30, velocity_per_day: 0.0667, days_of_stock: 120, classification: 'selling', gross_profit_on_known_cost: 40 },
+      stock_investment: { known_cost_inr: 80, unknown_cost_quantity: 0 },
+    })
   })
 
   it('previews an import and commits only a ready job', async () => {
@@ -101,5 +109,15 @@ describe('Catalogue, purchasing, and data tools', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
     expect(await screen.findByText('Received PVC pipe stock')).toBeTruthy()
     await waitFor(() => expect(mocks.getAuditEvents).toHaveBeenCalledWith('PVC pipe', '', 50, 0))
+  })
+
+  it('shows catalogue and stock intelligence for a selected product', async () => {
+    mocks.getCatalogue.mockResolvedValue([{ id: 'product-1', name: 'PVC pipe', brand: null, manufacturer_name: null, variant: null, product_code: null, category_id: null, size_value: null, size_unit: null, base_unit: 'pcs', reorder_level: 2, description: null, current_selling_price: 30, status: 'active' }])
+    render(<Modules />)
+    fireEvent.click(screen.getByRole('button', { name: 'Product information' }))
+    expect(await screen.findByText('Sales, last 30 days')).toBeTruthy()
+    expect(screen.getByText('Known current stock investment')).toBeTruthy()
+    expect(screen.getByText(/Gross profit on known-cost units: ₹40/)).toBeTruthy()
+    expect(mocks.getProductInformation).toHaveBeenCalledWith('product-1')
   })
 })

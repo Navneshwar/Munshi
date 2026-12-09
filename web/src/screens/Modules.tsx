@@ -1,14 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { allocatePayment, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
 import { cancelReminder, completeReminder, createReminder, getReminderHistory, getReminders, snoozeReminder, updateReminder, type Reminder, type ReminderHistory } from '../api'
-import { getAuditEvents, type AuditEvent } from '../api'
+import { getAuditEvents, getProductInformation, type AuditEvent, type ProductInformation } from '../api'
 
-type Area = 'catalogue' | 'purchases' | 'payments' | 'data' | 'reminders' | 'logs'
+type Area = 'catalogue' | 'product-info' | 'purchases' | 'payments' | 'data' | 'reminders' | 'logs'
 export default function Modules() {
   const [area, setArea] = useState<Area>('catalogue')
   return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">CATALOGUE · PURCHASING · DATA</span><h2>Shop operations</h2></div></div>
-    <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Payments &amp; credit</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button><button aria-pressed={area === 'reminders'} onClick={() => setArea('reminders')}>Reminders</button><button aria-pressed={area === 'logs'} onClick={() => setArea('logs')}>Logs</button></div>
-    {area === 'catalogue' ? <Catalogue /> : area === 'purchases' ? <Purchases /> : area === 'payments' ? <PaymentsCredit /> : area === 'data' ? <DataTools /> : area === 'reminders' ? <Reminders /> : <AuditLogs />}
+    <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'product-info'} onClick={() => setArea('product-info')}>Product information</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Payments &amp; credit</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button><button aria-pressed={area === 'reminders'} onClick={() => setArea('reminders')}>Reminders</button><button aria-pressed={area === 'logs'} onClick={() => setArea('logs')}>Logs</button></div>
+    {area === 'catalogue' ? <Catalogue /> : area === 'product-info' ? <ProductInformationView /> : area === 'purchases' ? <Purchases /> : area === 'payments' ? <PaymentsCredit /> : area === 'data' ? <DataTools /> : area === 'reminders' ? <Reminders /> : <AuditLogs />}
   </section>
 }
 
@@ -293,5 +293,48 @@ function AuditLogs() {
     {!busy && rows.length === 0 && <p className="empty-card">No activity matched this search.</p>}
     {rows.map(row => <article className="data-card" key={row.id}><div className="card-top"><strong>{row.description || row.event_type}</strong><span>{new Date(row.created_at).toLocaleString('en-IN')}</span></div><p>{row.event_type} · {row.entity_type} · {row.entity_id}</p>{(row.before_state || row.after_state || Object.keys(row.metadata).length > 0) && <details><summary>Change details</summary><pre>{JSON.stringify({ before: row.before_state, after: row.after_state, metadata: row.metadata }, null, 2)}</pre></details>}</article>)}
     <div className="row-actions"><button className="secondary" disabled={busy || offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</button><span>{total ? `${offset + 1}–${Math.min(offset + rows.length, total)} of ${total}` : '0 results'}</span><button className="secondary" disabled={busy || offset + rows.length >= total} onClick={() => setOffset(offset + 50)}>Next</button></div>
+  </section>
+}
+
+function ProductInformationView() {
+  const [products, setProducts] = useState<CatalogueProduct[]>([])
+  const [selected, setSelected] = useState('')
+  const [info, setInfo] = useState<ProductInformation | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    getCatalogue('', 'all').then(rows => { if (active) { setProducts(rows); if (rows[0]) setSelected(String(rows[0].id)) } })
+      .catch(e => { if (active) setError(e instanceof Error ? e.message : 'Could not load products.') })
+      .finally(() => { if (active) setBusy(false) })
+    return () => { active = false }
+  }, [])
+  useEffect(() => {
+    let active = true
+    if (!selected) { setInfo(null); return }
+    setBusy(true); setError('')
+    getProductInformation(selected).then(result => { if (active) setInfo(result) })
+      .catch(e => { if (active) setError(e instanceof Error ? e.message : 'Could not load product information.') })
+      .finally(() => { if (active) setBusy(false) })
+    return () => { active = false }
+  }, [selected])
+
+  return <section className="data-section"><div className="card-top"><h3>Product information</h3></div>
+    <label className="field-label">Product<select aria-label="Product" value={selected} onChange={event => setSelected(event.target.value)}><option value="">Choose a product</option>{products.map(product => <option key={product.id} value={product.id}>{product.name}{product.product_code ? ` · ${product.product_code}` : ''}</option>)}</select></label>
+    {busy && <p className="status-card">Loading product information…</p>}{error && <p role="alert" className="error-card">{error}</p>}
+    {!busy && !selected && <p className="empty-card">No catalogue products found.</p>}
+    {info && <>
+      <article className="data-card"><div className="card-top"><strong>{info.name}{info.variant ? ` · ${info.variant}` : ''}</strong><span>{info.category_name || 'Uncategorised'}</span></div>
+        <p>{[info.brand, info.manufacturer_name, info.product_code, info.size_value && info.size_unit ? `${info.size_value} ${info.size_unit}` : null, info.base_unit].filter(Boolean).join(' · ')}</p>
+        <p>Aliases: {info.aliases.length ? info.aliases.map(alias => alias.alias).join(', ') : 'None'}</p>
+        <p>Selling price: {info.current_selling_price == null ? 'Unknown' : `₹${info.current_selling_price}`} · Reorder level: {info.reorder_level} {info.base_unit}</p>
+      </article>
+      <div className="stat-grid">{info.locations.map(location => <div className="stat-tile" key={location.id}><span>{location.name} stock</span><b>{location.quantity} {info.base_unit}</b></div>)}<div className="stat-tile"><span>Known current stock investment</span><b>₹{info.stock_investment.known_cost_inr}</b><small>{info.stock_investment.unknown_cost_quantity} units have unknown cost</small></div></div>
+      <article className="data-card"><strong>Sales, last {info.sales.period_days} days</strong><p>{info.sales.units_sold} {info.base_unit} · ₹{info.sales.revenue} revenue · {info.sales.velocity_per_day.toFixed(2)} units/day</p><p>{info.sales.days_of_stock == null ? 'Stock cover unavailable' : `${info.sales.days_of_stock.toFixed(1)} days of current stock at this rate`} · {info.sales.classification.replaceAll('_', ' ')}</p><p>Gross profit on known-cost units: ₹{info.sales.gross_profit_on_known_cost.toFixed(2)}. Sales with unknown cost: ₹{info.sales.unknown_cost_revenue.toFixed(2)}. This is not net profit.</p></article>
+      <h4>Stock batches</h4>{!info.batches.length && <p className="empty-note">No batch history.</p>}{info.batches.map(batch => <article className="data-row" key={batch.id}><strong>{batch.remaining_quantity} {batch.unit} at {batch.location}</strong><span>{batch.supplier || 'Supplier unknown'} · cost {batch.unit_cost_snapshot == null ? 'unknown' : `₹${batch.unit_cost_snapshot}`} · expiry {batch.expiry_date || 'unknown'}</span></article>)}
+      <h4>Recent posted purchases</h4>{!info.purchase_history.length && <p className="empty-note">No posted purchases.</p>}{info.purchase_history.slice(0, 10).map((purchase, index) => <article className="data-row" key={`${purchase.bill_id}-${index}`}><strong>{purchase.supplier} · {purchase.bill_number || 'Purchase bill'}</strong><span>{purchase.bill_date} · {purchase.received_quantity}/{purchase.quantity} {purchase.unit} · ₹{purchase.unit_cost} per unit</span></article>)}
+      <h4>Recent selling-price changes</h4>{!info.price_history.length && <p className="empty-note">No price history.</p>}{info.price_history.slice(0, 10).map((price, index) => <article className="data-row" key={`${price.effective_at}-${index}`}><strong>{price.old_price == null ? 'Initial price' : `₹${price.old_price}`} → ₹{price.new_price}</strong><span>{price.source || 'Source unknown'} · {new Date(price.effective_at).toLocaleDateString('en-IN')}</span></article>)}
+    </>}
   </section>
 }

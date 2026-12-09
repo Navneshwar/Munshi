@@ -43,6 +43,18 @@ export type Reminder = { id: RecordId; linked_entity_type: string | null; linked
 export type ReminderHistory = { id: RecordId; action: string; previous_state: Record<string, unknown> | null; new_state: Record<string, unknown> | null; actor_id: RecordId | null; created_at: string }
 export type AuditEvent = { id: RecordId; event_type: string; entity_type: string; entity_id: RecordId; description: string | null; before_state: Record<string, unknown> | null; after_state: Record<string, unknown> | null; metadata: Record<string, unknown>; correlation_id: RecordId | null; created_at: string }
 export type AuditPage = { items: AuditEvent[]; total: number; limit: number; offset: number }
+export type ProductInformation = CatalogueProduct & {
+  category_name: string | null
+  aliases: { alias: string; language: string | null; source: string }[]
+  locations: { id: RecordId; name: string; quantity: number }[]
+  batches: { id: RecordId; supplier: string | null; supplier_lot_number: string | null; received_at: string; expiry_date: string | null; received_quantity: number; remaining_quantity: number; unit: string; unit_cost_snapshot: number | null; status: string; location: string }[]
+  suppliers: { id: RecordId; name: string; supplier_product_name: string | null; quoted_price: number | null; currency_code: string; moq: number | null; lead_time_days: number | null; last_verified_at: string | null }[]
+  purchase_history: { bill_id: RecordId; bill_number: string | null; bill_date: string; status: string; supplier_id: RecordId; supplier: string; quantity: number; unit: string; unit_cost: number; received_quantity: number }[]
+  price_history: { old_price: number | null; new_price: number; effective_at: string; source: string | null }[]
+  movements: Movement[]
+  sales: { units_sold: number; revenue: number; known_cost_units: number; unknown_cost_units: number; known_cogs: number; known_cost_revenue: number; unknown_cost_revenue: number; period_days: number; velocity_per_day: number; days_of_stock: number | null; classification: 'selling' | 'no_sales_in_stock' | 'no_sales_out_of_stock'; gross_profit_on_known_cost: number }
+  stock_investment: { known_cost_inr: number; unknown_cost_quantity: number }
+}
 
 export function parseApiDate(value: string): Date {
   // The API stores timestamps as naive UTC, so give those values an explicit zone before parsing.
@@ -163,6 +175,8 @@ export const getAuditEvents = (query = '', eventType = '', limit = 50, offset = 
   if (eventType.trim()) params.set('event_type', eventType.trim())
   return request<AuditPage>(`logs?${params}`)
 }
+export const getProductInformation = (id: RecordId, days = 30) =>
+  request<ProductInformation>(`products/${id}/intelligence?days=${days}`)
 export async function previewImport(module: 'products' | 'customers' | 'suppliers', file: File): Promise<ImportPreview> {
   let response: Response
   try { response = await fetch(`/api/data/imports/${module}/preview?file_name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }) }

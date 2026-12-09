@@ -19,6 +19,7 @@ from .modules.payments.routes import router as payments_router
 from .modules.credit.routes import router as credit_router
 from .modules.reminders.routes import router as reminders_router
 from .modules.audit.routes import router as audit_router
+from .modules.product_intelligence.routes import router as product_intelligence_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")  # shows the "munshi" sentence log
 
@@ -456,6 +457,7 @@ if engine.dialect.name == "postgresql":
     app.include_router(credit_router, prefix="/api")
     app.include_router(reminders_router, prefix="/api")
     app.include_router(audit_router, prefix="/api")
+    app.include_router(product_intelligence_router, prefix="/api")
     app.add_api_route("/api/stt", stt, methods=["POST"])
 else:
     app.include_router(api)

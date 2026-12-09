@@ -1,132 +1,92 @@
-# Munshi backend API contract
+# Munshi PostgreSQL API contract
 
-All routes are mounted below `/api`. JSON requests and responses use UTF-8. Validation errors use FastAPI's `422` response; missing records use `404`; conflicting state or duplicate unique values use `409`.
+This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the `DB_HOST` settings in Docker Compose. All routes are mounted below `/api`. Business IDs are UUIDs; JSON serializes them as strings. Authentication is intentionally deferred: runtime requests currently use the configured default shop, so this API is for the single-shop demo/development deployment.
 
-For screen-by-screen UI mapping, mutation refresh guidance and proposal rendering requirements, see [frontend-handoff.md](frontend-handoff.md).
+## Common behavior
 
-## Existing and extended endpoints
+- JSON uses UTF-8. Most writes return the updated record; create routes return `201`.
+- Invalid payloads return `422`, missing shop-scoped records return `404`, and duplicate/stale state or insufficient stock returns `409` with a `detail` message.
+- Every query is filtered by the configured shop ID. The default is `00000000-0000-4000-8000-000000000001`; override with `MUNSHI_SHOP_ID` after the shop exists.
+- Stock changing Talk actions return a proposal and do not mutate inventory until `/confirm`. Structured transfer preview also returns a proposal. Bill drafts do not reserve stock; completion rechecks stock.
+- Main records and audit events are committed together for transactional operations. Retryable operations require/reuse their idempotency key.
+
+## Routes
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/health` | Health and optional provider availability. |
-| GET | `/briefing` | Existing operational briefing, low stock, waiting requests, callbacks and supplier reorder groups. |
-| GET | `/insights?days=7` | Existing request and stock movement insights. Sales are not inferred from requests. |
-| POST | `/interpret` | Shared text/Talk interpretation and clarification entry point. |
-| POST | `/confirm` | Confirm a pending stock proposal using an idempotency key. |
-| POST | `/cancel` | Cancel a pending stock proposal. |
-| GET | `/items?q=` | Search products and include showcase, godown, total and reorder information. |
-| POST | `/items` | Create a product with optional aliases and initial location quantities. |
-| GET | `/items/{item_id}` | Product detail and current inventory. |
-| PATCH | `/items/{item_id}` | Update supplied product fields and optionally replace aliases. |
-| GET | `/inventory` | Inventory rows; optional `q` filter. |
-| GET | `/inventory/attention` | Products needing showcase restock, supplier reorder, or both. |
-| GET | `/inventory/movements?item_id=&limit=100` | Recent stock movement history. |
-| POST | `/inventory/transfers` | Prepare a transfer between showcase and godown. Confirmation uses an idempotency key. |
-| POST | `/receive` | Record a positive stock receipt at showcase or godown. |
-| GET | `/requests?status=&q=` | List/search requests; supported statuses are `waiting`, `arrived`, `called`, `undone`. |
-| POST | `/requests` | Record a customer request. |
-| GET | `/requests/{request_id}` | Request detail and status history. |
-| PATCH | `/requests/{request_id}/status` | Apply a supported request status transition. |
-| POST | `/requests/{request_id}/undo` | Undo a recent waiting request within the existing time limit. |
-| POST | `/requests/{request_id}/called` | Mark a waiting or arrived request called. |
-| GET/POST | `/customers` | List/search or create customers. |
-| GET/PATCH/DELETE | `/customers/{customer_id}` | Read, update, or delete a customer. Delete preserves requests and bills but unlinks their customer references. |
-| GET/POST | `/suppliers` | List/search or create suppliers. |
-| GET/PATCH/DELETE | `/suppliers/{supplier_id}` | Read, update, or delete a supplier. Delete preserves products and stock but unlinks their supplier references. |
-| GET/PATCH | `/settings` | Read or update shop details, language and units/defaults. |
-| GET | `/orders/{supplier_id}/draft` | Prepare a supplier order draft from current reorder calculations. Does not send it. |
-| GET | `/bills` | List completed bills, newest first. |
-| POST | `/bills` | Save a bill draft with immutable line snapshots and a caller-provided idempotency key. |
-| GET | `/bills/{bill_id}` | Read bill header and saved line snapshots. |
-| POST | `/bills/{bill_id}/complete` | Confirm bill, atomically deduct showcase stock and record movements. Completion is idempotent. |
-| POST | `/sample-data` | Load the fictional sample store only into an empty shop; repeat calls do not duplicate or overwrite data. |
-| POST | `/stt` | Optional Whisper transcription; browser speech recognition remains the default. |
-| GET/POST | `/catalogue/categories` | List categories or create a category with an optional parent. |
-| GET/POST | `/catalogue/products` | Search active products or create a product with structured identity fields and aliases. |
-| GET/PATCH | `/catalogue/products/{product_id}` | Read or update product identity; changes to selling price append history. |
-| GET | `/catalogue/products/{product_id}/price-history` | Read append-only selling-price history. |
-| GET | `/catalogue/products/resolve?q=` | Resolve exact code/name/alias or return ambiguous candidates. |
-| POST | `/catalogue/products/{product_id}/price` | Change selling price and append price history. |
-| GET/POST | `/purchases` | List purchase bills or create a draft with immutable line snapshots. |
-| GET | `/purchases/{bill_id}` | Read a purchase bill and its lines. |
-| POST | `/purchases/{bill_id}/post` | Post a draft once, receive quantities into godown, and record stock movements atomically. |
-| POST | `/data/imports/{module}/preview?file_name=` | Validate CSV or XLSX for `customers`, `suppliers`, or `products` and persist row diagnostics without business writes. Send file bytes as the request body and set `file_name` to retain its format. Product aliases are pipe-separated in the `aliases` column. |
-| POST | `/data/imports/{job_id}/commit` | Atomically commit a valid import preview; retries return the existing committed result. |
-| GET | `/data/exports/{module}?format=csv\|xlsx` | Download a CSV or XLSX export for `customers`, `suppliers`, or `products`; defaults to CSV. |
-| GET/POST | `/suppliers/{supplier_id}/products` | List or create a supplier-to-product catalogue mapping. |
-| GET/POST | `/suppliers/product-mappings/{mapping_id}/quotes` | Read append-only quote history or record a new observed quote. |
+| GET | `/health` | Database health and configured shop ID. |
+| POST | `/interpret` | Shared text/voice conversation entry point; returns reply, clarification, candidates or confirmation proposal. |
+| POST | `/confirm` | Confirm a pending proposal with `{proposal_id, idempotency_key}`. |
+| POST | `/cancel` | Cancel a pending proposal with `{proposal_id}`. |
+| GET | `/products?q=` | Active product catalogue records. |
+| GET/POST | `/items` | Legacy screen adapter for product list/create; uses UUID IDs and returns legacy field names. |
+| GET/PATCH | `/items/{item_id}` | Read/update product through the screen adapter. |
+| POST | `/products` | Create a structured catalogue product. |
+| PATCH | `/products/{product_id}` | Update product fields and optional aliases. |
+| GET/POST | `/catalogue/categories` | List/create categories. |
+| GET/POST | `/catalogue/products` | Search/create catalogue products. |
+| GET/PATCH | `/catalogue/products/{product_id}` | Read/update catalogue product. |
+| GET | `/catalogue/products/resolve?q=` | Exact/alias product resolution. |
+| GET | `/catalogue/products/{product_id}/price-history` | Append-only selling price history. |
+| POST | `/catalogue/products/{product_id}/price` | Change price and append price history. |
+| GET/POST | `/suppliers/{supplier_id}/products` | List/create supplier-product mappings. |
+| GET/POST | `/suppliers/product-mappings/{mapping_id}/quotes` | List/add supplier quote history. |
+| GET/POST | `/customers` | Search/list or create customers. |
+| GET/PATCH/DELETE | `/customers/{contact_id}` | Read/update/deactivate customer. |
+| GET/POST | `/suppliers` | Search/list or create suppliers. |
+| GET/PATCH/DELETE | `/suppliers/{contact_id}` | Read/update/deactivate supplier. |
+| GET/POST | `/requests` | Search/filter or record customer demand. |
+| GET | `/requests/{request_id}` | Request details and available history fields. |
+| PATCH | `/requests/{request_id}/status` | Change request status. Compatibility values `called` and `arrived` map to DDL values. |
+| POST | `/requests/{request_id}/called` | Mark a request fulfilled/called. |
+| POST | `/requests/{request_id}/undo` | Cancel/undo a recent request where eligible. |
+| GET | `/inventory` | Product balances for Showcase and Godown; optional `q`. |
+| GET | `/inventory/attention` | Showcase restock and supplier replenishment needs. |
+| GET | `/inventory/movements?product_id=&limit=` | Stock movement history. |
+| POST | `/inventory/transfers` | Prepare a transfer proposal; does not change stock. |
+| POST | `/inventory/receive` | Receive quantity into a named location and report newly available requests. |
+| POST | `/receive` | Legacy receive adapter accepting `item_id`, `qty`, and `location`. |
+| GET/POST | `/bills` | List or create a sale bill draft with frozen line snapshots. |
+| GET | `/bills/{bill_id}` | Bill header and saved line snapshots. |
+| POST | `/bills/{bill_id}/complete` | Confirm a bill; atomically deducts Showcase only and writes movement/audit records. |
+| GET/POST | `/purchases` | List/create supplier purchase bill drafts. |
+| GET | `/purchases/{bill_id}` | Purchase bill and lines. |
+| POST | `/purchases/{bill_id}/post` | Post purchase and receive into Godown atomically; retry-safe once posted. |
+| GET/PATCH | `/settings` | Read/update shop name, phone, address, language and unit defaults. |
+| POST | `/sample-data` or `/settings/sample-store` | Load fictional demo records only into an empty shop; repeated loads report existing state. |
+| GET | `/briefing` | Sales summary, recent bills/activity, inventory attention, requests and reorder groups. |
+| GET | `/insights?days=7` | Request, callback, shortage and receipt summary for a period. |
+| GET | `/orders/{supplier_id}/draft` | Prepare an unsent supplier WhatsApp order draft. |
+| POST | `/data/imports/{module}/preview?file_name=` | Preview CSV/XLSX for `products`, `customers` or `suppliers`; stores a validated import job. |
+| POST | `/data/imports/{job_id}/commit` | Commit a ready import job transactionally. |
+| GET | `/data/exports/{module}?format=csv\|xlsx` | Export shop-scoped products, customers or suppliers. |
+| POST | `/stt` | Optional speech-to-text provider route registered by the application. |
 
-Supplier product mappings capture the supplier’s product name/code, MOQ, lead time and availability. Quote submissions append a history row and update the mapping’s latest quoted price; they do not change the product selling price.
+### Core payloads
 
-## Product and inventory payloads
+Product creation (`POST /products` or `/catalogue/products`) accepts `name`, `base_unit`, and optional `brand`, `manufacturer_name`, `variant`, `product_code`, `category_id`, `size_value`, `size_unit`, `reorder_level`, `description`, `current_selling_price`, and `aliases`. Prices and quantities are decimal values. IDs in all requests are UUID strings.
 
-The new catalogue endpoints use the existing integer product IDs and `items` records. Product creation accepts `name`, `brand`, `manufacturer_name`, `variant`, optional `product_code`, `category_id`, `size_value`, `size_unit`, `base_unit`, `description`, `current_selling_price`, and language-tagged aliases. The old `/items` payload and response remain available for the existing frontend.
+Customer/supplier creation accepts `name` plus optional `phone`, `email`, `address`, `notes`; suppliers also accept `contact_person`, `payment_terms`, `credit_period_days`, and `credit_limit`.
 
-Product create example:
+Request creation accepts `requested_product_text`, optional `customer_id`, `resolved_product_id`, `quantity`, `unit` and `notes`. Legacy aliases `item_text`, `item_id`, and `count` are accepted by the screen adapter.
 
-```json
-{
-  "name": "PVC Pipe", "size": "3/4 inch", "unit": "length",
-  "brand": null, "price_inr": 160, "reorder_level": 10,
-  "supplier_id": 1, "aliases": ["mukkal pipe"],
-  "showcase": 8, "godown": 25
-}
-```
+Inventory transfer accepts `{product_id, quantity, source, destination}` where source/destination are `showcase` or `godown`; legacy aliases `item_id`, `qty`, `from`, and `to` are accepted. The response contains `confirmation_required` and a proposal ID. Confirm through `/confirm` with a newly generated key, reused unchanged on retry.
 
-Products return `id`, `name`, `size`, `label`, `unit`, `brand`, `price_inr`, `reorder_level`, `supplier_id`, `supplier`, `aliases`, `showcase`, `godown`, `total`, and `low`. `total` is always `showcase + godown`; `low` means total is at or below `reorder_level`.
+Sale draft accepts `{idempotency_key, customer_id?, lines:[{product_id, quantity}]}`; legacy aliases `item_id` and `qty` are accepted for lines. Current prices and product/customer names are snapshotted at draft time. `POST /bills/{id}/complete` rechecks active product and Showcase balance. It never consumes Godown stock.
 
-The briefing response also includes `sales_today_inr`, `sales_yesterday_inr`, `sales_change_percent` (null when yesterday had no sales), a dated `sales_last_7_days` series, `recent_bills`, and a combined `recent_activity` list built from completed bills and recorded stock movements.
+Purchase draft accepts `{supplier_id, bill_number?, bill_date, due_date?, payment_terms_snapshot?, lines:[{product_id, quantity, unit, unit_cost, description?, discount?, tax?}]}`. Posting receives line quantities into Godown and records stock batches, stock movements and audit events in one transaction.
 
-Attention rows add `showcase_restock` and `supplier_reorder` booleans, `showcase_restock_qty`, `supplier_reorder_qty`, and `recommended_action` (`bring_from_godown`, `reorder_from_supplier`, `both`, or `none`). Supplier reorder uses total stock and the existing reorder level. Showcase restock is a separate recommendation when showcase is below the reorder level (or empty) and godown has available stock.
+`GET /inventory` rows include `id`, `name`, `size`, `label`, `unit`, `price_inr`, `reorder_level`, `showcase`, `godown`, `total`, and product/supplier metadata. `GET /inventory/attention` distinguishes moving stock from Godown to Showcase from supplier reorder; either or both may apply.
 
-Transfer example:
+## Confirmation, transaction and retry rules
 
-```json
-{"item_id": 12, "qty": 2, "from": "godown", "to": "showcase"}
-```
+- LLM/rule parsing only proposes intent. Backend validation and confirmation own every write.
+- `/confirm` locks the pending proposal, rechecks relevant stock, records its decision and idempotency result, and commits the operation in one DB transaction.
+- Sales deduct from the Showcase location only. Insufficient Showcase quantity returns `409`; no partial deduction is committed.
+- Purchase posting receives into Godown. Repeating a successful post does not receive twice.
+- Sample Store returns actual status/counts and refuses to seed a shop with business data; it does not overwrite real shop records.
+- Import preview does not create business entities. Only a valid preview can be committed; duplicate conflicts abort the commit transaction.
 
-Transfer creates a confirmation proposal. The response includes `proposal`; clients call `/confirm` with its `id` and a unique `idempotency_key` after owner confirmation, or `/cancel` to cancel. The source balance is rechecked at confirmation.
+## Deliberate scope limits
 
-## Billing payloads and behavior
-
-Create bill draft:
-
-```json
-{
-  "idempotency_key": "draft-uuid", "customer_id": 3,
-  "lines": [{"item_id": 12, "qty": 2}]
-}
-```
-
-The response includes bill `id`, `status: "draft"`, customer, line snapshots (`item_name`, `item_size`, `unit`, `qty`, `unit_price_inr`, `amount_inr`) and `total_inr`. Each product must exist, quantity must be positive, and the product must have a known nonnegative price. Creating a draft does not change stock.
-
-`POST /bills/{bill_id}/complete` requires explicit confirmation by the caller. It revalidates showcase quantities, deducts showcase only, leaves godown unchanged, writes stock movements, marks the bill completed and commits all changes atomically. Insufficient showcase stock returns `409` with an actionable message; no godown fallback is performed. Repeating completion returns the completed bill without another deduction. Historical line snapshots never change when the catalogue changes.
-
-## Customer, supplier and request payloads
-
-Customer example: `{"name":"Murugan","phone":"919800000001"}`. Supplier example: `{"name":"Ravi","whatsapp":"919000000001"}`. Names are required; phone and WhatsApp values may be omitted. Duplicate names return `409`. Delete returns `{"deleted":true,"kind":"customer|supplier","id":1,"detached":{"requests":2,"bills":1}}` for customers or `{"detached":{"items":2}}` for suppliers. Deleting an unknown contact returns `404`.
-
-Settings use `{"shop_name":"Munshi Auto Spares","phone":"+91 98765 43210","address":"Coimbatore, Tamil Nadu","language":"Tamil","units":{"quantity":"pcs"}}`. PATCH only changes supplied fields.
-
-Request example: `{"customer_id":1,"item_id":12,"item_text":"PVC Pipe 3/4 inch","count":2}`. At least an `item_id` or nonempty `item_text` is required. The status endpoint allows waiting → arrived/called and arrived → called; undone remains available only through the existing short-window undo operation. Request detail includes status history.
-
-## Sample Store response
-
-The endpoint returns `{"status":"loaded"|"already_loaded"|"failed","loaded":true|false,"counts":{"items":30,"aliases":45,"customers":5,"suppliers":3,"requests":4}}` for the current fictional dataset. Counts always reflect the database's actual contents. A populated shop is left unchanged and returns `already_loaded`. Loading is all-or-nothing; a failed load rolls back and returns the actual post-rollback counts.
-
-## Validation and error behavior
-
-| Area | Validation and responses |
-| --- | --- |
-| Product create/update | Required name and unit; quantities, price and reorder level cannot be negative. Missing item/supplier is 404; duplicate name+size is 409; invalid fields are 422. |
-| Receive/transfer | Quantity must be positive and location must be showcase or godown. Unknown item is 404. A transfer from an insufficient source returns a normal interpretation response without a proposal; otherwise it returns a proposal for confirmation. |
-| Requests | Count must be positive and a valid customer/product reference must exist. Unknown request is 404; unsupported status transition is 409; the existing undo endpoint enforces its short undo window. |
-| Customers/suppliers | Name is required. Unknown record is 404; duplicate name is 409; invalid fields are 422. Delete unlinks dependent records but preserves requests, bills, products and stock. |
-| Bills | Lines are required, quantities must be positive, customer/product references must exist, and each product must have a known nonnegative price. Reusing a draft key with different contents is 409. Insufficient showcase stock during completion is 409 and leaves the draft, stock, and movement history unchanged. |
-| Talk/confirmation | Invalid proposal IDs are 404; expired or cancelled proposals are 409; validation conflicts never write stock. Confirmation is idempotent by key and proposal. |
-
-## Talk coverage and confirmation
-
-`POST /interpret` remains the shared conversation endpoint for the persistent Talk overlay and dedicated Talk page. It accepts `{"text":"...","item_id":null,"alternatives":[]}` and returns structured reply fields, candidates, balances, saved request ID, or a proposal. Existing stock transfers, single-item sale commands, add-product commands, and customer/supplier creation return previews and require /confirm; sale confirmation uses the same bill snapshot/stock transaction as the structured API. Product creation by Talk starts with unknown price and zero stock, which the owner can then fill through the product API. The deterministic parser remains available without an external model key. Customer/supplier reads and updates remain structured API operations.
-
-Current deterministic command examples include “godown-la irundhu anju box anchor bolt 10 mm showcase-ku eduthutu vaa” (transfer proposal), “Murugan truck air filter kettaaru, illa” (record refused demand), “Truck air filter evlo irukku” (stock answer), “Ravi-ku order anuppu” (supplier order draft), “Sold 2 CPVC pipe 3/4 inch” (bill preview), “Add new item workshop filter” (product preview), and “Add customer Vasan phone 9876543210” (contact preview). The same endpoint accepts English, Tanglish and supported Tamil-script terms; ambiguous product names return candidate choices instead of guessing.
+The current single-shop runtime does not authenticate users or enforce RBAC. Payments, customer-credit ledger operations, purchase adjustments and multi-shop identity resolution are not implemented. The DDL contains identity/credit foundations, but these APIs do not imply those features are active.

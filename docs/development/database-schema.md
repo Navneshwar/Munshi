@@ -1,62 +1,48 @@
-# Database schema
+# PostgreSQL database schema
 
-The SQLAlchemy models are defined in `api/app/models.py` and the module model packages. PostgreSQL is the default runtime database. Alembic owns schema upgrades; application startup does not use `create_all` to modify a deployed schema.
+The PostgreSQL production/demo runtime uses the UUID, shop-scoped schema defined in [`api/migrations/target_schema_v2.sql`](../../api/migrations/target_schema_v2.sql). SQLAlchemy Core queries in `api/app/postgres_api.py` target that schema. The older ORM in `api/app/models.py` remains for the isolated SQLite prototype and its regression tests; it does not describe the PostgreSQL production schema.
 
-## Tables
+## Initialization and shop scope
 
-| Table | Purpose | Important fields |
-|---|---|---|
-| `suppliers` | Supplier directory | `id`, `name`, `whatsapp` |
-| `items` | Shop catalogue | `id`, `name`, `size`, `unit`, `brand`, `price_inr`, `reorder_level`, `supplier_id` |
-| `categories` | Parent/child product categories | `id`, `parent_id`, `name`, `status` |
-| `item_aliases` | Alternate shop vocabulary | `id`, `item_id`, `alias`, normalized form, language and source |
-| `product_price_history` | Append-only selling-price changes | `product_id`, old/new price, effective timestamp, source |
-| `inventory` | Quantity by item and location | Composite key `item_id`, `location`; `qty` |
-| `stock_movements` | Movement/shortage/receipt history | `item_id`, `from_location`, `to_location`, `qty`, `reason`, `created_at` |
-| `customers` | Customer directory | `id`, `name`, optional `phone` |
-| `customer_requests` | Turned-away demand and callback lifecycle | `item_id`, `item_text`, `customer_id`, `count`, `status`, timestamps |
-| `proposals` | Pending stock-operation proposals | `action` JSON, `status`, `created_at`, `expires_at` |
-| `operations` | Idempotent operation result | `idempotency_key`, `proposal_id`, `result` JSON |
-| `bills` | Draft/completed bill header | Optional customer, unique idempotency key, status, total and timestamps |
-| `bill_lines` | Immutable bill line snapshot | Product reference plus saved name, size, unit, quantity, unit price and amount |
-| `customer_request_history` | Request status transitions | Request FK, previous/new status and timestamp |
-| `shop_settings` | Single-shop settings | Shop name, phone, address, language and units JSON |
+The API uses `DATABASE_URL`, or the `DB_HOST`/`POSTGRES_*` variables from Docker Compose. On each PostgreSQL request, `get_db()` ensures the configured shop exists and initializes its `Showcase` and `Godown` locations. The default shop UUID is `00000000-0000-4000-8000-000000000001`; configure an existing shop with `MUNSHI_SHOP_ID` and optionally set `MUNSHI_SHOP_NAME`. All PostgreSQL business queries include the selected shop ID. Authentication and membership-based active-shop resolution are deferred.
 
-## Relationships and constraints
+## Main relationships
 
-- `items.supplier_id` references `suppliers.id`.
-- `item_aliases.item_id` references `items.id`; aliases are deleted with their item.
-- `inventory.item_id` references `items.id`.
-- `stock_movements.item_id` references `items.id`.
-- `customer_requests.item_id` and `customer_id` are nullable foreign keys.
-- `proposals` are referenced by `operations`.
-- Inventory uses a check constraint `qty >= 0`.
-- `operations.idempotency_key` is the primary key.
-- Bill creation keys are unique. Bill line snapshots preserve historical labels and prices.
-- Product codes are unique when present; product status is constrained to active, inactive or archived.
-- Catalogue additions retain the existing `items` table and integer product IDs for compatibility. Legacy routes and identifiers remain usable.
+- `shops` is the tenant root. `users` and `shop_memberships` establish the future identity layer.
+- `categories` and `products` are shop scoped. `product_aliases`, `product_price_history`, and `product_embeddings` attach catalogue metadata to products.
+- `customers`, `customer_requests`, `customer_credit_policies`, and `credit_ledger_entries` hold customer records, requests, and the future credit foundation.
+- `suppliers`, `supplier_products`, and `supplier_product_price_history` hold suppliers, product mappings, and quoted prices.
+- `stock_locations` define Showcase/Godown. `inventory_balances` is the current quantity by product/location. `stock_batches` retains receipt/cost provenance. `stock_movements` is the operational ledger for receipts, transfers, sales and adjustments.
+- `sales_bills`/`sales_bill_lines` preserve sales snapshots. `purchase_bills`/`purchase_bill_lines` preserve supplier purchase snapshots. Confirm/post operations write associated stock records transactionally.
+- `approval_proposals`, `approval_decisions`, `conversation_sessions`, `conversation_turns`, and `idempotency_records` support backend-controlled Talk workflows and retries.
+- `audit_events` records relevant changes. `import_jobs`, `import_rows`, and `export_jobs` track import/export work.
 
-## Important business semantics
+## Stock and billing invariants
 
-- Location values are `showcase` and `godown`.
-- Total stock is derived; it is not stored as a separate inventory column.
-- Request statuses are `waiting`, `arrived`, `called`, `undone`.
-- Proposal statuses include `awaiting_confirmation`, `committed`, `cancelled`.
-- Movement reasons used in code include `move`, `shortage`, `receive`, `adjust`, and `sale`.
-- Prices are nullable. A missing price must remain unknown.
-- Bills require known prices and sufficient showcase stock at completion; completed bill deductions and stock movement rows are written in the same database transaction.
-- Existing operational timestamps remain naive UTC for compatibility with the legacy application. New catalogue history timestamps use timezone-aware UTC.
+- Total inventory is the sum of `inventory_balances.quantity` across active shop locations. Showcase and Godown are separate `stock_locations`.
+- Quantities cannot be negative. Receiving and transfer operations append movements and update balances within a transaction.
+- Supplier reorder uses `products.reorder_level` against total stock. Showcase replenishment is a separate recommendation based on Showcase quantity and available Godown stock.
+- A sale confirmation validates current product and Showcase quantity, saves immutable line snapshots, deducts only Showcase, writes movements/audit records, and commits atomically. Drafts do not reserve stock.
+- A purchase post writes batch/stock receipt and movement records to Godown with the bill status in one transaction. A posted bill cannot receive twice.
+- Business tables carry `shop_id`; constraints and application queries keep records scoped to a shop.
 
-## Upgrade compatibility
+## Migration history and compatibility
 
-## Migration history
+Alembic is the single migration history under `api/migrations/versions`:
 
-`api/migrations/versions/0001_legacy_schema.py` establishes the current schema on PostgreSQL with existing integer IDs. `0002_catalogue_fields.py` adds catalogue fields and history. Existing SQLite data is transferred with `python -m app.migrate_legacy_sqlite <sqlite-file>` after `alembic upgrade head`; the source file is read-only and the target must be empty.
+| Revision | Purpose |
+| --- | --- |
+| `0001`–`0004` | Prototype PostgreSQL schema changes. |
+| `0005_target_ddl_schema` | Replaces prior public business tables with the approved UUID/shop-scoped target schema. This migration is intentionally destructive, as explicitly authorized for this fresh foundation; it has no automatic downgrade. |
+| `0006_shop_settings_and_reorder` | Conditionally adds shop contact/language/unit settings and product `reorder_level` plus its nonnegative check when missing. |
 
-The current stage remains single-shop and does not add authentication or RBAC. Tenant ownership and authorization are deferred as requested and must be designed before multi-shop deployment.
+`0005` reads the SQL from `target_schema_v2.sql`; keep the baseline and migration DDL aligned. `0006` supports upgrading the supplied DDL baseline as well as installations where those additive columns are absent. Its downgrade intentionally retains the additive columns because the revised baseline includes them and removing live values would be unsafe.
 
-## Persistence configuration
+Apply with `alembic upgrade head` from `api/`. Do not use `create_all()` as a PostgreSQL migration mechanism. The SQLite test fixture creates only the prototype ORM schema in a temporary database and does not exercise PostgreSQL DDL compatibility.
 
-- Local code default: `postgresql+psycopg://munshi:munshi-dev-only@localhost:5432/munshi`.
-- Docker Compose: PostgreSQL service `db`, persistent volume `munshi-postgres`.
-- Legacy SQLite data stays in the `munshi-data` volume until separately retired.
+## Runtime selection
+
+- Docker Compose uses PostgreSQL with the pgvector-enabled image required by the schema extension.
+- Set `DATABASE_URL` for non-Compose PostgreSQL deployments, or provide `DB_HOST`, `DB_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`.
+- SQLite models/routes are retained only for the existing prototype tests; PostgreSQL selects the shop-scoped UUID API router.
+- Never store credentials in tracked files. `.env` is local configuration; `.env.example` documents names only.

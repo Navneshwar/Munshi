@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import actions, briefing, management, parser_llm, replies, sample_data
-from .db import get_db
+from .db import engine, get_db
 from .models import Item
 from .modules.catalogue.routes import router as catalogue_router
 from .modules.purchasing.routes import router as purchasing_router
@@ -410,8 +410,16 @@ async def stt(request: Request):
         raise HTTPException(502, "speech-to-text provider failed")
 
 
-app.include_router(api)
-app.include_router(catalogue_router, prefix="/api")
-app.include_router(purchasing_router, prefix="/api")
-app.include_router(data_router, prefix="/api")
-app.include_router(supplier_catalogue_router, prefix="/api")
+if engine.dialect.name == "postgresql":
+    # Production PostgreSQL schema uses shop-scoped UUID records. The SQLite
+    # prototype handlers below remain wired only for the isolated test suite.
+    from .postgres_api import router as postgres_router
+
+    app.include_router(postgres_router, prefix="/api")
+    app.add_api_route("/api/stt", stt, methods=["POST"])
+else:
+    app.include_router(api)
+    app.include_router(catalogue_router, prefix="/api")
+    app.include_router(purchasing_router, prefix="/api")
+    app.include_router(data_router, prefix="/api")
+    app.include_router(supplier_catalogue_router, prefix="/api")

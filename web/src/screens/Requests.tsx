@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { createRequest, getCustomers, getItems, getRequest, getRequests, markCalled, parseApiDate, undoRequest, updateRequestStatus, type CustomerProfile, type RequestItem, type StockItem } from '../api'
+import { createRequest, getCustomers, getItems, getRequest, getRequests, markCalled, parseApiDate, undoRequest, updateRequestStatus, type CustomerProfile, type RecordId, type RequestItem, type StockItem } from '../api'
 
 type Filter = '' | 'waiting' | 'arrived' | 'called'
 export default function Requests() {
@@ -11,7 +11,7 @@ export default function Requests() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(Date.now())
-  const [expanded, setExpanded] = useState<number | null>(null)
+  const [expanded, setExpanded] = useState<RecordId | null>(null)
   const [history, setHistory] = useState<{ from_status: string | null; to_status: string; created_at: string }[]>([])
   const [adding, setAdding] = useState(false)
   const [customerId, setCustomerId] = useState('')
@@ -23,21 +23,21 @@ export default function Requests() {
   useEffect(() => { void Promise.all([getCustomers(), getItems()]).then(([people, stock]) => { setCustomers(people); setProducts(stock) }).catch(() => undefined) }, [])
   useEffect(() => { if (!items.some(item => item.status === 'waiting')) return; const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer) }, [items])
 
-  async function update(id: number, action: 'called' | 'arrived' | 'undo') { setBusy(true); setError(''); try { if (action === 'called') await markCalled(id); else if (action === 'arrived') await updateRequestStatus(id, 'arrived'); else await undoRequest(id); await refresh() } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this request.') } finally { setBusy(false) } }
+  async function update(id: RecordId, action: 'called' | 'arrived' | 'undo') { setBusy(true); setError(''); try { if (action === 'called') await markCalled(id); else if (action === 'arrived') await updateRequestStatus(id, 'arrived'); else await undoRequest(id); await refresh() } catch (e) { setError(e instanceof Error ? e.message : 'Could not update this request.') } finally { setBusy(false) } }
   async function add(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
     try {
       const amount = Number(count)
       if (!Number.isInteger(amount) || amount < 1) throw new Error('Enter a positive whole quantity.')
       if (!itemId && !itemText.trim()) throw new Error('Choose an item or enter the product name.')
-      await createRequest({ customer_id: customerId ? Number(customerId) : null, item_id: itemId ? Number(itemId) : null, item_text: itemId ? undefined : itemText.trim(), count: amount })
-      setAdding(false); setItemId(''); setItemText(''); setCount('1'); await refresh()
+      await createRequest({ customer_id: customerId || null, item_id: itemId || null, item_text: itemId ? undefined : itemText.trim(), count: amount })
+      setAdding(false); setCustomerId(''); setItemId(''); setItemText(''); setCount('1'); await refresh()
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save this request.') }
     finally { setBusy(false) }
   }
-  async function showHistory(id: number) {
+  async function showHistory(id: RecordId) {
     setError('')
-    try { const detail = await getRequest(id); setHistory(detail.history); setExpanded(expanded === id ? null : id) }
+    try { const detail = await getRequest(id); setHistory(detail.history); setExpanded(String(expanded) === String(id) ? null : id) }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load request history.') }
   }
 
@@ -48,7 +48,7 @@ export default function Requests() {
     <div className="request-list">{items.map(item => {
       const createdAt = parseApiDate(item.created_at).getTime()
       const undoSeconds = Math.max(0, Math.ceil((10000 - (now - createdAt)) / 1000))
-      return <article className="data-card" key={item.id}><div className="card-top"><strong>{item.customer || 'Customer'}</strong><span className={`status-chip ${item.status}`}>{item.status}</span></div><p>{item.item}{item.size ? ` · ${item.size}` : ''}</p><span>{item.count} requested · {item.value_inr == null ? 'Value unknown' : `₹${item.value_inr}`}</span><small>Added {parseApiDate(item.created_at).toLocaleString('en-IN')}</small>{item.arrived_at && <small>Arrived {parseApiDate(item.arrived_at).toLocaleString('en-IN')}</small>}{item.called_at && <small>Called {parseApiDate(item.called_at).toLocaleString('en-IN')}</small>}<div className="row-actions">{item.status === 'arrived' && item.customer_phone && <a className="row-action-link" href={`tel:+${item.customer_phone.replace(/^\+/, '')}`}>Call customer</a>}{item.status === 'waiting' && <button disabled={busy} onClick={() => void update(item.id, 'arrived')}>Mark arrived</button>}{item.status !== 'called' && <button disabled={busy} onClick={() => void update(item.id, 'called')}>Mark called</button>}{item.status === 'waiting' && undoSeconds > 0 && <button className="secondary" disabled={busy} onClick={() => void update(item.id, 'undo')}>Undo ({undoSeconds}s)</button>}<button className="secondary" onClick={() => void showHistory(item.id)}>History</button></div>{expanded === item.id && <div className="contact-history"><strong>Status history</strong>{history.map((entry, index) => <p key={`${entry.created_at}-${index}`}>{entry.from_status ?? 'Created'} → {entry.to_status} · {parseApiDate(entry.created_at).toLocaleString('en-IN')}</p>)}</div>}</article>
+      return <article className="data-card" key={item.id}><div className="card-top"><strong>{item.customer || 'Customer'}</strong><span className={`status-chip ${item.status}`}>{item.status}</span></div><p>{item.item}{item.size ? ` · ${item.size}` : ''}</p><span>{item.count == null ? 'Quantity unknown' : `${item.count} requested`} · {item.value_inr == null ? 'Value unknown' : `₹${item.value_inr}`}</span><small>Added {parseApiDate(item.created_at).toLocaleString('en-IN')}</small>{item.arrived_at && <small>Arrived {parseApiDate(item.arrived_at).toLocaleString('en-IN')}</small>}{item.called_at && <small>Called {parseApiDate(item.called_at).toLocaleString('en-IN')}</small>}<div className="row-actions">{item.status === 'arrived' && item.customer_phone && <a className="row-action-link" href={`tel:+${item.customer_phone.replace(/^\+/, '')}`}>Call customer</a>}{item.status === 'waiting' && <button disabled={busy} onClick={() => void update(item.id, 'arrived')}>Mark arrived</button>}{item.status !== 'called' && item.status !== 'undone' && <button disabled={busy} onClick={() => void update(item.id, 'called')}>Mark called</button>}{item.status === 'waiting' && undoSeconds > 0 && <button className="secondary" disabled={busy} onClick={() => void update(item.id, 'undo')}>Undo ({undoSeconds}s)</button>}<button className="secondary" onClick={() => void showHistory(item.id)}>History</button></div>{String(expanded) === String(item.id) && <div className="contact-history"><strong>Status history</strong>{history.map((entry, index) => <p key={`${entry.created_at}-${index}`}>{entry.from_status ?? 'Created'} → {entry.to_status} · {parseApiDate(entry.created_at).toLocaleString('en-IN')}</p>)}</div>}</article>
     })}</div>
   </section>
 }

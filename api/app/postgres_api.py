@@ -1,0 +1,1979 @@
+"""PostgreSQL API for the shop-scoped UUID schema.
+
+The original SQLite prototype remains available to its unit tests. Runtime
+PostgreSQL requests use this module so queries target the approved DDL.
+"""
+from __future__ import annotations
+
+import hashlib
+import csv
+import io
+import json
+import uuid
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
+from pydantic import AliasChoices, BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from .db import DEFAULT_SHOP_ID, get_db
+
+router = APIRouter()
+
+
+def _shop(db: Session) -> uuid.UUID:
+    return db.info["shop_id"]
+
+
+def _one(db: Session, sql: str, **params: Any) -> dict | None:
+    row = db.execute(text(sql), params).mappings().first()
+    return dict(row) if row else None
+
+
+def _all(db: Session, sql: str, **params: Any) -> list[dict]:
+    return [dict(row) for row in db.execute(text(sql), params).mappings().all()]
+
+
+def _audit(db: Session, event: str, entity_type: str, entity_id: uuid.UUID,
+           description: str, before: dict | None = None, after: dict | None = None) -> None:
+    db.execute(text("""INSERT INTO audit_events(shop_id,event_type,entity_type,entity_id,description,
+        before_state,after_state) VALUES(:shop,:event,:type,:id,:description,CAST(:before AS jsonb),CAST(:after AS jsonb))"""),
+        {"shop": _shop(db), "event": event, "type": entity_type, "id": entity_id,
+         "description": description, "before": json.dumps(before, default=str) if before is not None else None,
+         "after": json.dumps(after, default=str) if after is not None else None})
+
+
+def _locations(db: Session) -> dict[str, uuid.UUID]:
+    rows = _all(db, """SELECT id, name FROM stock_locations WHERE shop_id=:shop
+                       AND name IN ('Showcase','Godown')""", shop=_shop(db))
+    found = {r["name"].lower(): r["id"] for r in rows}
+    for name in ("Showcase", "Godown"):
+        if name.lower() not in found:
+            row = _one(db, """INSERT INTO stock_locations(shop_id,name,location_type)
+                               VALUES(:shop,:name,:kind) RETURNING id""",
+                       shop=_shop(db), name=name, kind="showcase" if name == "Showcase" else "storage")
+            found[name.lower()] = row["id"]
+    return found
+
+
+class ProductIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    brand: str | None = None
+    manufacturer_name: str | None = None
+    variant: str | None = None
+    product_code: str | None = None
+    category_id: uuid.UUID | None = None
+    size_value: Decimal | None = Field(default=None, gt=0)
+    size_unit: str | None = None
+    base_unit: str = "pcs"
+    reorder_level: Decimal = Field(default=Decimal("0"), ge=0)
+    description: str | None = None
+    current_selling_price: Decimal | None = Field(default=None, ge=0)
+    aliases: list[str] = Field(default_factory=list, max_length=30)
+
+
+class ProductPatch(BaseModel):
+    name: str | None = None
+    brand: str | None = None
+    manufacturer_name: str | None = None
+    variant: str | None = None
+    product_code: str | None = None
+    category_id: uuid.UUID | None = None
+    size_value: Decimal | None = None
+    size_unit: str | None = None
+    base_unit: str | None = None
+    reorder_level: Decimal | None = Field(default=None, ge=0)
+    description: str | None = None
+    current_selling_price: Decimal | None = Field(default=None, ge=0)
+    aliases: list[str] | None = Field(default=None, max_length=30)
+    status: str | None = None
+
+
+class ContactIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    phone: str | None = None
+    whatsapp: str | None = None
+    email: str | None = None
+    address: str | None = None
+    customer_type: str | None = None
+    contact_person: str | None = None
+    payment_terms: str | None = None
+    credit_period_days: int | None = Field(default=None, ge=0)
+    credit_limit: Decimal | None = Field(default=None, ge=0)
+    notes: str | None = None
+
+
+class ContactPatch(BaseModel):
+    name: str | None = None
+    phone: str | None = None
+    whatsapp: str | None = None
+    email: str | None = None
+    address: str | None = None
+    customer_type: str | None = None
+    contact_person: str | None = None
+    payment_terms: str | None = None
+    credit_period_days: int | None = None
+    credit_limit: Decimal | None = None
+    notes: str | None = None
+
+
+class RequestIn(BaseModel):
+    customer_id: uuid.UUID | None = None
+    requested_product_text: str | None = Field(default=None, min_length=1, max_length=500, validation_alias=AliasChoices("requested_product_text", "item_text"))
+    resolved_product_id: uuid.UUID | None = Field(default=None, validation_alias=AliasChoices("resolved_product_id", "item_id"))
+    quantity: Decimal | None = Field(default=None, gt=0, validation_alias=AliasChoices("quantity", "count"))
+    unit: str | None = None
+    notes: str | None = None
+
+
+class BillLineIn(BaseModel):
+    product_id: uuid.UUID = Field(validation_alias=AliasChoices("product_id", "item_id"))
+    quantity: Decimal = Field(gt=0, validation_alias=AliasChoices("quantity", "qty"))
+
+
+class BillIn(BaseModel):
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    customer_id: uuid.UUID | None = None
+    lines: list[BillLineIn] = Field(min_length=1, max_length=100)
+
+
+class PurchaseLineIn(BaseModel):
+    product_id: uuid.UUID
+    quantity: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
+    unit_cost: Decimal = Field(ge=0, max_digits=14, decimal_places=4)
+    unit: str = Field(min_length=1, max_length=40)
+    description: str | None = None
+    discount: Decimal = Field(default=Decimal("0"), ge=0)
+    tax: Decimal = Field(default=Decimal("0"), ge=0)
+
+
+class PurchaseIn(BaseModel):
+    supplier_id: uuid.UUID
+    bill_number: str | None = None
+    bill_date: date
+    due_date: date | None = None
+    payment_terms_snapshot: str | None = None
+    lines: list[PurchaseLineIn] = Field(min_length=1, max_length=100)
+
+
+class TransferBody(BaseModel):
+    product_id: uuid.UUID = Field(validation_alias=AliasChoices("product_id", "item_id"))
+    quantity: Decimal = Field(gt=0, validation_alias=AliasChoices("quantity", "qty"))
+    source: str = Field(validation_alias=AliasChoices("source", "from"))
+    destination: str = Field(validation_alias=AliasChoices("destination", "to"))
+
+
+class RequestStatusBody(BaseModel):
+    status: str
+
+
+class SettingsBody(BaseModel):
+    shop_name: str | None = None
+    phone: str | None = None
+    address: str | None = None
+    language: str | None = None
+    units: dict[str, str] | None = None
+
+
+class CategoryIn(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    parent_id: uuid.UUID | None = None
+
+
+class PriceIn(BaseModel):
+    price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+
+
+class SupplierProductIn(BaseModel):
+    product_id: uuid.UUID
+    supplier_product_name: str | None = None
+    supplier_product_code: str | None = None
+    quoted_price: Decimal | None = Field(default=None, ge=0)
+    currency_code: str = "INR"
+    moq: Decimal | None = Field(default=None, gt=0)
+    lead_time_days: int | None = Field(default=None, ge=0)
+
+
+class InterpretBody(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    item_id: uuid.UUID | None = None
+    alternatives: list[str] = Field(default_factory=list, max_length=5)
+
+
+class ConfirmBody(BaseModel):
+    proposal_id: uuid.UUID
+    idempotency_key: str = Field(min_length=1, max_length=200)
+
+
+class CancelBody(BaseModel):
+    proposal_id: uuid.UUID
+
+
+@router.get("/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    return {"ok": True, "database": "postgresql", "shop_id": str(_shop(db)),
+            "keys": {"openai": False, "groq": False, "local_ai": False, "google_tts": False}}
+
+
+def _session_id(db: Session) -> uuid.UUID:
+    row = _one(db, "SELECT id FROM conversation_sessions WHERE shop_id=:shop AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1",
+               shop=_shop(db))
+    if row:
+        return row["id"]
+    row = _one(db, "INSERT INTO conversation_sessions(shop_id,channel) VALUES(:shop,'talk') RETURNING id", shop=_shop(db))
+    return row["id"]
+
+
+def _turn(db: Session, session_id: uuid.UUID, direction: str, transcript: str, intent: str | None = None,
+          status: str | None = None, slots: dict | None = None) -> None:
+    db.execute(text("""INSERT INTO conversation_turns(shop_id,session_id,direction,transcript,intent_name,status,extracted_slots)
+        VALUES(:shop,:session,:direction,:transcript,:intent,:status,CAST(:slots AS jsonb))"""),
+        {"shop": _shop(db), "session": session_id, "direction": direction, "transcript": transcript,
+        "intent": intent, "status": status, "slots": json.dumps(slots or {}, default=str)})
+
+
+def _find_product(db: Session, phrase: str | None, requested_size: str | None = None):
+    if not phrase:
+        return None, []
+    from rapidfuzz import fuzz
+    from .normalise import sound
+
+    normalized = " ".join(phrase.casefold().split())
+    size_value = size_unit = None
+    if requested_size:
+        size_value, size_unit = _parse_legacy_size(requested_size)
+    products = _all(db, """SELECT p.*, COALESCE((SELECT jsonb_agg(a.alias)
+          FROM product_aliases a WHERE a.shop_id=p.shop_id AND a.product_id=p.id),'[]'::jsonb) AS aliases
+        FROM products p WHERE p.shop_id=:shop AND p.status='active'
+          AND (:has_size=false OR (p.size_value=:size_value AND lower(p.size_unit)=lower(:size_unit)))
+        ORDER BY p.name,p.id""", shop=_shop(db), has_size=bool(requested_size),
+        size_value=size_value, size_unit=size_unit)
+    exact = [p for p in products if normalized == " ".join(p["name"].casefold().split()) or
+             normalized in {" ".join(a.casefold().split()) for a in p["aliases"]}]
+    if len(exact) == 1:
+        return exact[0], []
+    if len(exact) > 1:
+        return None, exact
+    short_query = len(normalized.split()) == 1 and len(normalized) <= 4
+    def score(candidate: str) -> float:
+        return max(fuzz.token_set_ratio(normalized, candidate.casefold()),
+                   fuzz.token_set_ratio(sound(normalized), sound(candidate.casefold())))
+    scored = []
+    for product in products:
+        options = [product["name"]]
+        if not short_query:
+            options.extend(product["aliases"])
+        value = max((score(option) for option in options), default=0)
+        if value >= 60:
+            scored.append((value, product))
+    scored.sort(key=lambda pair: (-pair[0], pair[1]["name"].casefold()))
+    if not scored:
+        return None, []
+    best = scored[0][0]
+    second = scored[1][0] if len(scored) > 1 else 0
+    if best >= 85 and best-second >= 10:
+        return scored[0][1], []
+    cutoff = scored[min(2, len(scored)-1)][0]
+    return None, [product for value, product in scored if value >= cutoff][:8]
+
+
+def _save_proposal(db: Session, proposal_type: str, entity_type: str, entity_id: uuid.UUID,
+                   payload: dict) -> dict:
+    encoded = json.dumps(payload, sort_keys=True, default=str)
+    row = _one(db, """INSERT INTO approval_proposals(shop_id,proposal_type,entity_type,entity_id,payload_json,
+        payload_hash,status,expires_at) VALUES(:shop,:type,:entity,:id,CAST(:payload AS jsonb),:hash,'pending',now()+interval '10 minutes') RETURNING *""",
+        shop=_shop(db), type=proposal_type, entity=entity_type, id=entity_id, payload=encoded,
+        hash=hashlib.sha256(encoded.encode()).hexdigest())
+    _audit(db, "approval.proposed", "approval_proposal", row["id"], f"Proposed {proposal_type}", after=payload)
+    return row
+
+
+def _pending_proposal(db: Session):
+    return _one(db, """SELECT * FROM approval_proposals WHERE shop_id=:shop AND status='pending'
+        AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at DESC LIMIT 1""", shop=_shop(db))
+
+
+def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dict:
+    from . import parser_llm, parser_rules, replies
+
+    names = [x["name"] for x in _all(db, "SELECT name FROM customers WHERE shop_id=:shop AND status='active'", shop=_shop(db))]
+    suppliers = [x["name"] for x in _all(db, "SELECT name FROM suppliers WHERE shop_id=:shop AND status='active'", shop=_shop(db))]
+    pending = _pending_proposal(db)
+    text_input = body.text.strip()
+    parsed = parser_rules.parse(text_input, pending is not None, names, suppliers)
+    prior = _one(db, """SELECT extracted_slots FROM conversation_turns WHERE shop_id=:shop AND session_id=:session
+        AND direction='outbound' AND status='clarification' ORDER BY created_at DESC LIMIT 1""",
+        shop=_shop(db), session=session_id)
+    if prior and isinstance(prior.get("extracted_slots"), dict):
+        merged = {**prior["extracted_slots"]}
+        for key, value in parsed.items():
+            if value is not None and (key != "intent" or value != "unknown"):
+                merged[key] = value
+        if parsed.get("intent") == "unknown":
+            merged["intent"] = prior["extracted_slots"].get("intent", "unknown")
+        parsed = merged
+    if body.item_id:
+        parsed["item_id"] = str(body.item_id)
+    if parsed["intent"] == "unknown" and parser_llm.provider():
+        parsed = parser_llm.parse(text_input, pending is not None, names, suppliers) or parsed
+    intent = parsed["intent"]
+    if intent == "yes" and pending:
+        return _confirm_proposal(db, pending["id"], str(uuid.uuid4()))
+    if intent == "no" and pending:
+        return _cancel_proposal(db, pending["id"])
+    if intent == "briefing":
+        return {"intent": intent, **get_briefing(db)}
+    if intent == "send_order":
+        supplier_name = parsed.get("supplier")
+        supplier = _one(db, "SELECT id,name FROM suppliers WHERE shop_id=:shop AND status='active' AND lower(name)=lower(:name) LIMIT 1",
+                        shop=_shop(db), name=supplier_name or "") if supplier_name else None
+        groups = _reorder_groups(db)
+        if supplier is None and len(groups) == 1:
+            supplier = {"id": groups[0]["supplier_id"], "name": groups[0]["supplier"]}
+        if supplier is None:
+            return {"intent": intent, "reply_ta": "Endha supplier-ku order venum?", "reply_en": "Which supplier should I prepare an order for?",
+                    "_clarification_slots": parsed}
+        draft = supplier_order_draft(supplier["id"], db)
+        return {"intent": intent, "reply_ta": f"{supplier['name']}-ku order ready.",
+                "reply_en": f"Order draft for {supplier['name']} is ready.", **draft}
+    if intent == "forget":
+        row = _one(db, """WITH target AS (SELECT id FROM customer_requests WHERE shop_id=:shop AND status IN ('open','waiting')
+            AND requested_at>=now()-interval '10 minutes' ORDER BY requested_at DESC LIMIT 1 FOR UPDATE)
+            UPDATE customer_requests r SET status='cancelled' FROM target WHERE r.shop_id=:shop AND r.id=target.id
+            RETURNING r.id,r.requested_product_text""",
+            shop=_shop(db))
+        if not row:
+            return {"intent": intent, "reply_ta": "Maraka edhuvum illa.", "reply_en": "Nothing recent to forget."}
+        _audit(db, "customer_request.cancelled", "customer_request", row["id"], "Forgot recent request")
+        db.commit()
+        return {"intent": intent, "reply_ta": "Seri, note-a maranthutten.", "reply_en": "OK, removed the recent request."}
+    if intent in ("ask_stock", "shortage", "move", "sale", "refused"):
+        if intent == "move" and (not parsed.get("qty") or not parsed.get("from") or not parsed.get("to")):
+            return {"intent": intent, "reply_ta": "Evlo, enga irundhu enga-ku maathanum?", "reply_en": "How many should I move, and between which locations?",
+                    "_clarification_slots": parsed}
+        if intent == "sale" and not parsed.get("qty"):
+            return {"intent": intent, "reply_ta": "Ethana item bill podanum?", "reply_en": "What quantity should I put on the bill?",
+                    "_clarification_slots": parsed}
+        product, candidates = (None, []) if body.item_id else _find_product(db, parsed.get("item"), parsed.get("size"))
+        chosen_id = body.item_id or (uuid.UUID(parsed["item_id"]) if parsed.get("item_id") else None)
+        if chosen_id:
+            product = _one(db, "SELECT * FROM products WHERE shop_id=:shop AND id=:id AND status='active'", shop=_shop(db), id=chosen_id)
+        if candidates:
+            return {**replies.which_one(), "intent": intent,
+                    "candidates": [{"item_id": x["id"], "label": x["name"]} for x in candidates],
+                    "_clarification_slots": parsed}
+        if product is None:
+            return {**(replies.not_in_catalogue() if intent == "refused" else replies.did_not_hear()),
+                    "intent": intent, "_clarification_slots": parsed}
+        if intent == "refused":
+            customer = _one(db, "SELECT id,name FROM customers WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=_shop(db), name=parsed.get("customer") or "")
+            request_row = _one(db, "INSERT INTO customer_requests(shop_id,customer_id,requested_product_text,resolved_product_id,quantity,unit,status) VALUES(:shop,:customer,:name,:product,:qty,:unit,'waiting') RETURNING *",
+                 shop=_shop(db), customer=customer["id"] if customer else None, name=product["name"], product=product["id"],
+                 qty=Decimal(str(parsed["qty"])) if parsed.get("qty") is not None else None, unit=product["base_unit"])
+            _audit(db, "customer_request.created", "customer_request", request_row["id"], "Recorded turned-away customer demand", after=request_row)
+            db.commit()
+            return {**replies.refused_saved(customer["name"] if customer else None, product["name"]),
+                    "ok": True, "saved_request_id": request_row["id"]}
+        loc = _locations(db)
+        balances = _all(db, "SELECT location_id,quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:id",
+                        shop=_shop(db), id=product["id"])
+        b = {"showcase": Decimal(0), "godown": Decimal(0)}
+        for value in balances:
+            if value["location_id"] == loc["showcase"]: b["showcase"] = value["quantity"]
+            if value["location_id"] == loc["godown"]: b["godown"] = value["quantity"]
+        if intent == "ask_stock":
+            return {**replies.stock_answer(int(b["showcase"]), int(b["godown"])),
+                    "intent": intent, "item": _legacy_item(db, product["id"])}
+        if intent == "shortage":
+            prop = _save_proposal(db, "shortage", "product", product["id"], {"type": "shortage", "product_id": str(product["id"])})
+            return {**replies.stock_answer(0, int(b["godown"])), "confirmation_required": True,
+                    "intent": intent, "proposal": {"id": prop["id"], "type": "shortage", "item_id": product["id"],
+                        "item_label": product["name"]},
+                    "item": _legacy_item(db, product["id"])}
+        if intent == "move":
+            qty = parsed.get("qty")
+            if not qty or not parsed.get("from") or not parsed.get("to"):
+                return replies.did_not_hear()
+            if b[parsed["from"]] < qty:
+                return replies.not_enough(parsed["from"], int(b[parsed["from"]]))
+            prop = _save_proposal(db, "stock_transfer", "product", product["id"],
+                {"type": "move", "product_id": str(product["id"]), "quantity": qty,
+                 "from": parsed["from"], "to": parsed["to"]})
+            db.commit()
+            return {**replies.move_readback(qty, product["base_unit"], product["name"], parsed["to"]),
+                    "intent": intent, "confirmation_required": True,
+                    "proposal": {"id": prop["id"], "type": "move", "item_id": product["id"],
+                        "item_label": product["name"], "qty": qty, "unit": product["base_unit"],
+                        "from": parsed["from"], "to": parsed["to"]}}
+        if intent == "sale":
+            if not parsed.get("qty"):
+                return replies.did_not_hear()
+            customer = _one(db, "SELECT id FROM customers WHERE shop_id=:shop AND status='active' AND lower(name)=lower(:name) LIMIT 1",
+                shop=_shop(db), name=parsed.get("customer") or "") if parsed.get("customer") else None
+            draft = create_bill(BillIn(idempotency_key=str(uuid.uuid4()), customer_id=customer["id"] if customer else None,
+                lines=[BillLineIn(product_id=product["id"], quantity=Decimal(parsed["qty"]))]), db)
+            prop = _save_proposal(db, "sale", "sales_bill", draft["id"],
+                                  {"type": "bill", "bill_id": str(draft["id"]), "product_id": str(product["id"]), "quantity": parsed["qty"]})
+            db.commit()
+            return {"intent": "sale", "confirmation_required": True,
+                "reply_ta": f"{parsed['qty']} {product['base_unit']} {product['name']} bill confirm pannattuma?",
+                "reply_en": f"Confirm the bill for {parsed['qty']} {product['base_unit']} {product['name']}?",
+                "proposal": {"id": prop["id"], "type": "bill", "bill_id": draft["id"], "item_id": product["id"],
+                             "item_label": product["name"], "qty": parsed["qty"], "unit": product["base_unit"], "amount_inr": draft["grand_total"]}}
+    if intent in ("add_item", "add_customer", "add_supplier"):
+        name = (parsed.get("item") if intent == "add_item" else parsed.get("contact_name"))
+        if not name:
+            return replies.did_not_hear()
+        entity_type = "product" if intent == "add_item" else "customer" if intent == "add_customer" else "supplier"
+        payload = {"type": intent, "name": name, "phone": parsed.get("phone") or parsed.get("whatsapp")}
+        prop = _save_proposal(db, intent, entity_type, uuid.uuid4(), payload)
+        db.commit()
+        return {"intent": intent, "confirmation_required": True,
+                "reply_ta": f"{name}-a add pannattuma? Sariya?", "reply_en": f"Add {name}? Please confirm.",
+                "proposal": {"id": prop["id"], "type": "add_item" if entity_type == "product" else "add_contact",
+                             "kind": entity_type, "name": name}}
+    if intent in ("yes", "no"):
+        return replies.no_pending()
+    return {**replies.did_not_hear(), "intent": intent,
+            "_clarification_slots": parsed if intent != "unknown" or parsed.get("item") else None}
+
+
+@router.post("/interpret")
+def interpret(body: InterpretBody, db: Session = Depends(get_db)):
+    session_id = _session_id(db)
+    _turn(db, session_id, "inbound", body.text)
+    try:
+        result = _voice_reply(db, body, session_id)
+    except Exception:
+        db.rollback()
+        raise
+    slots = result.pop("_clarification_slots", None)
+    _turn(db, session_id, "outbound", result.get("reply_en", ""), result.get("intent"),
+          "clarification" if slots else "confirmation" if result.get("confirmation_required") else "answered", slots or result)
+    if not slots and not result.get("confirmation_required"):
+        db.execute(text("UPDATE conversation_sessions SET ended_at=now() WHERE shop_id=:shop AND id=:id"),
+                   {"shop": _shop(db), "id": session_id})
+    db.commit()
+    return {"heard": body.text, **result}
+
+
+def _cancel_proposal(db: Session, proposal_id: uuid.UUID):
+    row = _one(db, "SELECT * FROM approval_proposals WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=_shop(db), id=proposal_id)
+    if not row:
+        raise HTTPException(404, "proposal not found")
+    if row["status"] == "pending":
+        db.execute(text("UPDATE approval_proposals SET status='cancelled' WHERE shop_id=:shop AND id=:id"),
+                   {"shop": _shop(db), "id": proposal_id})
+        payload = row["payload_json"]
+        if payload.get("type") == "bill":
+            db.execute(text("UPDATE sales_bills SET bill_status='cancelled' WHERE shop_id=:shop AND id=:id AND bill_status='draft'"),
+                       {"shop": _shop(db), "id": payload["bill_id"]})
+        _audit(db, "approval.cancelled", "approval_proposal", proposal_id, "Cancelled pending proposal")
+        db.commit()
+    return {"ok": True, "reply_ta": "Seri, vittudren.", "reply_en": "OK, cancelled."}
+
+
+@router.post("/cancel")
+def cancel(body: CancelBody, db: Session = Depends(get_db)):
+    return _cancel_proposal(db, body.proposal_id)
+
+
+def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str):
+    shop = _shop(db)
+    record = _one(db, "SELECT * FROM idempotency_records WHERE shop_id=:shop AND idempotency_key=:key FOR UPDATE",
+                  shop=shop, key=idempotency_key)
+    if record:
+        if record["result_ref"] != str(proposal_id):
+            raise HTTPException(409, "idempotency key was used for another operation")
+        if record["status"] == "completed":
+            return {"ok": True, "reply_en": "This operation was already completed."}
+    row = _one(db, "SELECT * FROM approval_proposals WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=proposal_id)
+    if not row:
+        raise HTTPException(404, "proposal not found")
+    if row["status"] == "committed":
+        return {"ok": True, "reply_ta": "Idhu munnaadiye mudinjiduchu.", "reply_en": "This operation was already completed."}
+    if row["status"] != "pending" or (row["expires_at"] and row["expires_at"] <= datetime.now(timezone.utc)):
+        raise HTTPException(409, "proposal is cancelled or expired")
+    if not record:
+        db.execute(text("""INSERT INTO idempotency_records(shop_id,idempotency_key,operation_type,request_hash,result_ref,status)
+            VALUES(:shop,:key,'approval',:hash,:ref,'processing')"""),
+            {"shop": shop, "key": idempotency_key, "hash": row["payload_hash"], "ref": str(proposal_id)})
+    payload = row["payload_json"]
+    if payload.get("type") == "bill":
+        bill_result = _complete_bill_tx(db, uuid.UUID(payload["bill_id"]))
+        result = {"ok": True, "intent": "sale", "bill": bill_result,
+                  "reply_ta": f"Bill mudinjiduchu. Total ₹{bill_result['total_inr']}.",
+                  "reply_en": f"Bill completed. Total ₹{bill_result['total_inr']}."}
+    elif payload.get("type") == "move":
+        loc = _locations(db)
+        product_id = uuid.UUID(payload["product_id"])
+        src, dst = loc[payload["from"]], loc[payload["to"]]
+        quantity = Decimal(str(payload["quantity"]))
+        balance = _one(db, "SELECT quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:product AND location_id=:location FOR UPDATE",
+                       shop=shop, product=product_id, location=src)
+        if not balance or balance["quantity"] < quantity:
+            raise HTTPException(409, "stock changed; there is not enough at the source location")
+        db.execute(text("UPDATE inventory_balances SET quantity=quantity-:qty,updated_at=now() WHERE shop_id=:shop AND product_id=:product AND location_id=:src"),
+                   {"qty": quantity, "shop": shop, "product": product_id, "src": src})
+        db.execute(text("""INSERT INTO inventory_balances(shop_id,product_id,location_id,quantity) VALUES(:shop,:product,:dst,:qty)
+            ON CONFLICT(shop_id,product_id,location_id) DO UPDATE SET quantity=inventory_balances.quantity+EXCLUDED.quantity,updated_at=now()"""),
+                   {"shop": shop, "product": product_id, "dst": dst, "qty": quantity})
+        product = _one(db, "SELECT base_unit,name FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=product_id)
+        remaining = quantity
+        batches = _all(db, "SELECT * FROM stock_batches WHERE shop_id=:shop AND product_id=:product AND location_id=:src AND remaining_quantity>0 ORDER BY received_at,id FOR UPDATE",
+                       shop=shop, product=product_id, src=src)
+        for batch in batches:
+            moved = min(remaining, batch["remaining_quantity"])
+            if moved <= 0: continue
+            db.execute(text("UPDATE stock_batches SET remaining_quantity=remaining_quantity-:qty WHERE shop_id=:shop AND id=:id"),
+                       {"qty": moved, "shop": shop, "id": batch["id"]})
+            db.execute(text("""INSERT INTO stock_batches(shop_id,product_id,supplier_id,received_quantity,remaining_quantity,
+                unit,unit_cost_snapshot,location_id) VALUES(:shop,:product,:supplier,:qty,:qty,:unit,:cost,:dst)"""),
+                {"shop": shop, "product": product_id, "supplier": batch["supplier_id"], "qty": moved,
+                 "unit": batch["unit"], "cost": batch["unit_cost_snapshot"], "dst": dst})
+            remaining -= moved
+        if remaining > 0:
+            raise HTTPException(409, "stock batches do not reconcile with inventory")
+        db.execute(text("""INSERT INTO stock_movements(shop_id,product_id,from_location_id,to_location_id,movement_type,quantity,unit,source_type)
+            VALUES(:shop,:product,:src,:dst,'transfer',:qty,:unit,'voice')"""),
+            {"shop": shop, "product": product_id, "src": src, "dst": dst, "qty": quantity, "unit": product["base_unit"]})
+        _audit(db, "inventory.transferred", "product", product_id, "Confirmed voice stock transfer",
+               after={"from": payload["from"], "to": payload["to"], "quantity": quantity})
+        result = {"ok": True, "reply_ta": "Seri, maathitten.", "reply_en": f"Moved {quantity} {product['base_unit']} {product['name']}."}
+    elif payload.get("type") == "shortage":
+        product_id = uuid.UUID(payload["product_id"])
+        showcase = _locations(db)["showcase"]
+        balance = _one(db, "SELECT quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:product AND location_id=:location FOR UPDATE", shop=shop, product=product_id, location=showcase)
+        if balance and balance["quantity"] > 0:
+            quantity = balance["quantity"]
+            db.execute(text("UPDATE inventory_balances SET quantity=0,updated_at=now() WHERE shop_id=:shop AND product_id=:product AND location_id=:location"), {"shop": shop, "product": product_id, "location": showcase})
+            db.execute(text("UPDATE stock_batches SET remaining_quantity=0 WHERE shop_id=:shop AND product_id=:product AND location_id=:location"), {"shop": shop, "product": product_id, "location": showcase})
+            product = _one(db, "SELECT base_unit FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=product_id)
+            db.execute(text("INSERT INTO stock_movements(shop_id,product_id,from_location_id,movement_type,quantity,unit,source_type) VALUES(:shop,:product,:location,'adjustment',:qty,:unit,'voice_shortage')"), {"shop": shop, "product": product_id, "location": showcase, "qty": quantity, "unit": product["base_unit"]})
+        result = {"ok": True, "reply_ta": "Seri, note pannitten.", "reply_en": "Shortage noted."}
+    elif payload.get("type") in ("add_customer", "add_supplier", "add_item"):
+        if payload["type"] == "add_item":
+            product = _one(db, "INSERT INTO products(shop_id,name,base_unit) VALUES(:shop,:name,'pcs') RETURNING id,name", shop=shop, name=payload["name"])
+            result = {"ok": True, "item": {"id": product["id"], "name": product["name"]}, "reply_en": f"Added {product['name']} to products."}
+        else:
+            table = "customers" if payload["type"] == "add_customer" else "suppliers"
+            contact = _one(db, f"INSERT INTO {table}(shop_id,name,phone) VALUES(:shop,:name,:phone) RETURNING id,name", shop=shop, name=payload["name"], phone=payload.get("phone"))
+            result = {"ok": True, "contact": contact, "reply_en": f"Added {contact['name']}."}
+    else:
+        raise HTTPException(422, "unsupported proposal type")
+    db.execute(text("UPDATE approval_proposals SET status='committed',approved_at=now(),committed_at=now() WHERE shop_id=:shop AND id=:id"), {"shop": shop, "id": proposal_id})
+    db.execute(text("INSERT INTO approval_decisions(shop_id,proposal_id,decision,decided_at,proposal_version_hash) VALUES(:shop,:id,'approved',now(),:hash)"),
+               {"shop": shop, "id": proposal_id, "hash": row["payload_hash"]})
+    db.execute(text("UPDATE idempotency_records SET status='completed' WHERE shop_id=:shop AND idempotency_key=:key"),
+               {"shop": shop, "key": idempotency_key})
+    _audit(db, "approval.committed", "approval_proposal", proposal_id, "Confirmed proposal", after=result)
+    db.commit()
+    return result
+
+
+@router.post("/confirm")
+def confirm(body: ConfirmBody, db: Session = Depends(get_db)):
+    return _confirm_proposal(db, body.proposal_id, body.idempotency_key)
+
+
+@router.get("/products")
+def products(q: str = "", db: Session = Depends(get_db)):
+    return _all(db, """SELECT p.*, COALESCE(a.aliases,'[]'::jsonb) AS aliases
+        FROM products p LEFT JOIN LATERAL (SELECT jsonb_agg(pa.alias ORDER BY pa.alias) AS aliases
+        FROM product_aliases pa WHERE pa.shop_id=p.shop_id AND pa.product_id=p.id) a ON true
+        WHERE p.shop_id=:shop AND p.status='active' AND (:q='' OR p.name ILIKE :pattern OR p.product_code ILIKE :pattern)
+        ORDER BY p.name,p.id""", shop=_shop(db), q=q.strip(), pattern=f"%{q.strip()}%")
+
+
+def _legacy_item(db: Session, product_id: uuid.UUID) -> dict:
+    row = _one(db, """SELECT p.*, s.id AS supplier_id, s.name AS supplier,
+        COALESCE(showcase.quantity,0) AS showcase,COALESCE(godown.quantity,0) AS godown
+        FROM products p LEFT JOIN LATERAL (SELECT sp.supplier_id FROM supplier_products sp
+          JOIN suppliers ss ON ss.shop_id=sp.shop_id AND ss.id=sp.supplier_id AND ss.status='active'
+          WHERE sp.shop_id=p.shop_id AND sp.product_id=p.id ORDER BY sp.created_at DESC LIMIT 1) sp ON true
+        LEFT JOIN suppliers s ON s.shop_id=p.shop_id AND s.id=sp.supplier_id
+        LEFT JOIN inventory_balances showcase ON showcase.shop_id=p.shop_id AND showcase.product_id=p.id
+          AND showcase.location_id=(SELECT id FROM stock_locations WHERE shop_id=p.shop_id AND name='Showcase')
+        LEFT JOIN inventory_balances godown ON godown.shop_id=p.shop_id AND godown.product_id=p.id
+          AND godown.location_id=(SELECT id FROM stock_locations WHERE shop_id=p.shop_id AND name='Godown')
+        WHERE p.shop_id=:shop AND p.id=:id""", shop=_shop(db), id=product_id)
+    if not row:
+        raise HTTPException(404, "item not found")
+    size = _format_size(row["size_value"], row["size_unit"])
+    label = " ".join(x for x in (row["name"], size) if x)
+    return {"id": row["id"], "name": row["name"], "size": size, "label": label,
+            "unit": row["base_unit"], "brand": row["brand"], "price_inr": row["current_selling_price"],
+            "reorder_level": row["reorder_level"], "supplier_id": row["supplier_id"], "supplier": row["supplier"],
+            "aliases": [x["alias"] for x in _all(db, "SELECT alias FROM product_aliases WHERE shop_id=:shop AND product_id=:id ORDER BY alias", shop=_shop(db), id=product_id)],
+            "showcase": row["showcase"], "godown": row["godown"],
+            "total": row["showcase"] + row["godown"],
+            "low": row["showcase"] + row["godown"] <= row["reorder_level"]}
+
+
+def _product_label(product: dict) -> str:
+    size = _format_size(product.get("size_value"), product.get("size_unit"))
+    return " ".join(value for value in (product.get("name"), size) if value)
+
+
+@router.get("/items")
+def legacy_items(q: str = "", db: Session = Depends(get_db)):
+    ids = _all(db, "SELECT id FROM products WHERE shop_id=:shop AND status='active' AND (:q='' OR name ILIKE :pattern OR product_code ILIKE :pattern) ORDER BY name,id",
+                shop=_shop(db), q=q.strip(), pattern=f"%{q.strip()}%")
+    return [_legacy_item(db, row["id"]) for row in ids]
+
+
+@router.post("/items", status_code=201)
+def legacy_create_item(body: dict, db: Session = Depends(get_db)):
+    try:
+        size_value, size_unit = _parse_legacy_size(body.get("size"))
+        incoming = ProductIn(name=body["name"], brand=body.get("brand"), product_code=body.get("product_code"),
+            size_value=body.get("size_value", size_value), size_unit=body.get("size_unit", size_unit), base_unit=body.get("unit", "pcs"),
+            reorder_level=body.get("reorder_level", 0), current_selling_price=body.get("price_inr"), aliases=body.get("aliases", []))
+        starting = {location: Decimal(str(body.get(location, 0) or 0)) for location in ("showcase", "godown")}
+        if any(not qty.is_finite() or qty < 0 for qty in starting.values()):
+            raise HTTPException(422, "starting stock must be a finite nonnegative quantity")
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        supplier_id = uuid.UUID(str(body["supplier_id"])) if body.get("supplier_id") else None
+    except ValueError as exc:
+        raise HTTPException(422, "supplier_id must be a UUID") from exc
+    if supplier_id and not _one(db, "SELECT id FROM suppliers WHERE shop_id=:shop AND id=:id AND status='active'", shop=_shop(db), id=supplier_id):
+        raise HTTPException(404, "supplier not found")
+    created = _create_product(incoming, db, commit=False)
+    product_id = created["id"]
+    if supplier_id:
+        _set_product_supplier(db, product_id, supplier_id, commit=False)
+    for location in ("showcase", "godown"):
+        qty = starting[location]
+        if qty > 0:
+            _receive_stock(product_id, qty, location, db, commit=False)
+    db.commit()
+    return _legacy_item(db, product_id)
+
+
+@router.get("/items/{item_id}")
+def legacy_item_detail(item_id: uuid.UUID, db: Session = Depends(get_db)):
+    return _legacy_item(db, item_id)
+
+
+@router.patch("/items/{item_id}")
+def legacy_item_update(item_id: uuid.UUID, body: dict, db: Session = Depends(get_db)):
+    current = _one(db, "SELECT * FROM products WHERE shop_id=:shop AND id=:id", shop=_shop(db), id=item_id)
+    if not current:
+        raise HTTPException(404, "item not found")
+    changes = {key: body[key] for key in ("name", "brand", "manufacturer_name", "variant", "product_code",
+        "category_id", "size_value", "size_unit", "reorder_level", "description", "aliases", "status") if key in body}
+    if "unit" in body:
+        changes["base_unit"] = body["unit"]
+    if "price_inr" in body:
+        changes["current_selling_price"] = body["price_inr"]
+    if "size" in body:
+        changes["size_value"], changes["size_unit"] = _parse_legacy_size(body["size"])
+    if changes:
+        _update_product(item_id, ProductPatch(**changes), db, commit=False)
+    if "supplier_id" in body:
+        try:
+            supplier_id = uuid.UUID(str(body["supplier_id"])) if body["supplier_id"] else None
+        except ValueError as exc:
+            raise HTTPException(422, "supplier_id must be a UUID") from exc
+        _set_product_supplier(db, item_id, supplier_id, commit=False)
+    if changes or "supplier_id" in body:
+        db.commit()
+    return _legacy_item(db, item_id)
+
+
+def _set_product_supplier(db: Session, product_id: uuid.UUID, supplier_id: uuid.UUID | None,
+                          commit: bool = True) -> None:
+    if supplier_id and not _one(db, "SELECT id FROM suppliers WHERE shop_id=:shop AND id=:id AND status='active'",
+                                shop=_shop(db), id=supplier_id):
+        raise HTTPException(404, "supplier not found")
+    mappings = _all(db, "SELECT id,supplier_id FROM supplier_products WHERE shop_id=:shop AND product_id=:product FOR UPDATE",
+                    shop=_shop(db), product=product_id)
+    for mapping in mappings:
+        if supplier_id and mapping["supplier_id"] == supplier_id:
+            continue
+        has_history = _one(db, "SELECT id FROM supplier_product_price_history WHERE shop_id=:shop AND supplier_product_id=:mapping LIMIT 1",
+                           shop=_shop(db), mapping=mapping["id"])
+        if has_history:
+            if not supplier_id:
+                raise HTTPException(409, "supplier mapping has quote history and cannot be removed")
+            continue
+        db.execute(text("DELETE FROM supplier_products WHERE shop_id=:shop AND id=:id"),
+                   {"shop": _shop(db), "id": mapping["id"]})
+    if supplier_id:
+        db.execute(text("INSERT INTO supplier_products(shop_id,supplier_id,product_id) VALUES(:shop,:supplier,:product) ON CONFLICT(shop_id,supplier_id,product_id) DO NOTHING"),
+                   {"shop": _shop(db), "supplier": supplier_id, "product": product_id})
+    _audit(db, "product.supplier_updated", "product", product_id, "Updated linked supplier", after={"supplier_id": supplier_id})
+    if commit:
+        db.commit()
+
+
+def _parse_legacy_size(value: Any) -> tuple[Decimal | None, str | None]:
+    if value is None or not str(value).strip():
+        return None, None
+    import re
+    match = re.fullmatch(r"\s*(\d+\s*/\s*\d+|\d+(?:\.\d+)?)\s*(.*?)\s*", str(value))
+    if not match:
+        return None, None
+    number, unit = match.groups()
+    if "/" in number:
+        numerator, denominator = (Decimal(part.strip()) for part in number.split("/", 1))
+        if denominator == 0:
+            raise HTTPException(422, "size denominator cannot be zero")
+        size = numerator / denominator
+    else:
+        size = Decimal(number)
+    return size, unit or None
+
+
+def _format_size(value: Decimal | None, unit: str | None) -> str | None:
+    if value is None or not unit:
+        return None
+    return f"{format(value.normalize(), 'f')} {unit}"
+
+
+def _create_product(body: ProductIn, db: Session, commit: bool = True):
+    shop = _shop(db)
+    try:
+        row = _one(db, """INSERT INTO products(shop_id,name,brand,manufacturer_name,variant,product_code,
+            category_id,size_value,size_unit,base_unit,reorder_level,description,current_selling_price)
+            VALUES(:shop,:name,:brand,:manufacturer,:variant,:code,:category,:size,:size_unit,:unit,:reorder_level,:description,:price)
+            RETURNING *""", shop=shop, name=body.name.strip(), brand=body.brand,
+            manufacturer=body.manufacturer_name, variant=body.variant, code=body.product_code,
+            category=body.category_id, size=body.size_value, size_unit=body.size_unit,
+            unit=body.base_unit, reorder_level=body.reorder_level, description=body.description, price=body.current_selling_price)
+        for alias in dict.fromkeys(a.strip() for a in body.aliases if a.strip()):
+            db.execute(text("""INSERT INTO product_aliases(shop_id,product_id,alias,normalized_alias)
+                             VALUES(:shop,:product,:alias,:normalized)"""),
+                       {"shop": shop, "product": row["id"], "alias": alias,
+                        "normalized": " ".join(alias.casefold().split())})
+        if body.current_selling_price is not None:
+            db.execute(text("INSERT INTO product_price_history(shop_id,product_id,old_price,new_price,effective_at,source) VALUES(:shop,:id,NULL,:price,now(),'initial')"),
+                       {"shop": shop, "id": row["id"], "price": body.current_selling_price})
+        _audit(db, "product.created", "product", row["id"], f"Created product {row['name']}", after=row)
+        if commit:
+            db.commit()
+        return row
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post("/products", status_code=201)
+def create_product(body: ProductIn, db: Session = Depends(get_db)):
+    return _create_product(body, db)
+
+
+def _update_product(product_id: uuid.UUID, body: ProductPatch | ProductIn, db: Session, commit: bool = True):
+    shop = _shop(db)
+    old = _one(db, "SELECT * FROM products WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=product_id)
+    if not old:
+        raise HTTPException(404, "product not found")
+    changes = body.model_dump(exclude_unset=True)
+    aliases = changes.pop("aliases", None)
+    status = changes.pop("status", old["status"])
+    if status not in ("active", "inactive", "archived"):
+        raise HTTPException(422, "status must be active, inactive or archived")
+    if changes.get("name", old["name"]) is None or changes.get("base_unit", old["base_unit"]) is None:
+        raise HTTPException(422, "name and base_unit cannot be null")
+    full_data = {"name": old["name"], "brand": old["brand"], "manufacturer_name": old["manufacturer_name"],
+        "variant": old["variant"], "product_code": old["product_code"], "category_id": old["category_id"],
+        "size_value": old["size_value"], "size_unit": old["size_unit"], "base_unit": old["base_unit"],
+        "reorder_level": old["reorder_level"], "description": old["description"],
+        "current_selling_price": old["current_selling_price"], "aliases": [a["alias"] for a in _all(db,
+            "SELECT alias FROM product_aliases WHERE shop_id=:shop AND product_id=:id", shop=shop, id=product_id)]}
+    full_data.update(changes)
+    full_data["status"] = status
+    if aliases is not None:
+        full_data["aliases"] = aliases
+    full = ProductIn(**full_data)
+    values = full.model_dump(exclude={"aliases"})
+    values["status"] = status
+    row = _one(db, """UPDATE products SET name=:name,brand=:brand,manufacturer_name=:manufacturer_name,
+        variant=:variant,product_code=:product_code,category_id=:category_id,size_value=:size_value,
+        size_unit=:size_unit,base_unit=:base_unit,reorder_level=:reorder_level,description=:description,status=:status,
+        current_selling_price=:current_selling_price,updated_at=now()
+        WHERE shop_id=:shop AND id=:id RETURNING *""", shop=shop, id=product_id, **values)
+    if not row:
+        raise HTTPException(404, "product not found")
+    if old["current_selling_price"] != full.current_selling_price and full.current_selling_price is not None:
+        db.execute(text("""INSERT INTO product_price_history(shop_id,product_id,old_price,new_price,effective_at,source)
+            VALUES(:shop,:product,:old,:new,now(),'manual')"""),
+            {"shop": shop, "product": product_id, "old": old["current_selling_price"], "new": full.current_selling_price})
+    if aliases is not None or "aliases" in body.model_fields_set:
+        db.execute(text("DELETE FROM product_aliases WHERE shop_id=:shop AND product_id=:id"), {"shop": shop, "id": product_id})
+        for alias in dict.fromkeys(a.strip() for a in full.aliases if a.strip()):
+            db.execute(text("""INSERT INTO product_aliases(shop_id,product_id,alias,normalized_alias)
+                             VALUES(:shop,:id,:alias,:normalized)"""),
+                       {"shop": shop, "id": product_id, "alias": alias,
+                        "normalized": " ".join(alias.casefold().split())})
+    _audit(db, "product.updated", "product", product_id, f"Updated product {row['name']}", before=old, after=row)
+    if commit:
+        db.commit()
+    return row
+
+
+@router.patch("/products/{product_id}")
+def update_product(product_id: uuid.UUID, body: ProductPatch | ProductIn, db: Session = Depends(get_db)):
+    return _update_product(product_id, body, db)
+
+
+@router.get("/catalogue/categories")
+def list_categories(db: Session = Depends(get_db)):
+    return _all(db, "SELECT * FROM categories WHERE shop_id=:shop AND status='active' ORDER BY name", shop=_shop(db))
+
+
+@router.post("/catalogue/categories", status_code=201)
+def create_category(body: CategoryIn, db: Session = Depends(get_db)):
+    row = _one(db, "INSERT INTO categories(shop_id,parent_id,name) VALUES(:shop,:parent,:name) RETURNING *",
+               shop=_shop(db), parent=body.parent_id, name=body.name.strip())
+    db.commit()
+    return row
+
+
+@router.post("/catalogue/products", status_code=201)
+def create_catalogue_product(body: ProductIn, db: Session = Depends(get_db)):
+    return create_product(body, db)
+
+
+@router.patch("/catalogue/products/{product_id}")
+def update_catalogue_product(product_id: uuid.UUID, body: ProductPatch, db: Session = Depends(get_db)):
+    return update_product(product_id, body, db)
+
+
+@router.get("/catalogue/products")
+def catalogue_products(q: str = "", category_id: uuid.UUID | None = None,
+                       status: str = "active", db: Session = Depends(get_db)):
+    if status not in ("active", "inactive", "archived", "all"):
+        raise HTTPException(422, "invalid product status filter")
+    return _all(db, """SELECT * FROM products WHERE shop_id=:shop
+        AND (:status='all' OR status=:status) AND (:category IS NULL OR category_id=:category)
+        AND (:q='' OR name ILIKE :pattern OR product_code ILIKE :pattern) ORDER BY name""",
+        shop=_shop(db), status=status, category=category_id, q=q.strip(), pattern=f"%{q.strip()}%")
+
+
+@router.get("/catalogue/products/resolve")
+def resolve_product(q: str = Query(min_length=1, max_length=300), db: Session = Depends(get_db)):
+    product, candidates = _find_product(db, q)
+    if product:
+        return {"status": "matched", "product": _legacy_item(db, product["id"])}
+    return {"status": "ambiguous" if candidates else "not_found",
+            "candidates": [{"id": x["id"], "name": x["name"]} for x in candidates]}
+
+
+@router.get("/catalogue/products/{product_id}")
+def catalogue_product_detail(product_id: uuid.UUID, db: Session = Depends(get_db)):
+    return _one(db, "SELECT * FROM products WHERE shop_id=:shop AND id=:id", shop=_shop(db), id=product_id) or (_ for _ in ()).throw(HTTPException(404, "product not found"))
+
+
+@router.get("/catalogue/products/{product_id}/price-history")
+def catalogue_product_price_history(product_id: uuid.UUID, db: Session = Depends(get_db)):
+    return _all(db, "SELECT * FROM product_price_history WHERE shop_id=:shop AND product_id=:id ORDER BY effective_at DESC",
+                shop=_shop(db), id=product_id)
+
+
+@router.post("/catalogue/products/{product_id}/price")
+def change_product_price(product_id: uuid.UUID, body: PriceIn, db: Session = Depends(get_db)):
+    shop = _shop(db)
+    old = _one(db, "SELECT current_selling_price FROM products WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=product_id)
+    if not old:
+        raise HTTPException(404, "product not found")
+    row = _one(db, "UPDATE products SET current_selling_price=:price,updated_at=now() WHERE shop_id=:shop AND id=:id RETURNING *",
+               shop=shop, id=product_id, price=body.price)
+    db.execute(text("INSERT INTO product_price_history(shop_id,product_id,old_price,new_price,effective_at,source) VALUES(:shop,:id,:old,:new,now(),'manual')"),
+               {"shop": shop, "id": product_id, "old": old["current_selling_price"], "new": body.price})
+    db.commit()
+    return row
+
+
+@router.get("/suppliers/{supplier_id}/products")
+def supplier_products(supplier_id: uuid.UUID, db: Session = Depends(get_db)):
+    return _all(db, "SELECT * FROM supplier_products WHERE shop_id=:shop AND supplier_id=:supplier ORDER BY id",
+                shop=_shop(db), supplier=supplier_id)
+
+
+@router.post("/suppliers/{supplier_id}/products", status_code=201)
+def create_supplier_product(supplier_id: uuid.UUID, body: SupplierProductIn, db: Session = Depends(get_db)):
+    shop = _shop(db)
+    try:
+        row = _one(db, """INSERT INTO supplier_products(shop_id,supplier_id,product_id,supplier_product_name,
+            supplier_product_code,quoted_price,currency_code,moq,lead_time_days)
+            VALUES(:shop,:supplier,:product,:name,:code,:price,:currency,:moq,:lead) RETURNING *""",
+            shop=shop, supplier=supplier_id, product=body.product_id, name=body.supplier_product_name,
+            code=body.supplier_product_code, price=body.quoted_price, currency=body.currency_code,
+            moq=body.moq, lead=body.lead_time_days)
+        if body.quoted_price is not None:
+            product = _one(db, "SELECT base_unit FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=body.product_id)
+            db.execute(text("""INSERT INTO supplier_product_price_history(shop_id,supplier_product_id,price,unit,observed_at,source_type)
+                VALUES(:shop,:mapping,:price,:unit,now(),'mapping_create')"""),
+                {"shop": shop, "mapping": row["id"], "price": body.quoted_price, "unit": product["base_unit"]})
+        db.commit()
+        return row
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get("/suppliers/product-mappings/{mapping_id}/quotes")
+def get_supplier_quotes(mapping_id: uuid.UUID, db: Session = Depends(get_db)):
+    return _all(db, "SELECT * FROM supplier_product_price_history WHERE shop_id=:shop AND supplier_product_id=:id ORDER BY observed_at DESC",
+                shop=_shop(db), id=mapping_id)
+
+
+@router.post("/suppliers/product-mappings/{mapping_id}/quotes", status_code=201)
+def add_supplier_quote(mapping_id: uuid.UUID, body: PriceIn, db: Session = Depends(get_db)):
+    mapping = _one(db, "SELECT * FROM supplier_products WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=_shop(db), id=mapping_id)
+    if not mapping:
+        raise HTTPException(404, "supplier product mapping not found")
+    product = _one(db, "SELECT base_unit FROM products WHERE shop_id=:shop AND id=:id", shop=_shop(db), id=mapping["product_id"])
+    row = _one(db, """INSERT INTO supplier_product_price_history(shop_id,supplier_product_id,price,unit,observed_at,source_type)
+        VALUES(:shop,:mapping,:price,:unit,now(),'manual') RETURNING *""", shop=_shop(db), mapping=mapping_id,
+        price=body.price, unit=product["base_unit"])
+    db.execute(text("UPDATE supplier_products SET quoted_price=:price,last_verified_at=now() WHERE shop_id=:shop AND id=:id"),
+               {"price": body.price, "shop": _shop(db), "id": mapping_id})
+    db.commit()
+    return row
+
+
+@router.get("/customers")
+def customers(q: str = "", db: Session = Depends(get_db)):
+    rows = _all(db, "SELECT id FROM customers WHERE shop_id=:shop AND status='active' AND (:q='' OR name ILIKE :pattern OR phone ILIKE :pattern) ORDER BY name",
+                shop=_shop(db), q=q.strip(), pattern=f"%{q.strip()}%")
+    return [_contact_view(db, "customer", row["id"]) for row in rows]
+
+
+@router.post("/customers", status_code=201)
+def create_customer(body: ContactIn, db: Session = Depends(get_db)):
+    row = _insert_contact(db, "customers", body, {"customer_type": body.customer_type})
+    row["requests"] = []
+    return row
+
+
+@router.get("/suppliers")
+def suppliers(q: str = "", db: Session = Depends(get_db)):
+    rows = _all(db, "SELECT id FROM suppliers WHERE shop_id=:shop AND status='active' AND (:q='' OR name ILIKE :pattern OR phone ILIKE :pattern) ORDER BY name",
+                shop=_shop(db), q=q.strip(), pattern=f"%{q.strip()}%")
+    return [_contact_view(db, "supplier", row["id"]) for row in rows]
+
+
+@router.post("/suppliers", status_code=201)
+def create_supplier(body: ContactIn, db: Session = Depends(get_db)):
+    row = _insert_contact(db, "suppliers", body, {"contact_person": body.contact_person, "payment_terms": body.payment_terms,
+        "credit_period_days": body.credit_period_days, "credit_limit": body.credit_limit})
+    row["whatsapp"] = row.get("phone")
+    row["items"] = []
+    return row
+
+
+def _insert_contact(db: Session, table: str, body: ContactIn, extra: dict) -> dict:
+    allowed = {"customers": {"customer_type"}, "suppliers": {"contact_person", "payment_terms", "credit_period_days", "credit_limit"}}[table]
+    values = {"shop": _shop(db), "name": body.name.strip(), "phone": body.phone or (body.whatsapp if table == "suppliers" else None),
+              "email": body.email, "address": body.address, "notes": body.notes}
+    values.update({k: v for k, v in extra.items() if k in allowed})
+    columns = list(values)
+    try:
+        row = _one(db, f"INSERT INTO {table}({','.join('shop_id' if k=='shop' else k for k in columns)}) "
+                   f"VALUES({','.join(':'+k for k in columns)}) RETURNING *", **values)
+        _audit(db, f"{table[:-1]}.created", table[:-1], row["id"], f"Created {table[:-1]} {row['name']}", after=row)
+        db.commit()
+        return row
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _contact_view(db: Session, kind: str, contact_id: uuid.UUID) -> dict:
+    table = "customers" if kind == "customer" else "suppliers"
+    row = _one(db, f"SELECT * FROM {table} WHERE shop_id=:shop AND id=:id", shop=_shop(db), id=contact_id)
+    if not row:
+        raise HTTPException(404, f"{kind} not found")
+    if kind == "customer":
+        row["requests"] = [_legacy_request(r) for r in _all(db, """SELECT r.*,c.name AS customer_name,c.phone AS customer_phone,
+            p.name AS product_name,p.size_value,p.size_unit,p.current_selling_price FROM customer_requests r
+            LEFT JOIN customers c ON c.shop_id=r.shop_id AND c.id=r.customer_id
+            LEFT JOIN products p ON p.shop_id=r.shop_id AND p.id=r.resolved_product_id
+            WHERE r.shop_id=:shop AND r.customer_id=:id ORDER BY r.requested_at DESC""", shop=_shop(db), id=contact_id)]
+    else:
+        row["whatsapp"] = row.get("phone")
+        links = _all(db, """SELECT product_id,quoted_price FROM supplier_products
+            WHERE shop_id=:shop AND supplier_id=:id""", shop=_shop(db), id=contact_id)
+        quoted_prices = {str(link["product_id"]): link["quoted_price"] for link in links}
+        linked_ids = set(quoted_prices)
+        row["items"] = [
+            {**item, "quoted_price": quoted_prices[str(item["id"])]}
+            for item in _inventory(db)
+            if str(item["id"]) in linked_ids
+        ]
+    return row
+
+
+@router.get("/customers/{contact_id}")
+def get_customer(contact_id: uuid.UUID, db: Session = Depends(get_db)):
+    return _contact_view(db, "customer", contact_id)
+
+
+@router.get("/suppliers/{contact_id}")
+def get_supplier(contact_id: uuid.UUID, db: Session = Depends(get_db)):
+    return _contact_view(db, "supplier", contact_id)
+
+
+def _update_contact(db: Session, kind: str, contact_id: uuid.UUID, body: ContactPatch):
+    table = "customers" if kind == "customer" else "suppliers"
+    values = body.model_dump(exclude_unset=True)
+    if values.get("name") is None:
+        raise HTTPException(422, "name cannot be null")
+    if "whatsapp" in values and kind == "supplier":
+        values["phone"] = values.pop("whatsapp")
+    allowed = {"name", "phone", "email", "address", "notes", "customer_type", "contact_person", "payment_terms", "credit_period_days", "credit_limit"}
+    values = {k: v for k, v in values.items() if k in allowed}
+    if not values:
+        return _contact_view(db, kind, contact_id)
+    values.update({"shop": _shop(db), "id": contact_id})
+    sets = ",".join(f"{k}=:{k}" for k in values if k not in ("shop", "id"))
+    row = _one(db, f"UPDATE {table} SET {sets},updated_at=now() WHERE shop_id=:shop AND id=:id RETURNING id", **values)
+    if not row:
+        raise HTTPException(404, f"{kind} not found")
+    _audit(db, f"{kind}.updated", kind, contact_id, f"Updated {kind}", after=values)
+    db.commit()
+    return _contact_view(db, kind, contact_id)
+
+
+@router.patch("/customers/{contact_id}")
+def update_customer(contact_id: uuid.UUID, body: ContactPatch, db: Session = Depends(get_db)):
+    return _update_contact(db, "customer", contact_id, body)
+
+
+@router.patch("/suppliers/{contact_id}")
+def update_supplier(contact_id: uuid.UUID, body: ContactPatch, db: Session = Depends(get_db)):
+    return _update_contact(db, "supplier", contact_id, body)
+
+
+@router.delete("/customers/{contact_id}")
+def disable_customer(contact_id: uuid.UUID, db: Session = Depends(get_db)):
+    row = _one(db, "UPDATE customers SET status='inactive',updated_at=now() WHERE shop_id=:shop AND id=:id RETURNING id", shop=_shop(db), id=contact_id)
+    if not row:
+        raise HTTPException(404, "customer not found")
+    _audit(db, "customer.disabled", "customer", contact_id, "Disabled customer")
+    db.commit()
+    return {"disabled": True, "kind": "customer", "id": row["id"]}
+
+
+@router.delete("/suppliers/{contact_id}")
+def disable_supplier(contact_id: uuid.UUID, db: Session = Depends(get_db)):
+    row = _one(db, "UPDATE suppliers SET status='inactive',updated_at=now() WHERE shop_id=:shop AND id=:id RETURNING id", shop=_shop(db), id=contact_id)
+    if not row:
+        raise HTTPException(404, "supplier not found")
+    _audit(db, "supplier.disabled", "supplier", contact_id, "Disabled supplier")
+    db.commit()
+    return {"disabled": True, "kind": "supplier", "id": row["id"]}
+
+
+@router.get("/requests")
+def requests(status: str | None = None, q: str = "", db: Session = Depends(get_db)):
+    status_filter = {"called": "fulfilled", "arrived": "available"}.get(status, status)
+    rows = _all(db, """SELECT r.*, c.name AS customer_name,c.phone AS customer_phone,
+        p.name AS product_name,p.size_value,p.size_unit,p.current_selling_price
+        FROM customer_requests r LEFT JOIN customers c ON c.shop_id=r.shop_id AND c.id=r.customer_id
+        LEFT JOIN products p ON p.shop_id=r.shop_id AND p.id=r.resolved_product_id
+        WHERE r.shop_id=:shop AND (CAST(:status AS text) IS NULL OR r.status=:status)
+          AND (:q='' OR c.name ILIKE :pattern OR p.name ILIKE :pattern OR r.requested_product_text ILIKE :pattern)
+        ORDER BY r.requested_at DESC,r.id""", shop=_shop(db), status=status_filter,
+        q=q.strip(), pattern=f"%{q.strip()}%")
+    return [_legacy_request(row) for row in rows]
+
+
+def _legacy_request(row: dict) -> dict:
+    size = _format_size(row.get("size_value"), row.get("size_unit"))
+    item = row.get("product_name") or row["requested_product_text"]
+    quantity = row.get("quantity")
+    price = row.get("current_selling_price")
+    value = quantity * price if quantity is not None and price is not None else None
+    status = {"fulfilled": "called", "available": "arrived", "open": "waiting", "cancelled": "undone"}.get(row["status"], row["status"])
+    return {**row, "customer": row.get("customer_name"), "customer_phone": row.get("customer_phone"), "item": item, "size": size,
+            "item_id": row.get("resolved_product_id"), "count": quantity,
+            "value_inr": value,
+            "created_at": row["requested_at"], "arrived_at": row.get("fulfilled_at"),
+            "called_at": row.get("fulfilled_at") if status == "called" else None, "status": status}
+
+
+@router.patch("/requests/{request_id}/status")
+def update_request_status(request_id: uuid.UUID, body: RequestStatusBody, db: Session = Depends(get_db)):
+    status = body.status
+    if status == "called":
+        status = "fulfilled"
+    if status == "arrived":
+        status = "available"
+    if status not in ("open", "waiting", "available", "fulfilled", "cancelled"):
+        raise HTTPException(422, "invalid customer request status")
+    previous = _one(db, "SELECT status FROM customer_requests WHERE shop_id=:shop AND id=:id FOR UPDATE",
+                    shop=_shop(db), id=request_id)
+    if not previous:
+        raise HTTPException(404, "request not found")
+    transitions = {"open": {"waiting", "available", "fulfilled", "cancelled"},
+                   "waiting": {"available", "fulfilled", "cancelled"},
+                   "available": {"fulfilled", "cancelled"},
+                   "fulfilled": {"fulfilled"}, "cancelled": {"cancelled"}}
+    if status not in transitions[previous["status"]]:
+        raise HTTPException(409, f"cannot change request from {previous['status']} to {status}")
+    row = _one(db, """UPDATE customer_requests SET status=:status,
+        fulfilled_at=CASE WHEN :status IN ('fulfilled','cancelled') THEN now() ELSE fulfilled_at END
+        WHERE shop_id=:shop AND id=:id RETURNING *""", shop=_shop(db), id=request_id, status=status)
+    if not row:
+        raise HTTPException(404, "request not found")
+    _audit(db, "customer_request.status_updated", "customer_request", request_id,
+           f"Changed request status to {status}", before=previous, after=row)
+    db.commit()
+    return request_detail(request_id, db)
+
+
+@router.post("/requests", status_code=201)
+def create_request(body: RequestIn, db: Session = Depends(get_db)):
+    if body.customer_id and not _one(db, "SELECT id FROM customers WHERE shop_id=:shop AND id=:id AND status='active'",
+                                     shop=_shop(db), id=body.customer_id):
+        raise HTTPException(404, "active customer not found")
+    product = _one(db, "SELECT id,name FROM products WHERE shop_id=:shop AND id=:id AND status='active'",
+                    shop=_shop(db), id=body.resolved_product_id) if body.resolved_product_id else None
+    if body.resolved_product_id and not product:
+        raise HTTPException(404, "active product not found")
+    requested_text = body.requested_product_text.strip() if body.requested_product_text else product["name"] if product else None
+    if not requested_text:
+        raise HTTPException(422, "requested_product_text or resolved_product_id is required")
+    row = _one(db, """INSERT INTO customer_requests(shop_id,customer_id,requested_product_text,resolved_product_id,quantity,unit,notes,status)
+        VALUES(:shop,:customer,:product_text,:product,:quantity,:unit,:notes,'waiting') RETURNING *""",
+        shop=_shop(db), customer=body.customer_id, product_text=requested_text,
+        product=body.resolved_product_id, quantity=body.quantity, unit=body.unit, notes=body.notes)
+    _audit(db, "customer_request.created", "customer_request", row["id"], "Recorded customer request", after=row)
+    db.commit()
+    return request_detail(row["id"], db)
+
+
+@router.get("/requests/{request_id}")
+def request_detail(request_id: uuid.UUID, db: Session = Depends(get_db)):
+    rows = _all(db, """SELECT r.*,c.name AS customer_name,c.phone AS customer_phone,p.name AS product_name,
+        p.size_value,p.size_unit,p.current_selling_price FROM customer_requests r LEFT JOIN customers c ON c.shop_id=r.shop_id AND c.id=r.customer_id
+        LEFT JOIN products p ON p.shop_id=r.shop_id AND p.id=r.resolved_product_id WHERE r.shop_id=:shop AND r.id=:id""",
+        shop=_shop(db), id=request_id)
+    if not rows:
+        raise HTTPException(404, "request not found")
+    events = _all(db, """SELECT before_state,after_state,created_at FROM audit_events
+        WHERE shop_id=:shop AND entity_type='customer_request' AND entity_id=:id
+        AND event_type IN ('customer_request.created','customer_request.status_updated','customer_request.cancelled','customer_request.available')
+        ORDER BY created_at,id""", shop=_shop(db), id=request_id)
+    history = [{"from_status": (event["before_state"] or {}).get("status"),
+                "to_status": (event["after_state"] or {}).get("status", "cancelled"),
+                "created_at": event["created_at"]} for event in events]
+    return {**_legacy_request(rows[0]), "history": history}
+
+
+@router.post("/requests/{request_id}/called")
+def mark_request_called(request_id: uuid.UUID, db: Session = Depends(get_db)):
+    return update_request_status(request_id, RequestStatusBody(status="fulfilled"), db)
+
+
+@router.post("/requests/{request_id}/undo")
+def undo_request(request_id: uuid.UUID, db: Session = Depends(get_db)):
+    row = _one(db, """UPDATE customer_requests SET status='cancelled' WHERE shop_id=:shop AND id=:id
+        AND status IN ('open','waiting') AND requested_at > now()-interval '10 seconds' RETURNING *""",
+        shop=_shop(db), id=request_id)
+    if not row:
+        raise HTTPException(409, "undo is only possible shortly after saving a waiting request")
+    _audit(db, "customer_request.cancelled", "customer_request", request_id,
+           "Undid recently recorded customer request", before={"status": "waiting"}, after=row)
+    db.commit()
+    return request_detail(request_id, db)
+
+
+@router.get("/inventory/attention")
+def inventory_attention(db: Session = Depends(get_db)):
+    return _inventory(db, attention=True)
+
+
+@router.get("/inventory")
+def inventory_list(q: str = "", db: Session = Depends(get_db)):
+    rows = _inventory(db)
+    return [row for row in rows if not q.strip() or q.casefold() in row["name"].casefold() or
+            (row.get("product_code") and q.casefold() in row["product_code"].casefold())]
+
+
+def _inventory(db: Session, attention: bool = False):
+    loc = _locations(db)
+    rows = _all(db, """SELECT p.id AS product_id,p.name,p.product_code,p.base_unit,p.brand,p.size_value,p.size_unit,
+        p.current_selling_price,p.reorder_level,
+        (SELECT sp.supplier_id FROM supplier_products sp JOIN suppliers s ON s.shop_id=sp.shop_id AND s.id=sp.supplier_id
+         WHERE sp.shop_id=p.shop_id AND sp.product_id=p.id AND s.status='active' ORDER BY sp.created_at DESC LIMIT 1) AS supplier_id,
+        (SELECT s.name FROM supplier_products sp JOIN suppliers s ON s.shop_id=sp.shop_id AND s.id=sp.supplier_id
+         WHERE sp.shop_id=p.shop_id AND sp.product_id=p.id AND s.status='active' ORDER BY sp.created_at DESC LIMIT 1) AS supplier,
+        COALESCE((SELECT jsonb_agg(pa.alias ORDER BY pa.alias) FROM product_aliases pa
+          WHERE pa.shop_id=p.shop_id AND pa.product_id=p.id),'[]'::jsonb) AS aliases,
+        COALESCE(showcase.quantity,0) AS showcase_quantity,COALESCE(godown.quantity,0) AS godown_quantity,
+        COALESCE(showcase.quantity,0)+COALESCE(godown.quantity,0) AS total_quantity
+        FROM products p LEFT JOIN inventory_balances showcase ON showcase.shop_id=p.shop_id AND showcase.product_id=p.id AND showcase.location_id=:showcase
+        LEFT JOIN inventory_balances godown ON godown.shop_id=p.shop_id AND godown.product_id=p.id AND godown.location_id=:godown
+        WHERE p.shop_id=:shop AND p.status='active' ORDER BY p.name""",
+        shop=_shop(db), showcase=loc["showcase"], godown=loc["godown"])
+    adapted = []
+    for row in rows:
+        showcase_low = row["showcase_quantity"] <= row["reorder_level"] and row["godown_quantity"] > 0
+        supplier_low = row["total_quantity"] <= row["reorder_level"]
+        if attention and not (showcase_low or supplier_low):
+            continue
+        size = _format_size(row["size_value"], row["size_unit"])
+        adapted.append({**row, "id": row["product_id"], "label": " ".join(x for x in (row["name"], size) if x), "unit": row["base_unit"],
+            "showcase": row["showcase_quantity"], "godown": row["godown_quantity"], "total": row["total_quantity"],
+            "size": size,
+            "price_inr": row["current_selling_price"],
+            "low": supplier_low, "showcase_restock": showcase_low,
+            "supplier_reorder": supplier_low, "showcase_restock_qty": min(row["godown_quantity"], max(Decimal(0), row["reorder_level"]-row["showcase_quantity"])),
+            "supplier_reorder_qty": max(Decimal(0), row["reorder_level"] * 2 - row["total_quantity"]),
+            "supplier": row["supplier"], "reorder_level": row["reorder_level"],
+        "recommended_action": "both" if showcase_low and supplier_low else "bring_from_godown" if showcase_low else "reorder_from_supplier" if supplier_low else "none"})
+    return adapted
+
+
+@router.get("/inventory/movements")
+def inventory_movements(product_id: uuid.UUID | None = None, item_id: uuid.UUID | None = None,
+                         limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
+    selected = product_id or item_id
+    rows = _all(db, """SELECT m.*,p.name AS product_name,src.name AS source_location,dst.name AS target_location
+        FROM stock_movements m JOIN products p ON p.shop_id=m.shop_id AND p.id=m.product_id
+        LEFT JOIN stock_locations src ON src.shop_id=m.shop_id AND src.id=m.from_location_id
+        LEFT JOIN stock_locations dst ON dst.shop_id=m.shop_id AND dst.id=m.to_location_id
+        WHERE m.shop_id=:shop AND (:product IS NULL OR m.product_id=:product)
+        ORDER BY m.created_at DESC,m.id DESC LIMIT :limit""", shop=_shop(db), product=selected, limit=limit)
+    return [{"id": r["id"], "item_id": r["product_id"], "item": r["product_name"],
+             "from": r["source_location"].lower() if r["source_location"] else None,
+             "to": r["target_location"].lower() if r["target_location"] else None,
+             "qty": r["quantity"], "reason": r["movement_type"], "created_at": r["created_at"]} for r in rows]
+
+
+@router.post("/inventory/transfers")
+def transfer_stock(body: TransferBody, db: Session = Depends(get_db)):
+    product_id, quantity, source, destination = body.product_id, body.quantity, body.source, body.destination
+    if source == destination or source not in ("showcase", "godown") or destination not in ("showcase", "godown"):
+        raise HTTPException(422, "source and destination must be different stock locations")
+    shop = _shop(db)
+    loc = _locations(db)
+    src, dst = loc[source], loc[destination]
+    balance = _one(db, "SELECT quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:product AND location_id=:location FOR UPDATE",
+                   shop=shop, product=product_id, location=src)
+    if not balance or balance["quantity"] < quantity:
+        raise HTTPException(409, "insufficient stock at source location")
+    product = _one(db, "SELECT base_unit,name FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=product_id)
+    if not product:
+        raise HTTPException(404, "product not found")
+    prop = _save_proposal(db, "stock_transfer", "product", product_id,
+        {"type": "move", "product_id": str(product_id), "quantity": str(quantity), "from": source, "to": destination})
+    db.commit()
+    return {"intent": "move", "confirmation_required": True,
+        "reply_ta": f"{quantity} {product['base_unit']} {product['name']} {destination}-ku maathattuma? Sariya?",
+        "reply_en": f"Move {quantity} {product['base_unit']} to {destination}? Please confirm.",
+        "proposal": {"id": prop["id"], "type": "move", "item_id": product_id,
+            "qty": quantity, "unit": product["base_unit"], "from": source, "to": destination}}
+
+
+@router.post("/inventory/receive")
+def receive_stock(product_id: uuid.UUID, quantity: Decimal = Query(gt=0), location: str = "godown", db: Session = Depends(get_db)):
+    return _receive_stock(product_id, quantity, location, db)
+
+
+def _receive_stock(product_id: uuid.UUID, quantity: Decimal, location: str, db: Session,
+                   commit: bool = True):
+    if location not in ("showcase", "godown"):
+        raise HTTPException(422, "location must be showcase or godown")
+    loc = _locations(db)[location]
+    shop = _shop(db)
+    product = _one(db, "SELECT id,name,base_unit FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=product_id)
+    if not product:
+        raise HTTPException(404, "product not found")
+    locs = _locations(db)
+    previous = _one(db, "SELECT COALESCE(sum(quantity),0) AS quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:id",
+                    shop=shop, id=product_id)["quantity"]
+    db.execute(text("""INSERT INTO inventory_balances(shop_id,product_id,location_id,quantity)
+        VALUES(:shop,:product,:location,:quantity) ON CONFLICT(shop_id,product_id,location_id)
+        DO UPDATE SET quantity=inventory_balances.quantity+EXCLUDED.quantity,updated_at=now()"""),
+        {"shop": shop, "product": product_id, "location": loc, "quantity": quantity})
+    db.execute(text("""INSERT INTO stock_batches(shop_id,product_id,received_quantity,remaining_quantity,unit,location_id)
+        SELECT :shop,:product,:quantity,:quantity,base_unit,:location FROM products WHERE shop_id=:shop AND id=:product"""),
+        {"shop": shop, "product": product_id, "quantity": quantity, "location": loc})
+    db.execute(text("""INSERT INTO stock_movements(shop_id,product_id,to_location_id,movement_type,quantity,unit,source_type)
+        SELECT :shop,:product,:location,'receipt',:quantity,base_unit,'manual' FROM products WHERE shop_id=:shop AND id=:product"""),
+        {"shop": shop, "product": product_id, "location": loc, "quantity": quantity})
+    callback_ids = []
+    if previous == 0:
+        requests_to_notify = _all(db, """SELECT r.id,r.customer_id,r.requested_product_text,r.quantity,r.unit,r.status,
+            r.requested_at,r.fulfilled_at,r.notes,c.name AS customer_name,c.phone AS customer_phone
+            FROM customer_requests r LEFT JOIN customers c ON c.shop_id=r.shop_id AND c.id=r.customer_id
+            WHERE r.shop_id=:shop AND r.resolved_product_id=:product AND r.status='waiting' FOR UPDATE OF r""",
+            shop=shop, product=product_id)
+        for req in requests_to_notify:
+            db.execute(text("UPDATE customer_requests SET status='available',fulfilled_at=now() WHERE shop_id=:shop AND id=:id"),
+                       {"shop": shop, "id": req["id"]})
+            _audit(db, "customer_request.available", "customer_request", req["id"], "Requested item received",
+                   before={"status": "waiting"}, after={"status": "available"})
+            callback_ids.append(req["id"])
+    _audit(db, "inventory.received", "product", product_id, f"Received stock into {location}", after={"quantity": quantity})
+    if commit:
+        db.commit()
+    callbacks = [{**request_detail(request_id, db),
+        "reply_ta": "Porul vandhuduchu. Customer-ku call pannunga.",
+        "reply_en": "The item has arrived. Please call the customer."} for request_id in callback_ids]
+    return {"ok": True, "product_id": str(product_id), "quantity_received": quantity, "location": location,
+            "callbacks": callbacks, "balances": {"showcase": _balance_after_commit(db, product_id, locs["showcase"]),
+                "godown": _balance_after_commit(db, product_id, locs["godown"])}}
+
+
+def _balance_after_commit(db: Session, product_id: uuid.UUID, location_id: uuid.UUID):
+    row = _one(db, "SELECT quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:product AND location_id=:location",
+               shop=_shop(db), product=product_id, location=location_id)
+    return row["quantity"] if row else Decimal(0)
+
+
+class ReceiveBody(BaseModel):
+    product_id: uuid.UUID = Field(validation_alias=AliasChoices("product_id", "item_id"))
+    quantity: Decimal = Field(gt=0, validation_alias=AliasChoices("quantity", "qty"))
+    location: str = "godown"
+
+
+@router.post("/receive")
+def legacy_receive(body: ReceiveBody, db: Session = Depends(get_db)):
+    result = receive_stock(body.product_id, body.quantity, body.location, db)
+    balances = result["balances"]
+    return {"item_id": body.product_id, "balances": {**balances, "total": balances["showcase"]+balances["godown"]},
+            "callbacks": result["callbacks"]}
+
+
+@router.post("/bills")
+def create_bill(body: BillIn, db: Session = Depends(get_db)):
+    shop = _shop(db)
+    request_payload = body.model_dump(mode="json")
+    request_hash = hashlib.sha256(json.dumps(request_payload, sort_keys=True).encode()).hexdigest()
+    existing = _one(db, "SELECT * FROM idempotency_records WHERE shop_id=:shop AND idempotency_key=:key FOR UPDATE",
+                    shop=shop, key=body.idempotency_key)
+    if existing:
+        if existing["request_hash"] != request_hash:
+            raise HTTPException(409, "idempotency key was used for a different request")
+        if existing["result_ref"]:
+            result = _sales_bill(db, uuid.UUID(existing["result_ref"]))
+            db.commit()
+            return result
+    else:
+        db.execute(text("INSERT INTO idempotency_records(shop_id,idempotency_key,operation_type,request_hash,status) VALUES(:shop,:key,'sale_bill',:hash,'processing')"),
+                   {"shop": shop, "key": body.idempotency_key, "hash": request_hash})
+    locations = _locations(db)
+    lines = []
+    subtotal = Decimal("0.00")
+    for line in body.lines:
+        product = _one(db, "SELECT * FROM products WHERE shop_id=:shop AND id=:id AND status='active' FOR UPDATE",
+                       shop=shop, id=line.product_id)
+        if not product:
+            raise HTTPException(404, f"product {line.product_id} not found")
+        price = product["current_selling_price"]
+        if price is None:
+            raise HTTPException(422, f"selling price is not set for {product['name']}")
+        amount = (price * line.quantity).quantize(Decimal("0.01"))
+        subtotal += amount
+        lines.append((product, line, amount, price))
+    if body.customer_id and not _one(db, "SELECT id FROM customers WHERE shop_id=:shop AND id=:id", shop=shop, id=body.customer_id):
+        raise HTTPException(404, "customer not found")
+    bill = _one(db, """INSERT INTO sales_bills(shop_id,customer_id,bill_number,subtotal,grand_total,bill_status)
+        VALUES(:shop,:customer,:number,:total,:total,'draft') RETURNING *""",
+        shop=shop, customer=body.customer_id, number=f"M-{uuid.uuid4().hex[:12].upper()}", total=subtotal)
+    for product, line, amount, price in lines:
+        _one(db, """INSERT INTO sales_bill_lines(shop_id,sales_bill_id,product_id,product_name_snapshot,
+            product_code_snapshot,quantity,unit,selling_price_snapshot,line_total)
+            VALUES(:shop,:bill,:product,:name,:code,:quantity,:unit,:price,:amount) RETURNING id""",
+            shop=shop, bill=bill["id"], product=product["id"], name=_product_label(product), code=product["product_code"],
+            quantity=line.quantity, unit=product["base_unit"], price=price, amount=amount)
+    db.execute(text("UPDATE idempotency_records SET status='completed',result_ref=:ref WHERE shop_id=:shop AND idempotency_key=:key"),
+               {"ref": str(bill["id"]), "shop": shop, "key": body.idempotency_key})
+    _audit(db, "sales_bill.drafted", "sales_bill", bill["id"], "Created sales bill draft", after=bill)
+    db.commit()
+    return _sales_bill(db, bill["id"])
+
+
+@router.get("/bills")
+def list_sales_bills(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
+    ids = _all(db, "SELECT id FROM sales_bills WHERE shop_id=:shop AND bill_status='posted' ORDER BY bill_date DESC,id DESC LIMIT :limit",
+                shop=_shop(db), limit=limit)
+    return [_sales_bill(db, row["id"]) for row in ids]
+
+
+@router.get("/bills/{bill_id}")
+def sales_bill_detail(bill_id: uuid.UUID, db: Session = Depends(get_db)):
+    return _sales_bill(db, bill_id)
+
+
+def _sales_bill(db: Session, bill_id: uuid.UUID) -> dict:
+    bill = _one(db, """SELECT b.*,c.name AS customer_name FROM sales_bills b
+        LEFT JOIN customers c ON c.shop_id=b.shop_id AND c.id=b.customer_id
+        WHERE b.shop_id=:shop AND b.id=:id""", shop=_shop(db), id=bill_id)
+    if not bill:
+        raise HTTPException(404, "bill not found")
+    rows = _all(db, "SELECT * FROM sales_bill_lines WHERE shop_id=:shop AND sales_bill_id=:bill ORDER BY id",
+                shop=_shop(db), bill=bill_id)
+    bill["lines"] = [{"id": r["id"], "item_id": r["product_id"], "product_id": r["product_id"],
+                       "item_name": r["product_name_snapshot"], "item_size": None,
+                       "label": r["product_name_snapshot"], "unit": r["unit"], "qty": r["quantity"],
+                       "quantity": r["quantity"], "unit_price_inr": r["selling_price_snapshot"],
+                       "amount_inr": r["line_total"], "line_total": r["line_total"]} for r in rows]
+    bill.update({"status": "completed" if bill["bill_status"] == "posted" else bill["bill_status"],
+                 "customer": bill["customer_name"], "total_inr": bill["grand_total"],
+                 "completed_at": bill["bill_date"] if bill["bill_status"] == "posted" else None})
+    return bill
+
+
+@router.post("/bills/{bill_id}/complete")
+def complete_sales_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
+    result = _complete_bill_tx(db, bill_id)
+    db.commit()
+    return result
+
+
+def _complete_bill_tx(db: Session, bill_id: uuid.UUID) -> dict:
+    shop = _shop(db)
+    bill = _one(db, "SELECT * FROM sales_bills WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=bill_id)
+    if not bill:
+        raise HTTPException(404, "bill not found")
+    if bill["bill_status"] == "posted":
+        return _sales_bill(db, bill_id)
+    if bill["bill_status"] != "draft":
+        raise HTTPException(409, "only a draft bill can be completed")
+    showcase = _locations(db)["showcase"]
+    lines = _all(db, "SELECT * FROM sales_bill_lines WHERE shop_id=:shop AND sales_bill_id=:bill ORDER BY id FOR UPDATE",
+                 shop=shop, bill=bill_id)
+    # Validate every line before changing stock so the bill and all deductions are atomic.
+    requested_by_product: dict[uuid.UUID, Decimal] = {}
+    for line in lines:
+        requested_by_product[line["product_id"]] = requested_by_product.get(line["product_id"], Decimal(0)) + line["quantity"]
+    for product_id, requested in requested_by_product.items():
+        balance = _one(db, "SELECT quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:product AND location_id=:location FOR UPDATE",
+                       shop=shop, product=product_id, location=showcase)
+        available = balance["quantity"] if balance else Decimal(0)
+        if available < requested:
+            product = _one(db, "SELECT name FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=product_id)
+            raise HTTPException(409, f"insufficient showcase stock for {product['name']}")
+    for line in lines:
+        db.execute(text("UPDATE inventory_balances SET quantity=quantity-:qty,updated_at=now() WHERE shop_id=:shop AND product_id=:product AND location_id=:location"),
+                   {"qty": line["quantity"], "shop": shop, "product": line["product_id"], "location": showcase})
+        db.execute(text("""INSERT INTO stock_movements(shop_id,product_id,from_location_id,movement_type,quantity,unit,source_type,source_id)
+            VALUES(:shop,:product,:location,'sale',:qty,:unit,'sales_bill',:bill)"""),
+            {"shop": shop, "product": line["product_id"], "location": showcase, "qty": line["quantity"],
+             "unit": line["unit"], "bill": bill_id})
+        _allocate_batches(db, shop, line["product_id"], showcase, line["id"], line["quantity"])
+    db.execute(text("UPDATE sales_bills SET bill_status='posted' WHERE shop_id=:shop AND id=:id"), {"shop": shop, "id": bill_id})
+    _audit(db, "sales_bill.posted", "sales_bill", bill_id, "Posted sales bill and deducted showcase stock",
+           before=bill, after={**bill, "bill_status": "posted"})
+    return _sales_bill(db, bill_id)
+
+
+@router.get("/purchases")
+def list_purchase_bills(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
+    return _all(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop ORDER BY bill_date DESC,id DESC LIMIT :limit",
+                shop=_shop(db), limit=limit)
+
+
+@router.get("/purchases/{bill_id}")
+def get_purchase_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
+    bill = _one(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop AND id=:id", shop=_shop(db), id=bill_id)
+    if not bill:
+        raise HTTPException(404, "purchase bill not found")
+    bill["lines"] = _all(db, "SELECT * FROM purchase_bill_lines WHERE shop_id=:shop AND purchase_bill_id=:id ORDER BY id",
+                          shop=_shop(db), id=bill_id)
+    return bill
+
+
+@router.post("/purchases", status_code=201)
+def create_purchase_bill(body: PurchaseIn, db: Session = Depends(get_db)):
+    shop = _shop(db)
+    if body.due_date and body.due_date < body.bill_date:
+        raise HTTPException(422, "due date cannot be before bill date")
+    if not _one(db, "SELECT id FROM suppliers WHERE shop_id=:shop AND id=:id AND status='active'", shop=shop, id=body.supplier_id):
+        raise HTTPException(404, "active supplier not found")
+    prepared = []
+    subtotal = discount_total = tax_total = Decimal("0.00")
+    for line in body.lines:
+        product = _one(db, "SELECT id,name,size_value,size_unit FROM products WHERE shop_id=:shop AND id=:id AND status='active'", shop=shop, id=line.product_id)
+        if not product:
+            raise HTTPException(404, "product not found")
+        gross = (line.quantity * line.unit_cost).quantize(Decimal("0.01"))
+        total = gross - line.discount + line.tax
+        if line.discount > gross or total < 0:
+            raise HTTPException(422, "line discount cannot exceed subtotal")
+        subtotal += gross
+        discount_total += line.discount
+        tax_total += line.tax
+        prepared.append((product, line, total))
+    try:
+        bill = _one(db, """INSERT INTO purchase_bills(shop_id,supplier_id,bill_number,bill_date,due_date,
+            subtotal,discount_total,tax_total,grand_total,payment_terms_snapshot)
+            VALUES(:shop,:supplier,:number,:bill_date,:due_date,:subtotal,:discount,:tax,:total,:terms) RETURNING *""",
+            shop=shop, supplier=body.supplier_id, number=body.bill_number, bill_date=body.bill_date,
+            due_date=body.due_date, subtotal=subtotal, discount=discount_total, tax=tax_total,
+            total=subtotal-discount_total+tax_total, terms=body.payment_terms_snapshot)
+        result_lines = []
+        for product, line, total in prepared:
+            result_lines.append(_one(db, """INSERT INTO purchase_bill_lines(shop_id,purchase_bill_id,product_id,
+                description_snapshot,quantity,unit,unit_cost,discount,tax,line_total)
+                VALUES(:shop,:bill,:product,:description,:quantity,:unit,:cost,:discount,:tax,:total) RETURNING *""",
+                shop=shop, bill=bill["id"], product=product["id"], description=line.description or _product_label(product),
+                quantity=line.quantity, unit=line.unit, cost=line.unit_cost, discount=line.discount,
+                tax=line.tax, total=total))
+        _audit(db, "purchase_bill.drafted", "purchase_bill", bill["id"], "Created purchase bill draft", after=bill)
+        db.commit()
+        bill["lines"] = result_lines
+        return bill
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post("/purchases/{bill_id}/post")
+def post_purchase_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
+    shop = _shop(db)
+    bill = _one(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=bill_id)
+    if not bill:
+        raise HTTPException(404, "purchase bill not found")
+    if bill["status"] == "posted":
+        db.commit()
+        return get_purchase_bill(bill_id, db)
+    if bill["status"] != "draft":
+        raise HTTPException(409, "only draft purchase bills can be posted")
+    godown = _locations(db)["godown"]
+    lines = _all(db, "SELECT * FROM purchase_bill_lines WHERE shop_id=:shop AND purchase_bill_id=:bill FOR UPDATE", shop=shop, bill=bill_id)
+    callback_ids = []
+    for line in lines:
+        product = _one(db, "SELECT base_unit FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=line["product_id"])
+        previous_total = _one(db, "SELECT COALESCE(sum(quantity),0) AS quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:id",
+                              shop=shop, id=line["product_id"])["quantity"]
+        db.execute(text("""INSERT INTO inventory_balances(shop_id,product_id,location_id,quantity)
+            VALUES(:shop,:product,:location,:qty) ON CONFLICT(shop_id,product_id,location_id)
+            DO UPDATE SET quantity=inventory_balances.quantity+EXCLUDED.quantity,updated_at=now()"""),
+            {"shop": shop, "product": line["product_id"], "location": godown, "qty": line["quantity"]})
+        db.execute(text("""INSERT INTO stock_batches(shop_id,product_id,supplier_id,purchase_bill_line_id,
+            received_quantity,remaining_quantity,unit,unit_cost_snapshot,location_id)
+            VALUES(:shop,:product,:supplier,:line,:qty,:qty,:unit,:cost,:location)"""),
+            {"shop": shop, "product": line["product_id"], "supplier": bill["supplier_id"], "line": line["id"],
+             "qty": line["quantity"], "unit": line["unit"], "cost": line["unit_cost"], "location": godown})
+        db.execute(text("""INSERT INTO stock_movements(shop_id,product_id,to_location_id,movement_type,quantity,unit,source_type,source_id)
+            VALUES(:shop,:product,:location,'receipt',:qty,:unit,'purchase_bill',:bill)"""),
+            {"shop": shop, "product": line["product_id"], "location": godown, "qty": line["quantity"],
+             "unit": product["base_unit"], "bill": bill_id})
+        db.execute(text("UPDATE purchase_bill_lines SET received_quantity=quantity WHERE shop_id=:shop AND id=:id"),
+                   {"shop": shop, "id": line["id"]})
+        if previous_total == 0:
+            waiting = _all(db, "SELECT id,status FROM customer_requests WHERE shop_id=:shop AND resolved_product_id=:product AND status='waiting' FOR UPDATE",
+                           shop=shop, product=line["product_id"])
+            for request in waiting:
+                db.execute(text("UPDATE customer_requests SET status='available',fulfilled_at=now() WHERE shop_id=:shop AND id=:id"),
+                           {"shop": shop, "id": request["id"]})
+                _audit(db, "customer_request.available", "customer_request", request["id"], "Requested item received from supplier",
+                       before={"status": request["status"]}, after={"status": "available"})
+                callback_ids.append(request["id"])
+    result = _one(db, "UPDATE purchase_bills SET status='posted' WHERE shop_id=:shop AND id=:id RETURNING *", shop=shop, id=bill_id)
+    _audit(db, "purchase_bill.posted", "purchase_bill", bill_id, "Posted purchase bill and received stock", after=result)
+    db.commit()
+    result["callbacks"] = [request_detail(request_id, db) for request_id in callback_ids]
+    return result
+
+
+@router.post("/sample-data")
+@router.post("/settings/sample-store")
+def load_sample_store(db: Session = Depends(get_db)):
+    shop = _shop(db)
+    prior = _one(db, "SELECT metadata FROM audit_events WHERE shop_id=:shop AND event_type='sample_store.loaded' ORDER BY created_at LIMIT 1", shop=shop)
+    if prior:
+        metadata = prior["metadata"]
+        return {"status": "already_loaded", "loaded": True, "counts": metadata.get("counts", {}) , **metadata}
+    counts = _one(db, """SELECT
+        (SELECT count(*) FROM products WHERE shop_id=:shop) AS products,
+        (SELECT count(*) FROM customers WHERE shop_id=:shop) AS customers,
+        (SELECT count(*) FROM suppliers WHERE shop_id=:shop) AS suppliers,
+        (SELECT count(*) FROM purchase_bills WHERE shop_id=:shop) AS purchases,
+        (SELECT count(*) FROM sales_bills WHERE shop_id=:shop) AS sales,
+        (SELECT count(*) FROM customer_requests WHERE shop_id=:shop) AS requests,
+        (SELECT count(*) FROM import_jobs WHERE shop_id=:shop) AS imports,
+        (SELECT count(*) FROM shop_memberships WHERE shop_id=:shop) AS members""", shop=shop)
+    shop_profile = _one(db, "SELECT name,phone,address FROM shops WHERE id=:shop", shop=shop)
+    if any(counts.values()) or shop_profile["name"] != "Munshi Shop" or shop_profile["phone"] or shop_profile["address"]:
+        raise HTTPException(409, "Sample Store only loads into an empty shop; existing shop data was left unchanged")
+    product_names = [
+        "PVC Pipe", "Fan Belt A42", "Fan Belt A38", "GI Clamp", "CPVC Elbow 3/4 inch", "PVC Elbow 1 inch",
+        "Truck Air Filter", "Engine Oil 15W-40", "Brake Lining", "Wheel Bearing", "Clutch Plate", "Oil Seal 40mm",
+        "Hex Bolt M10", "Hex Nut M10", "Flat Washer M10", "Rubber Hose 1/2 inch", "Radiator Cap",
+        "Fuel Filter", "Grease Tube", "Electrical Tape", "LED Headlamp 24V", "Fuse 10A", "Wiper Blade 20 inch",
+        "U Bolt 3 inch", "Spring Bush", "Air Hose Connector", "Water Pump Gasket", "Timing Belt",
+        "Hydraulic Oil 1L",
+    ]
+    supplier_names = ["Sri Murugan Spares", "Coimbatore Auto Supply", "Lakshmi Hardware"]
+    customer_names = ["Murugan", "Senthil", "Ravi", "Karthik", "Arul"]
+    try:
+        suppliers_by_name = {}
+        for i, name in enumerate(supplier_names, 1):
+            suppliers_by_name[name] = _one(db, "INSERT INTO suppliers(shop_id,name,contact_person,phone,payment_terms) VALUES(:shop,:name,:contact,:phone,'Net 15 days') RETURNING id",
+                shop=shop, name=name, contact=f"Supplier Contact {i}", phone=f"+91970000000{i}")["id"]
+        customers_by_name = {}
+        for i, name in enumerate(customer_names, 1):
+            customers_by_name[name] = _one(db, "INSERT INTO customers(shop_id,name,phone,customer_type) VALUES(:shop,:name,:phone,'retail') RETURNING id",
+                shop=shop, name=name, phone=f"+91978000000{i}")["id"]
+        locations = _locations(db)
+        attention = {"PVC Pipe", "Fan Belt A42", "GI Clamp", "Truck Air Filter"}
+        for i, name in enumerate(product_names):
+            price = Decimal(80 + (i * 37) % 920)
+            reorder = Decimal(3 if name in attention else 0)
+            product = _one(db, """INSERT INTO products(shop_id,name,brand,base_unit,current_selling_price,reorder_level)
+                VALUES(:shop,:name,:brand,'pcs',:price,:reorder) RETURNING id""", shop=shop, name=name,
+                brand="Munshi Select" if i % 2 == 0 else "OEM", price=price, reorder=reorder)
+            alias = name.replace(" ", " ").casefold()
+            db.execute(text("INSERT INTO product_aliases(shop_id,product_id,alias,normalized_alias,language) VALUES(:shop,:product,:alias,:normalized,'en')"),
+                       {"shop": shop, "product": product["id"], "alias": alias, "normalized": " ".join(alias.split())})
+            supplier_id = suppliers_by_name[supplier_names[i % len(supplier_names)]]
+            db.execute(text("""INSERT INTO supplier_products(shop_id,supplier_id,product_id,supplier_product_name,
+                quoted_price,currency_code) VALUES(:shop,:supplier,:product,:name,:price,'INR')"""),
+                {"shop": shop, "supplier": supplier_id, "product": product["id"], "name": name,
+                 "price": (price * Decimal("0.55")).quantize(Decimal("0.01"))})
+            showcase = Decimal(1 if i % 3 == 0 else 4)
+            godown = Decimal(2 if i % 4 == 0 else 8)
+            if name in attention:
+                showcase, godown = Decimal(0 if name != "PVC Pipe" else 2), Decimal(3 if name == "PVC Pipe" else 0)
+            for location_name, qty in (("showcase", showcase), ("godown", godown)):
+                db.execute(text("INSERT INTO inventory_balances(shop_id,product_id,location_id,quantity) VALUES(:shop,:product,:location,:qty)"),
+                           {"shop": shop, "product": product["id"], "location": locations[location_name], "qty": qty})
+                if qty > 0:
+                    db.execute(text("""INSERT INTO stock_batches(shop_id,product_id,supplier_id,received_quantity,remaining_quantity,unit,unit_cost_snapshot,location_id)
+                        VALUES(:shop,:product,:supplier,:qty,:qty,'pcs',:cost,:location)"""),
+                        {"shop": shop, "product": product["id"], "supplier": suppliers_by_name[supplier_names[i % len(supplier_names)]],
+                         "qty": qty, "cost": price * Decimal("0.55"), "location": locations[location_name]})
+                    db.execute(text("""INSERT INTO stock_movements(shop_id,product_id,to_location_id,movement_type,quantity,unit,source_type,reason)
+                        VALUES(:shop,:product,:location,'opening',:qty,'pcs','sample_store','demo opening stock')"""),
+                        {"shop": shop, "product": product["id"], "location": locations[location_name], "qty": qty})
+        for customer_name, product_index, qty in (("Murugan", 1, 1), ("Senthil", 6, 2), ("Ravi", 4, 1)):
+            _one(db, """INSERT INTO customer_requests(shop_id,customer_id,requested_product_text,resolved_product_id,quantity,unit,status)
+                SELECT :shop,:customer,p.name,p.id,:qty,p.base_unit,'waiting' FROM products p
+                WHERE p.shop_id=:shop AND p.name=:name RETURNING id""", shop=shop,
+                customer=customers_by_name[customer_name], qty=Decimal(qty), name=product_names[product_index])
+        actual = _one(db, """SELECT
+            (SELECT count(*) FROM products WHERE shop_id=:shop) AS items,
+            (SELECT count(*) FROM product_aliases WHERE shop_id=:shop) AS aliases,
+            (SELECT count(*) FROM customers WHERE shop_id=:shop) AS customers,
+            (SELECT count(*) FROM suppliers WHERE shop_id=:shop) AS suppliers,
+            (SELECT count(*) FROM customer_requests WHERE shop_id=:shop) AS requests""", shop=shop)
+        metadata = {"counts": actual, "products": actual["items"], "customers": actual["customers"],
+                    "suppliers": actual["suppliers"], "requests": actual["requests"],
+                    "showcase_and_godown_stock": True}
+        db.execute(text("""INSERT INTO audit_events(shop_id,event_type,entity_type,entity_id,description,metadata)
+            VALUES(:shop,'sample_store.loaded','sample_store',:shop,'Loaded demo sample records',CAST(:metadata AS jsonb))"""),
+            {"shop": shop, "metadata": json.dumps(metadata)})
+        db.commit()
+        return {"status": "loaded", "loaded": True, **metadata}
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get("/settings")
+def get_settings(db: Session = Depends(get_db)):
+    row = _one(db, "SELECT name AS shop_name,phone,address,preferred_language AS language,units FROM shops WHERE id=:shop",
+               shop=_shop(db))
+    return row or {"shop_name": "Munshi Shop", "phone": None, "address": None, "language": "Tamil", "units": {}}
+
+
+@router.get("/briefing")
+def get_briefing(db: Session = Depends(get_db)):
+    shop = _shop(db)
+    sales = _all(db, """SELECT (b.bill_date AT TIME ZONE sh.timezone)::date AS day,
+        COALESCE(sum(b.grand_total),0) AS amount FROM sales_bills b JOIN shops sh ON sh.id=b.shop_id
+        WHERE b.shop_id=:shop AND b.bill_status='posted'
+        AND (b.bill_date AT TIME ZONE sh.timezone)::date >= (now() AT TIME ZONE sh.timezone)::date-6
+        GROUP BY (b.bill_date AT TIME ZONE sh.timezone)::date ORDER BY day""", shop=shop)
+    by_date = {row["day"].isoformat(): float(row["amount"]) for row in sales}
+    from datetime import timedelta
+    today = _one(db, "SELECT (now() AT TIME ZONE timezone)::date AS today FROM shops WHERE id=:shop", shop=shop)["today"]
+    total_today = by_date.get(today.isoformat(), 0)
+    yesterday = by_date.get((today-timedelta(days=1)).isoformat(), 0)
+    recent = _all(db, """SELECT b.id,b.grand_total AS total_inr,c.name AS customer,b.bill_date AS completed_at
+        FROM sales_bills b LEFT JOIN customers c ON c.shop_id=b.shop_id AND c.id=b.customer_id
+        WHERE b.shop_id=:shop AND b.bill_status='posted' ORDER BY b.bill_date DESC LIMIT 5""", shop=shop)
+    activity = _all(db, """(SELECT 'bill' AS type,'Bill completed' AS description,b.bill_date AS created_at,
+        b.grand_total AS total_inr,NULL::numeric AS qty,b.id AS bill_id,NULL::uuid AS item_id
+        FROM sales_bills b WHERE b.shop_id=:shop AND b.bill_status='posted')
+        UNION ALL
+        (SELECT m.movement_type AS type,p.name || ' stock ' || m.movement_type AS description,m.created_at,
+        NULL::numeric AS total_inr,m.quantity AS qty,NULL::uuid AS bill_id,m.product_id AS item_id
+        FROM stock_movements m JOIN products p ON p.shop_id=m.shop_id AND p.id=m.product_id WHERE m.shop_id=:shop)
+        ORDER BY created_at DESC LIMIT 8""", shop=shop)
+    requests_rows = requests(db=db)
+    attention = _inventory(db, attention=True)
+    waiting = [r for r in requests_rows if r["status"] == "waiting"]
+    callbacks = [r for r in requests_rows if r["status"] == "arrived"]
+    known_value = lambda rows: float(sum((r["value_inr"] for r in rows if r["value_inr"] is not None), Decimal(0)))
+    return {"reply_ta": f"{len(attention)} item stock check pannunga.",
+        "reply_en": f"{len(attention)} items need stock attention.", "low_stock": attention,
+        "turned_away": waiting,
+        "turned_away_value_inr": known_value(waiting),
+        "turned_away_unknown_count": sum(r["value_inr"] is None for r in waiting),
+        "callbacks": callbacks,
+        "reorder": _reorder_groups(db), "sales_today_inr": total_today,
+        "sales_yesterday_inr": yesterday,
+        "sales_change_percent": ((total_today-yesterday)*100/yesterday if yesterday else None),
+        "sales_last_7_days": [{"date": (today-timedelta(days=i)).isoformat(),
+                                "sales_inr": by_date.get((today-timedelta(days=i)).isoformat(),0)} for i in reversed(range(7))],
+        "recent_bills": recent, "recent_activity": activity}
+
+
+def _reorder_groups(db: Session):
+    rows = _all(db, """SELECT s.id AS supplier_id,s.name AS supplier,s.phone AS whatsapp,p.id AS item_id,p.name AS label,
+        p.base_unit AS unit,GREATEST(2*p.reorder_level-COALESCE(sum(ib.quantity),0),0) AS qty
+        FROM products p JOIN supplier_products sp ON sp.shop_id=p.shop_id AND sp.product_id=p.id
+        JOIN suppliers s ON s.shop_id=sp.shop_id AND s.id=sp.supplier_id
+        LEFT JOIN inventory_balances ib ON ib.shop_id=p.shop_id AND ib.product_id=p.id
+        WHERE p.shop_id=:shop AND p.status='active' AND s.status='active'
+        GROUP BY s.id,s.name,s.phone,p.id,p.name,p.base_unit,p.reorder_level
+        HAVING COALESCE(sum(ib.quantity),0)<=p.reorder_level ORDER BY s.name,p.name""", shop=_shop(db))
+    grouped = {}
+    for row in rows:
+        group = grouped.setdefault(str(row["supplier_id"]), {"supplier_id": row["supplier_id"], "supplier": row["supplier"],
+            "whatsapp": row["whatsapp"] or "", "lines": []})
+        group["lines"].append({"item_id": row["item_id"], "label": row["label"], "unit": row["unit"], "qty": row["qty"]})
+    return list(grouped.values())
+
+
+@router.get("/orders/{supplier_id}/draft")
+def supplier_order_draft(supplier_id: uuid.UUID, db: Session = Depends(get_db)):
+    supplier = _one(db, "SELECT * FROM suppliers WHERE shop_id=:shop AND id=:id", shop=_shop(db), id=supplier_id)
+    if not supplier:
+        raise HTTPException(404, "supplier not found")
+    lines = next((x["lines"] for x in _reorder_groups(db) if x["supplier_id"] == supplier_id), [])
+    text_body = "\n".join(f"{line['label']} - {line['qty']} {line['unit']}" for line in lines)
+    import urllib.parse
+    number = "".join(char for char in (supplier["phone"] or "") if char.isdigit())
+    wa_link = f"https://wa.me/{number}?text={urllib.parse.quote(text_body)}" if number and text_body else None
+    return {"supplier": supplier["name"], "text": text_body, "lines": lines, "wa_link": wa_link}
+
+
+@router.get("/insights")
+def get_insights(days: int = Query(default=7, ge=1, le=365), db: Session = Depends(get_db)):
+    shop = _shop(db)
+    counts = _one(db, """SELECT
+        count(*) FILTER(WHERE r.status IN ('open','waiting','available','fulfilled')) AS total,
+        count(*) FILTER(WHERE r.status='fulfilled') AS fulfilled,
+        COALESCE(sum(r.quantity*p.current_selling_price) FILTER(WHERE r.status IN ('open','waiting')
+            AND r.quantity IS NOT NULL AND p.current_selling_price IS NOT NULL),0) AS turned_value,
+        count(*) FILTER(WHERE r.status IN ('open','waiting') AND
+            (r.quantity IS NULL OR p.current_selling_price IS NULL)) AS turned_unknown,
+        COALESCE(sum(r.quantity*p.current_selling_price) FILTER(WHERE r.status='fulfilled'
+            AND r.quantity IS NOT NULL AND p.current_selling_price IS NOT NULL),0) AS callback_value
+        FROM customer_requests r LEFT JOIN products p ON p.shop_id=r.shop_id AND p.id=r.resolved_product_id
+        WHERE r.shop_id=:shop AND r.requested_at>=now()-(:days * interval '1 day')""", shop=shop, days=days)
+    most = _all(db, """SELECT requested_product_text AS item,count(*) AS count FROM customer_requests
+        WHERE shop_id=:shop AND status IN ('open','waiting','available','fulfilled')
+          AND requested_at>=now()-(:days * interval '1 day') GROUP BY requested_product_text ORDER BY count DESC LIMIT 5""",
+        shop=shop, days=days)
+    shortages = _one(db, "SELECT count(*) AS count FROM stock_movements WHERE shop_id=:shop AND movement_type='adjustment' AND created_at>=now()-(:days * interval '1 day')", shop=shop, days=days)["count"]
+    deliveries = _one(db, "SELECT count(*) AS count FROM stock_movements WHERE shop_id=:shop AND movement_type='receipt' AND created_at>=now()-(:days * interval '1 day')", shop=shop, days=days)["count"]
+    return {"days": days, "turned_away_count": counts["total"], "turned_away_value_inr": counts["turned_value"],
+        "turned_away_unknown_count": counts["turned_unknown"], "called_back_count": counts["fulfilled"],
+        "called_back_value_inr": counts["callback_value"], "most_asked": most, "shortages": shortages, "deliveries": deliveries}
+
+
+@router.patch("/settings")
+def update_settings(body: SettingsBody, db: Session = Depends(get_db)):
+    changes = body.model_dump(exclude_unset=True)
+    if not changes:
+        return get_settings(db)
+    columns = {"shop_name": "name", "phone": "phone", "address": "address", "language": "preferred_language", "units": "units"}
+    values = {columns[k]: v for k, v in changes.items()}
+    if "units" in values:
+        values["units"] = json.dumps(values["units"])
+    params = {"shop": _shop(db), **values}
+    assignments = ",".join(f"{column}=CAST(:{column} AS jsonb)" if column == "units" else f"{column}=:{column}" for column in values)
+    db.execute(text(f"UPDATE shops SET {assignments},updated_at=now() WHERE id=:shop"), params)
+    _audit(db, "shop.settings_updated", "shop", _shop(db), "Updated shop settings", after=values)
+    db.commit()
+    return get_settings(db)
+
+
+@router.post("/data/imports/{module}/preview")
+async def preview_import(module: str, request: Request, file_name: str = Query(default="upload.csv", max_length=255),
+                        db: Session = Depends(get_db)):
+    if module not in ("products", "customers", "suppliers"):
+        raise HTTPException(422, "imports support products, customers and suppliers")
+    payload = await request.body()
+    if not payload or len(payload) > 10_000_000:
+        raise HTTPException(422, "file must be between 1 byte and 10 MB")
+    try:
+        if file_name.lower().endswith((".xlsx", ".xlsm")):
+            from openpyxl import load_workbook
+            workbook = load_workbook(io.BytesIO(payload), read_only=True, data_only=True)
+            values = workbook.active.iter_rows(values_only=True)
+            headers = [str(value).strip() if value is not None else "" for value in next(values, ())]
+            records = [dict(zip(headers, row)) for row in values]
+            workbook.close()
+        else:
+            records = list(csv.DictReader(io.StringIO(payload.decode("utf-8-sig"))))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise HTTPException(422, "file must be valid UTF-8 CSV or XLSX") from exc
+    if len(records) > 5000:
+        raise HTTPException(422, "imports are limited to 5000 rows")
+    headers = set(records[0]) if records else set()
+    required = {"name", "base_unit"} if module == "products" else {"name"}
+    if not required.issubset(headers):
+        raise HTTPException(422, f"missing required columns: {', '.join(sorted(required-headers))}")
+    table = {"products": "products", "customers": "customers", "suppliers": "suppliers"}[module]
+    rows = []
+    seen_names: set[str] = set()
+    for index, raw in enumerate(records, 2):
+        normalized = {str(k).strip(): (str(v).strip() if v is not None and str(v).strip() else None) for k, v in raw.items() if k}
+        errors = []
+        name = normalized.get("name")
+        if not name:
+            errors.append("name is required")
+        else:
+            normalized_name = name.casefold()
+            if normalized_name in seen_names or _one(db, f"SELECT id FROM {table} WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=_shop(db), name=name):
+                errors.append("name already exists")
+            seen_names.add(normalized_name)
+        if module == "products" and normalized.get("current_selling_price"):
+            try:
+                if Decimal(normalized["current_selling_price"]) < 0:
+                    errors.append("price cannot be negative")
+            except Exception:
+                errors.append("price must be numeric")
+        rows.append((index, raw, normalized, errors))
+    status = "ready" if rows and not any(errors for _, _, _, errors in rows) else "invalid"
+    counts = {"total": len(rows), "valid": sum(not e for _, _, _, e in rows), "invalid": sum(bool(e) for _, _, _, e in rows)}
+    job = _one(db, """INSERT INTO import_jobs(shop_id,module,file_name,format,contract_version,status,row_counts)
+        VALUES(:shop,:module,:file,:format,'munshi-ddl-v2',:status,CAST(:counts AS jsonb)) RETURNING *""",
+        shop=_shop(db), module=module, file=file_name,
+        format="xlsx" if file_name.lower().endswith((".xlsx", ".xlsm")) else "csv", status=status, counts=json.dumps(counts))
+    for number, raw, normalized, errors in rows:
+        db.execute(text("""INSERT INTO import_rows(shop_id,import_job_id,row_number,raw_data,normalized_data,validation_status,errors)
+            VALUES(:shop,:job,:number,CAST(:raw AS jsonb),CAST(:normalized AS jsonb),:status,CAST(:errors AS jsonb))"""),
+            {"shop": _shop(db), "job": job["id"], "number": number, "raw": json.dumps(raw, default=str),
+             "normalized": json.dumps(normalized), "status": "invalid" if errors else "valid",
+             "errors": json.dumps({"messages": errors}) if errors else "null"})
+    db.commit()
+    return {"id": job["id"], "module": module, "contract_version": job["contract_version"],
+            "status": status, "counts": counts,
+            "rows": [{"row_number": n, "data": values, "status": "invalid" if errors else "valid",
+                      "errors": errors} for n, _, values, errors in rows]}
+
+
+@router.post("/data/imports/{job_id}/commit")
+def commit_import(job_id: uuid.UUID, db: Session = Depends(get_db)):
+    shop = _shop(db)
+    job = _one(db, "SELECT * FROM import_jobs WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=job_id)
+    if not job:
+        raise HTTPException(404, "import job not found")
+    if job["status"] == "committed":
+        return {"id": job_id, "status": "committed", "counts": job["row_counts"]}
+    if job["status"] != "ready":
+        raise HTTPException(409, "import preview must be valid before commit")
+    rows = _all(db, "SELECT * FROM import_rows WHERE shop_id=:shop AND import_job_id=:job ORDER BY row_number FOR UPDATE", shop=shop, job=job_id)
+    try:
+        for row in rows:
+            values = row["normalized_data"]
+            module = job["module"]
+            if _one(db, f"SELECT id FROM {module} WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=shop, name=values["name"]):
+                raise HTTPException(409, f"row {row['row_number']}: name now exists; create a new preview")
+            if module == "products":
+                entity = _one(db, """INSERT INTO products(shop_id,name,base_unit,brand,product_code,size_value,size_unit,
+                    description,current_selling_price,reorder_level) VALUES(:shop,:name,:unit,:brand,:code,:size,:size_unit,:description,:price,:reorder) RETURNING id""",
+                    shop=shop, name=values["name"], unit=values.get("base_unit") or "pcs", brand=values.get("brand"),
+                    code=values.get("product_code"), size=Decimal(values["size_value"]) if values.get("size_value") else None,
+                    size_unit=values.get("size_unit"), description=values.get("description"),
+                    price=Decimal(values["current_selling_price"]) if values.get("current_selling_price") else None,
+                    reorder=Decimal(values.get("reorder_level") or 0))
+                for alias in dict.fromkeys(a.strip() for a in (values.get("aliases") or "").split("|") if a.strip()):
+                    db.execute(text("INSERT INTO product_aliases(shop_id,product_id,alias,normalized_alias,source) VALUES(:shop,:product,:alias,:normalized,'import')"),
+                               {"shop": shop, "product": entity["id"], "alias": alias,
+                                "normalized": " ".join(alias.casefold().split())})
+                if values.get("current_selling_price"):
+                    db.execute(text("INSERT INTO product_price_history(shop_id,product_id,old_price,new_price,effective_at,source) VALUES(:shop,:product,NULL,:price,now(),'import')"),
+                               {"shop": shop, "product": entity["id"], "price": Decimal(values["current_selling_price"])})
+            else:
+                entity = _one(db, f"INSERT INTO {module}(shop_id,name,phone,email,address) VALUES(:shop,:name,:phone,:email,:address) RETURNING id",
+                    shop=shop, name=values["name"], phone=values.get("phone"), email=values.get("email"), address=values.get("address"))
+            db.execute(text("""UPDATE import_rows SET validation_status='committed',committed_entity_type=:type,
+                committed_entity_id=:id WHERE shop_id=:shop AND id=:row"""),
+                {"type": module[:-1], "id": entity["id"], "shop": shop, "row": row["id"]})
+        counts = {**(job["row_counts"] or {}), "committed": len(rows)}
+        db.execute(text("UPDATE import_jobs SET status='committed',committed_at=now(),row_counts=CAST(:counts AS jsonb) WHERE shop_id=:shop AND id=:id"),
+                   {"counts": json.dumps(counts), "shop": shop, "id": job_id})
+        _audit(db, "import.committed", "import_job", job_id, f"Committed {len(rows)} imported {job['module']}", after=counts)
+        db.commit()
+        return {"id": job_id, "status": "committed", "counts": counts}
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get("/data/exports/{module}")
+def export_data(module: str, format: str = Query(default="csv", pattern="^(csv|xlsx)$"), db: Session = Depends(get_db)):
+    if module not in ("products", "customers", "suppliers"):
+        raise HTTPException(422, "exports support products, customers and suppliers")
+    fields = {"products": ("name", "base_unit", "brand", "product_code", "size_value", "size_unit", "description", "current_selling_price", "reorder_level", "aliases"),
+              "customers": ("name", "phone", "email", "address", "customer_type", "notes"),
+              "suppliers": ("name", "contact_person", "phone", "email", "address", "payment_terms", "notes")}[module]
+    selected = tuple(field for field in fields if field != "aliases")
+    if module == "products":
+        selected = ("id", *selected)
+    rows = _all(db, f"SELECT {','.join(selected)} FROM {module} WHERE shop_id=:shop ORDER BY name", shop=_shop(db))
+    if module == "products":
+        for row in rows:
+            aliases = _all(db, "SELECT alias FROM product_aliases WHERE shop_id=:shop AND product_id=:id ORDER BY alias",
+                           shop=_shop(db), id=row["id"])
+            row["aliases"] = "|".join(alias["alias"] for alias in aliases)
+    out = io.StringIO(newline="")
+    writer = csv.DictWriter(out, fieldnames=fields, lineterminator="\r\n")
+    writer.writeheader()
+    writer.writerows({field: row.get(field) for field in fields} for row in rows)
+    content = out.getvalue().encode("utf-8-sig")
+    if format == "xlsx":
+        from openpyxl import Workbook
+        workbook = Workbook(write_only=True)
+        sheet = workbook.create_sheet(module)
+        sheet.append(list(fields))
+        for row in rows:
+            sheet.append([row[field] for field in fields])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        content = buffer.getvalue()
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        extension = "xlsx"
+    else:
+        media, extension = "text/csv; charset=utf-8", "csv"
+    export = _one(db, "INSERT INTO export_jobs(shop_id,module,format,status,visible_columns,completed_at) VALUES(:shop,:module,:format,'completed',CAST(:columns AS jsonb),now()) RETURNING id",
+                  shop=_shop(db), module=module, format=format, columns=json.dumps(fields))
+    _audit(db, "export.completed", "export_job", export["id"], f"Exported {module} as {format}", after={"rows": len(rows)})
+    db.commit()
+    return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{module}.{extension}"'})
+
+
+def _allocate_batches(db: Session, shop: uuid.UUID, product: uuid.UUID, location: uuid.UUID,
+                      bill_line: uuid.UUID, quantity: Decimal) -> None:
+    remaining = quantity
+    batches = _all(db, """SELECT id,remaining_quantity,unit_cost_snapshot FROM stock_batches
+        WHERE shop_id=:shop AND product_id=:product AND location_id=:location AND status='active'
+        AND remaining_quantity>0 ORDER BY received_at,id FOR UPDATE""", shop=shop, product=product, location=location)
+    for batch in batches:
+        take = min(remaining, batch["remaining_quantity"])
+        if take <= 0:
+            continue
+        db.execute(text("UPDATE stock_batches SET remaining_quantity=remaining_quantity-:qty WHERE shop_id=:shop AND id=:id"),
+                   {"qty": take, "shop": shop, "id": batch["id"]})
+        db.execute(text("INSERT INTO stock_batch_allocations(shop_id,batch_id,sales_bill_line_id,quantity,unit_cost_snapshot) VALUES(:shop,:batch,:line,:qty,:cost)"),
+                   {"shop": shop, "batch": batch["id"], "line": bill_line, "qty": take,
+                    "cost": batch["unit_cost_snapshot"]})
+        remaining -= take
+        if remaining <= 0:
+            return
+    if remaining > 0:
+        raise HTTPException(409, "showcase quantity has no matching stock batch; reconcile inventory first")

@@ -6,6 +6,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE shops (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL,
+  phone text, address text, preferred_language text NOT NULL DEFAULT 'Tamil', units jsonb NOT NULL DEFAULT '{}'::jsonb,
   timezone text NOT NULL DEFAULT 'Asia/Kolkata', currency_code char(3) NOT NULL DEFAULT 'INR',
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended','closed')),
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
@@ -36,6 +37,7 @@ CREATE TABLE products (
   name text NOT NULL, brand text, manufacturer_name text, variant text,
   product_code text, category_id uuid, subcategory_id uuid,
   size_value numeric(14,4), size_unit text, base_unit text NOT NULL,
+  reorder_level numeric(14,3) NOT NULL DEFAULT 0,
   description text, current_selling_price numeric(14,2),
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive','archived')),
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
@@ -43,7 +45,8 @@ CREATE TABLE products (
   FOREIGN KEY(shop_id,category_id) REFERENCES categories(shop_id,id),
   FOREIGN KEY(shop_id,subcategory_id) REFERENCES categories(shop_id,id),
   CHECK (size_value IS NULL OR size_value > 0),
-  CHECK (current_selling_price IS NULL OR current_selling_price >= 0)
+  CHECK (current_selling_price IS NULL OR current_selling_price >= 0),
+  CONSTRAINT ck_products_reorder_level_nonnegative CHECK (reorder_level >= 0)
 );
 CREATE UNIQUE INDEX uq_products_shop_code ON products(shop_id,product_code) WHERE product_code IS NOT NULL;
 CREATE INDEX ix_products_shop_name ON products(shop_id,lower(name));

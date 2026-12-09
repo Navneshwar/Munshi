@@ -1,37 +1,43 @@
+export type RecordId = string | number
 export type Reply = {
   reply_ta: string
   reply_en: string
   intent?: string
   heard?: string // the guess Munshi used, when Chrome gave several
   proposal?: Proposal
-  candidates?: { item_id: number; label: string }[]
-  saved_request_id?: number
+  candidates?: { item_id: RecordId; label: string }[]
+  saved_request_id?: RecordId
   wa_link?: string
   order_text?: string
   ok?: boolean
   balances?: { showcase: number; godown: number; total: number }
 }
-export type Proposal = { id: number; type: 'move' | 'bill' | 'add_item' | 'add_contact'; item_id?: number; item_label?: string; qty?: number; unit?: string; from?: string; to?: string; bill_id?: number; amount_inr?: number; kind?: 'customer' | 'supplier'; name?: string }
-export type RequestItem = { id: number; customer: string | null; customer_phone: string | null; item_id: number | null; item: string; size: string | null; count: number; value_inr: number | null; status: 'waiting' | 'arrived' | 'called' | 'undone'; created_at: string; arrived_at: string | null; called_at: string | null }
-export type StockItem = { id: number; name: string; size: string | null; label: string; unit: string; brand?: string | null; price_inr: number | null; reorder_level: number; supplier_id?: number | null; supplier: string | null; aliases?: string[]; showcase: number; godown: number; total: number; low: boolean }
-export type Activity = { type: string; description: string; created_at: string; total_inr?: number; qty?: number; bill_id?: number; item_id?: number; from?: string; to?: string }
-export type Briefing = Reply & { low_stock: StockItem[]; turned_away: RequestItem[]; turned_away_value_inr: number; turned_away_unknown_count: number; callbacks: (RequestItem & Reply)[]; reorder: SupplierOrder[]; sales_today_inr?: number; sales_yesterday_inr?: number; sales_change_percent?: number | null; sales_last_7_days?: { date: string; sales_inr: number }[]; recent_bills?: { id: number; total_inr: number; customer: string | null; completed_at: string | null }[]; recent_activity?: Activity[] }
-export type SupplierOrder = { supplier_id: number; supplier: string; whatsapp: string; lines: { item_id: number; label: string; unit: string; qty: number }[] }
+export type Proposal = { id: RecordId; type: 'move' | 'shortage' | 'bill' | 'add_item' | 'add_contact'; item_id?: RecordId; item_label?: string; qty?: number; unit?: string; from?: string; to?: string; bill_id?: RecordId; amount_inr?: number; kind?: 'customer' | 'supplier'; name?: string }
+export type RequestItem = { id: RecordId; customer: string | null; customer_phone: string | null; item_id: RecordId | null; item: string; size: string | null; count: number | null; value_inr: number | null; status: 'waiting' | 'arrived' | 'called' | 'undone'; created_at: string; arrived_at: string | null; called_at: string | null }
+export type StockItem = { id: RecordId; name: string; size: string | null; label: string; unit: string; brand?: string | null; price_inr: number | null; reorder_level: number; supplier_id?: RecordId | null; supplier: string | null; aliases?: string[]; showcase: number; godown: number; total: number; low: boolean }
+export type Activity = { type: string; description: string; created_at: string; total_inr?: number; qty?: number; bill_id?: RecordId; item_id?: RecordId; from?: string; to?: string }
+export type Briefing = Reply & { low_stock: StockItem[]; turned_away: RequestItem[]; turned_away_value_inr: number; turned_away_unknown_count: number; callbacks: (RequestItem & Reply)[]; reorder: SupplierOrder[]; sales_today_inr?: number; sales_yesterday_inr?: number; sales_change_percent?: number | null; sales_last_7_days?: { date: string; sales_inr: number }[]; recent_bills?: { id: RecordId; total_inr: number; customer: string | null; completed_at: string | null }[]; recent_activity?: Activity[] }
+export type SupplierOrder = { supplier_id: RecordId; supplier: string; whatsapp: string; lines: { item_id: RecordId; label: string; unit: string; qty: number }[] }
 export type OrderDraft = { supplier: string; text: string; lines: SupplierOrder['lines']; wa_link: string | null }
 export type ReceiveResult = {
-  item_id: number
+  item_id: RecordId
   balances: { showcase: number; godown: number; total: number }
   callbacks: (RequestItem & Reply)[]
 }
 export type Health = { ok: boolean; keys: { openai: boolean; groq: boolean; local_ai: boolean; google_tts: boolean } }
-export type CustomerProfile = { id: number; name: string; phone: string | null; requests: RequestItem[] }
+export type CustomerProfile = { id: RecordId; name: string; phone: string | null; requests: RequestItem[] }
 export type Insights = { days: number; turned_away_count: number; turned_away_value_inr: number; turned_away_unknown_count: number; called_back_count: number; called_back_value_inr: number; most_asked: { item: string; count: number }[]; shortages: number; deliveries: number }
-export type SupplierProfile = { id: number; name: string; whatsapp: string; items: StockItem[] }
-export type BillLine = { id: number; item_id: number; item_name: string; item_size: string | null; label: string; unit: string; qty: number; unit_price_inr: number; amount_inr: number }
-export type Bill = { id: number; status: 'draft' | 'completed'; customer_id: number | null; customer: string | null; total_inr: number; created_at: string; completed_at: string | null; lines: BillLine[] }
-export type ItemInput = { name: string; size?: string | null; unit?: string; brand?: string | null; price_inr?: number | null; reorder_level?: number; supplier_id?: number | null; aliases?: string[]; showcase?: number; godown?: number }
+export type SupplierProfile = { id: RecordId; name: string; whatsapp: string | null; items: (StockItem & { quoted_price?: number | null })[] }
+export type BillLine = { id: RecordId; item_id: RecordId; item_name: string; item_size: string | null; label: string; unit: string; qty: number; unit_price_inr: number; amount_inr: number }
+export type Bill = { id: RecordId; status: 'draft' | 'completed' | 'cancelled'; customer_id: RecordId | null; customer: string | null; total_inr: number; created_at: string; completed_at: string | null; lines: BillLine[] }
+export type ItemInput = { name: string; size?: string | null; unit?: string; brand?: string | null; price_inr?: number | null; reorder_level?: number; supplier_id?: RecordId | null; aliases?: string[]; showcase?: number; godown?: number }
 export type ContactInput = { name: string; phone?: string | null; whatsapp?: string }
-export type ShopSettings = { shop_name: string; phone: string; address: string; language: string; units: Record<string, string> }
+export type ShopSettings = { shop_name: string; phone: string | null; address: string | null; language: string; units: Record<string, string> }
+export type CatalogueProduct = { id: RecordId; name: string; brand: string | null; manufacturer_name: string | null; variant: string | null; product_code: string | null; category_id: RecordId | null; size_value: number | null; size_unit: string | null; base_unit: string; reorder_level: number; description: string | null; current_selling_price: number | null; status: 'active' | 'inactive' | 'archived' }
+export type Category = { id: RecordId; name: string; parent_id: RecordId | null }
+export type PurchaseLine = { id: RecordId; product_id: RecordId; description_snapshot: string; quantity: number; unit: string; unit_cost: number; discount: number; tax: number; line_total: number; received_quantity: number }
+export type PurchaseBill = { id: RecordId; supplier_id: RecordId; bill_number: string | null; bill_date: string; due_date: string | null; status: 'draft' | 'posted' | 'cancelled'; subtotal: number; discount_total: number; tax_total: number; grand_total: number; lines: PurchaseLine[] }
+export type ImportPreview = { id: RecordId; module: string; contract_version: string; status: 'ready' | 'invalid'; counts: { total: number; valid: number; invalid: number }; rows: { row_number: number; data: Record<string, unknown>; status: 'valid' | 'invalid'; errors: string[] }[] }
 
 export function parseApiDate(value: string): Date {
   // The API stores timestamps as naive UTC, so give those values an explicit zone before parsing.
@@ -54,40 +60,69 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const getHealth = () => request<Health>('health')
 export const getSettings = () => request<ShopSettings>('settings')
 export const updateSettings = (data: ShopSettings) => request<ShopSettings>('settings', { method: 'PATCH', body: JSON.stringify(data) })
-export const interpret = (text: string, itemId?: number, alternatives?: string[]) =>
+export const interpret = (text: string, itemId?: RecordId, alternatives?: string[]) =>
   request<Reply>('interpret', { method: 'POST', body: JSON.stringify({ text, item_id: itemId, ...(alternatives?.length ? { alternatives } : {}) }) })
-export const confirm = (proposalId: number, idempotencyKey: string) => request<Reply>('confirm', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId, idempotency_key: idempotencyKey }) })
-export const cancel = (proposalId: number) => request<Reply>('cancel', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId }) })
-export const undoRequest = (id: number) => request<RequestItem>(`requests/${id}/undo`, { method: 'POST' })
-export const markCalled = (id: number) => request<RequestItem>(`requests/${id}/called`, { method: 'POST' })
+export const confirm = (proposalId: RecordId, idempotencyKey: string) => request<Reply>('confirm', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId, idempotency_key: idempotencyKey }) })
+export const cancel = (proposalId: RecordId) => request<Reply>('cancel', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId }) })
+export const undoRequest = (id: RecordId) => request<RequestItem>(`requests/${id}/undo`, { method: 'POST' })
+export const markCalled = (id: RecordId) => request<RequestItem>(`requests/${id}/called`, { method: 'POST' })
 export const getRequests = (query = '', status?: string) => request<RequestItem[]>(`requests?q=${encodeURIComponent(query)}${status ? `&status=${encodeURIComponent(status)}` : ''}`)
-export const updateRequestStatus = (id: number, status: 'arrived' | 'called') => request<RequestItem>(`requests/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) })
-export const createRequest = (data: { customer_id?: number | null; item_id?: number | null; item_text?: string; count: number }) => request<RequestItem>('requests', { method: 'POST', body: JSON.stringify(data) })
-export const getRequest = (id: number) => request<RequestItem & { history: { from_status: string | null; to_status: string; created_at: string }[] }>(`requests/${id}`)
+export const updateRequestStatus = (id: RecordId, status: 'arrived' | 'called') => request<RequestItem>(`requests/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) })
+export const createRequest = (data: { customer_id?: RecordId | null; item_id?: RecordId | null; item_text?: string; count?: number | null }) => request<RequestItem>('requests', { method: 'POST', body: JSON.stringify(data) })
+export const getRequest = (id: RecordId) => request<RequestItem & { history: { from_status: string | null; to_status: string; created_at: string }[] }>(`requests/${id}`)
 export const getItems = (query = '') => request<StockItem[]>(`items?q=${encodeURIComponent(query)}`)
 export const getInventory = (query = '') => request<StockItem[]>(`inventory?q=${encodeURIComponent(query)}`)
 export type AttentionItem = StockItem & { showcase_restock: boolean; supplier_reorder: boolean; showcase_restock_qty: number; supplier_reorder_qty: number; recommended_action: 'bring_from_godown' | 'reorder_from_supplier' | 'both' | 'none' }
 export const getInventoryAttention = () => request<AttentionItem[]>('inventory/attention')
-export type Movement = { id: number; item_id: number; item: string; from: string | null; to: string | null; qty: number; reason: string; created_at: string }
-export const getMovements = (itemId?: number) => request<Movement[]>(`inventory/movements${itemId ? `?item_id=${itemId}` : ''}`)
-export const transferStock = (itemId: number, qty: number, from: 'showcase' | 'godown', to: 'showcase' | 'godown') => request<Reply>('inventory/transfers', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, from, to }) })
+export type Movement = { id: RecordId; item_id: RecordId; item: string; from: string | null; to: string | null; qty: number; reason: string; created_at: string }
+export const getMovements = (itemId?: RecordId) => request<Movement[]>(`inventory/movements${itemId ? `?item_id=${itemId}` : ''}`)
+export const transferStock = (itemId: RecordId, qty: number, from: 'showcase' | 'godown', to: 'showcase' | 'godown') => request<Reply>('inventory/transfers', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, from, to }) })
 export const createItem = (data: ItemInput) => request<StockItem>('items', { method: 'POST', body: JSON.stringify(data) })
-export const updateItem = (id: number, data: Partial<ItemInput>) => request<StockItem>(`items/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+export const updateItem = (id: RecordId, data: Partial<ItemInput>) => request<StockItem>(`items/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
 export const getCustomers = (query = '') => request<CustomerProfile[]>(`customers?q=${encodeURIComponent(query)}`)
 export const getInsights = () => request<Insights>('insights')
 export const getSuppliers = (query = '') => request<SupplierProfile[]>(`suppliers?q=${encodeURIComponent(query)}`)
 export const createCustomer = (data: ContactInput) => request<CustomerProfile>('customers', { method: 'POST', body: JSON.stringify(data) })
-export const updateCustomer = (id: number, data: Partial<ContactInput>) => request<CustomerProfile>(`customers/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
-export const deleteCustomer = (id: number) => request<{ deleted: true; kind: 'customer'; id: number; detached: { requests: number; bills: number } }>(`customers/${id}`, { method: 'DELETE' })
+export const updateCustomer = (id: RecordId, data: Partial<ContactInput>) => request<CustomerProfile>(`customers/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+export const deleteCustomer = (id: RecordId) => request<{ disabled: true; kind: 'customer'; id: RecordId }>(`customers/${id}`, { method: 'DELETE' })
 export const createSupplier = (data: ContactInput) => request<SupplierProfile>('suppliers', { method: 'POST', body: JSON.stringify(data) })
-export const updateSupplier = (id: number, data: Partial<ContactInput>) => request<SupplierProfile>(`suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
-export const deleteSupplier = (id: number) => request<{ deleted: true; kind: 'supplier'; id: number; detached: { items: number } }>(`suppliers/${id}`, { method: 'DELETE' })
+export const updateSupplier = (id: RecordId, data: Partial<ContactInput>) => request<SupplierProfile>(`suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+export const deleteSupplier = (id: RecordId) => request<{ disabled: true; kind: 'supplier'; id: RecordId }>(`suppliers/${id}`, { method: 'DELETE' })
 export const getBills = () => request<Bill[]>('bills')
-export const createBill = (data: { idempotency_key: string; customer_id?: number | null; lines: { item_id: number; qty: number }[] }) => request<Bill>('bills', { method: 'POST', body: JSON.stringify(data) })
-export const getBill = (id: number) => request<Bill>(`bills/${id}`)
-export const completeBill = (id: number) => request<Bill>(`bills/${id}/complete`, { method: 'POST' })
+export const createBill = (data: { idempotency_key: string; customer_id?: RecordId | null; lines: { item_id: RecordId; qty: number }[] }) => request<Bill>('bills', { method: 'POST', body: JSON.stringify(data) })
+export const getBill = (id: RecordId) => request<Bill>(`bills/${id}`)
+export const completeBill = (id: RecordId) => request<Bill>(`bills/${id}/complete`, { method: 'POST' })
 export const getBriefing = () => request<Briefing>('briefing')
-export const getOrderDraft = (supplierId: number) => request<OrderDraft>(`orders/${supplierId}/draft`)
+export const getOrderDraft = (supplierId: RecordId) => request<OrderDraft>(`orders/${supplierId}/draft`)
 export const loadSampleData = () => request<{ status: 'loaded' | 'already_loaded' | 'failed'; loaded: boolean; counts?: { items: number; aliases: number; customers: number; suppliers: number; requests: number } }>('sample-data', { method: 'POST' })
-export const receiveStock = (itemId: number, qty: number, location: 'showcase' | 'godown') =>
+export const receiveStock = (itemId: RecordId, qty: number, location: 'showcase' | 'godown') =>
   request<ReceiveResult>('receive', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, location }) })
+export const getCatalogue = (query = '', status = 'active') => request<CatalogueProduct[]>(`catalogue/products?q=${encodeURIComponent(query)}&status=${status}`)
+export const getCategories = () => request<Category[]>('catalogue/categories')
+export const createCategory = (name: string) => request<Category>('catalogue/categories', { method: 'POST', body: JSON.stringify({ name }) })
+export const createCatalogueProduct = (data: Partial<CatalogueProduct> & { name: string; base_unit: string; aliases?: string[] }) => request<CatalogueProduct>('catalogue/products', { method: 'POST', body: JSON.stringify(data) })
+export const updateCatalogueProduct = (id: RecordId, data: Partial<CatalogueProduct>) => request<CatalogueProduct>(`catalogue/products/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+export const getPriceHistory = (id: RecordId) => request<{ old_price: number | null; new_price: number; effective_at: string; source: string }[]>(`catalogue/products/${id}/price-history`)
+export const changeSellingPrice = (id: RecordId, price: number) => request<CatalogueProduct>(`catalogue/products/${id}/price`, { method: 'POST', body: JSON.stringify({ price }) })
+export const getPurchases = () => request<PurchaseBill[]>('purchases')
+export const getPurchase = (id: RecordId) => request<PurchaseBill>(`purchases/${id}`)
+export const createPurchase = (data: { supplier_id: RecordId; bill_number?: string; bill_date: string; due_date?: string | null; payment_terms_snapshot?: string | null; lines: { product_id: RecordId; quantity: number; unit: string; unit_cost: number; discount?: number; tax?: number }[] }) => request<PurchaseBill>('purchases', { method: 'POST', body: JSON.stringify(data) })
+export const postPurchase = (id: RecordId) => request<PurchaseBill>(`purchases/${id}/post`, { method: 'POST' })
+export async function previewImport(module: 'products' | 'customers' | 'suppliers', file: File): Promise<ImportPreview> {
+  let response: Response
+  try { response = await fetch(`/api/data/imports/${module}/preview?file_name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }) }
+  catch { throw new Error('Could not reach Munshi. Check your connection and try again.') }
+  const data = await response.json().catch(() => ({})) as { detail?: string }
+  if (!response.ok) throw new Error(data.detail || `Import preview failed (${response.status}).`)
+  return data as ImportPreview
+}
+export const commitImport = (id: RecordId) => request<{ id: RecordId; status: 'committed'; counts: Record<string, number> }>(`data/imports/${id}/commit`, { method: 'POST' })
+export async function downloadExport(module: 'products' | 'customers' | 'suppliers', format: 'csv' | 'xlsx') {
+  let response: Response
+  try { response = await fetch(`/api/data/exports/${module}?format=${format}`) }
+  catch { throw new Error('Could not reach Munshi. Check your connection and try again.') }
+  if (!response.ok) { const data = await response.json().catch(() => ({})) as { detail?: string }; throw new Error(data.detail || `Export failed (${response.status}).`) }
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${module}.${format}`; anchor.click(); URL.revokeObjectURL(url)
+}

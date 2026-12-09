@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { createCustomer, createSupplier, deleteCustomer, deleteSupplier, getCustomers, getSuppliers, updateCustomer, updateSupplier, type CustomerProfile, type SupplierProfile } from '../api'
+import { createCustomer, createSupplier, deleteCustomer, deleteSupplier, getCustomers, getSuppliers, updateCustomer, updateSupplier, type CustomerProfile, type RecordId, type SupplierProfile } from '../api'
 
 type Kind = 'customers' | 'suppliers'
 export default function People() {
@@ -10,7 +10,7 @@ export default function People() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [editing, setEditing] = useState<{ id: number; name: string; contact: string } | null>(null)
+  const [editing, setEditing] = useState<{ id: RecordId; name: string; contact: string } | null>(null)
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [contact, setContact] = useState('')
@@ -51,7 +51,7 @@ export default function People() {
     const impact = kind === 'customers'
       ? 'Their requests and bills will remain, but will no longer show this customer.'
       : 'Their products and stock will remain, but will no longer be linked to this supplier.'
-    if (!window.confirm(`Delete ${row.name}? ${impact}`)) return
+    if (!window.confirm(`Deactivate ${row.name}? ${impact}`)) return
     setBusy(true); setError(''); setNotice('')
     try {
       if (kind === 'customers') {
@@ -61,7 +61,7 @@ export default function People() {
         await deleteSupplier(row.id)
         setSuppliers(current => current.filter(contact => contact.id !== row.id))
       }
-      setNotice(`${row.name} deleted. ${impact}`)
+      setNotice(`${row.name} deactivated. ${impact}`)
     } catch (reason) { setError(reason instanceof Error ? reason.message : `Could not delete this ${name}.`) }
     finally { setBusy(false) }
   }
@@ -71,8 +71,8 @@ export default function People() {
     <form className="stock-search" onSubmit={event => { event.preventDefault(); void refresh() }}><input value={query} onChange={event => setQuery(event.target.value)} placeholder={`Search ${kind}`} aria-label={`Search ${kind}`} /><button disabled={busy}>Search</button></form>
     {(adding || editing) && <form className="receive-form contact-form" onSubmit={event => void save(event)}><h3>{editing ? 'Edit' : 'Add'} {kind === 'customers' ? 'customer' : 'supplier'}</h3><label>Name<input required value={name} onChange={event => setName(event.target.value)} /></label><label>{kind === 'customers' ? 'Phone' : 'WhatsApp'}<input value={contact} onChange={event => setContact(event.target.value)} /></label><div className="row-actions"><button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button><button type="button" className="refresh" onClick={() => { setAdding(false); setEditing(null); setError('') }}>Cancel</button></div></form>}
     {notice && <p className="success-card" role="status">{notice}</p>}{error && <p className="error-card" role="alert">{error}</p>}{busy && rows.length === 0 && <p className="status-card">Loading {kind}…</p>}{!busy && !error && rows.length === 0 && <p className="empty-card">No {kind} found.</p>}
-    <div className="people-list">{kind === 'customers' && customers.map(row => <article className="data-card contact-card" key={row.id}><div className="card-top"><strong>{row.name}</strong><div className="row-actions"><button disabled={busy} onClick={() => edit(row)}>Edit</button><button className="contact-delete" disabled={busy} aria-label={`Delete ${row.name}`} onClick={() => void remove(row)}>Delete</button>{row.phone && <a className="row-action-link" href={`tel:+${row.phone.replace(/^\+/, '')}`}>Call</a>}</div></div><p>{row.phone ? `+${row.phone.replace(/^\+/, '')}` : 'No phone recorded'}</p><div className="contact-history"><strong>Request history</strong>{row.requests.length ? row.requests.map(request => <p key={request.id}>{request.item}{request.size ? ` · ${request.size}` : ''} · {request.count} · {request.status}</p>) : <p>No recorded requests.</p>}</div></article>)}
-    {kind === 'suppliers' && suppliers.map(row => <article className="data-card contact-card" key={row.id}><div className="card-top"><strong>{row.name}</strong><div className="row-actions"><button disabled={busy} onClick={() => edit(row)}>Edit</button><button className="contact-delete" disabled={busy} aria-label={`Delete ${row.name}`} onClick={() => void remove(row)}>Delete</button>{row.whatsapp && <a className="row-action-link" href={`https://wa.me/${row.whatsapp.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">WhatsApp</a>}</div></div><p>{row.whatsapp ? `+${row.whatsapp.replace(/^\+/, '')}` : 'No WhatsApp number'}</p><div className="contact-history"><strong>Linked items ({row.items.length})</strong>{row.items.map(item => <p key={item.id}>{item.label} · {item.total} {item.unit}</p>)}</div></article>)}</div>
+    <div className="people-list">{kind === 'customers' && customers.map(row => <article className="data-card contact-card" key={row.id}><div className="card-top"><strong>{row.name}</strong><div className="row-actions"><button disabled={busy} onClick={() => edit(row)}>Edit</button><button className="contact-delete" disabled={busy} aria-label={`Deactivate ${row.name}`} onClick={() => void remove(row)}>Deactivate</button>{row.phone && <a className="row-action-link" href={`tel:+${row.phone.replace(/^\+/, '')}`}>Call</a>}</div></div><p>{row.phone ? `+${row.phone.replace(/^\+/, '')}` : 'No phone recorded'}</p><div className="contact-history"><strong>Request history</strong>{row.requests.length ? row.requests.map(request => <p key={request.id}>{request.item}{request.size ? ` · ${request.size}` : ''} · {request.count == null ? 'Quantity unknown' : request.count} · {request.status}</p>) : <p>No recorded requests.</p>}</div></article>)}
+    {kind === 'suppliers' && suppliers.map(row => <article className="data-card contact-card" key={row.id}><div className="card-top"><strong>{row.name}</strong><div className="row-actions"><button disabled={busy} onClick={() => edit(row)}>Edit</button><button className="contact-delete" disabled={busy} aria-label={`Deactivate ${row.name}`} onClick={() => void remove(row)}>Deactivate</button>{row.whatsapp && <a className="row-action-link" href={`https://wa.me/${row.whatsapp.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">WhatsApp</a>}</div></div><p>{row.whatsapp ? `+${row.whatsapp.replace(/^\+/, '')}` : 'No WhatsApp number'}</p><div className="contact-history"><strong>Linked items ({row.items.length})</strong>{row.items.map(item => <p key={item.id}>{item.label} · {item.total} {item.unit}</p>)}</div></article>)}</div>
     {!adding && !editing && <button className="people-add" onClick={() => { setAdding(true); setName(''); setContact('') }}>＋ Add {kind === 'customers' ? 'customer' : 'supplier'}</button>}
   </section>
 }

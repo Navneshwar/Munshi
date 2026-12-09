@@ -129,12 +129,13 @@ button:disabled { opacity: .6; cursor: wait; }
 .contact-history { margin-top:12px; border-top:1px solid #e7e5de; padding-top:8px; }
 .contact-history p { margin:7px 0; }
 @media (max-width:520px) { .receive-form { grid-template-columns:1fr; } .receive-form .primary-action { width:100%; } .row-actions { flex-wrap:wrap; } }
+@media (max-width:520px) { .bottom-nav button { font-size:clamp(10px,2.8vw,14px); gap:1px; } .bottom-nav .nav-icon { width:20px; height:20px; } .bottom-nav button.active { margin:5px 2px; } }
 @media (max-width:360px) { .app-header p { display:none; } }
 .app-shell { max-width: 1440px; }
 .brand-copy { min-width: 160px; }
 .header-talk { min-height:48px; margin-left:auto; padding:8px 14px; border:0; border-radius:12px; background:var(--color-accent); color:white; font-size:18px; font-weight:700; }
 .header-settings { margin-left:0; }
-.bottom-nav { grid-template-columns:repeat(7,minmax(0,1fr)); }
+.bottom-nav { grid-template-columns:repeat(8,minmax(0,1fr)); }
 .talk-overlay { position:absolute; inset:0; z-index:20; display:flex; flex-direction:column; width:100%; background:#fbfaf7; border-right:1px solid #e7e5de; }
 .talk-overlay[hidden] { display:none !important; }
 .overlay-heading { height:64px; flex:none; display:flex; align-items:center; justify-content:space-between; padding:8px 20px; border-bottom:1px solid #e7e5de; font-size:20px; }

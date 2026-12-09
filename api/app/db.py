@@ -1,7 +1,8 @@
 import os
+import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import URL, create_engine
+from sqlalchemy import URL, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 if os.environ.get("DATABASE_URL"):
@@ -21,6 +22,7 @@ else:
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite:") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
+DEFAULT_SHOP_ID = uuid.UUID(os.environ.get("MUNSHI_SHOP_ID", "00000000-0000-4000-8000-000000000001"))
 
 
 class Base(DeclarativeBase):
@@ -35,6 +37,18 @@ def now() -> datetime:
 def get_db():
     db = SessionLocal()
     try:
+        if engine.dialect.name == "postgresql":
+            db.execute(text("""
+                INSERT INTO shops (id, name) VALUES (:id, :name)
+                ON CONFLICT (id) DO NOTHING
+            """), {"id": DEFAULT_SHOP_ID, "name": os.environ.get("MUNSHI_SHOP_NAME", "Munshi Shop")})
+            db.execute(text("""
+                INSERT INTO stock_locations(shop_id,name,location_type)
+                VALUES (:id,'Showcase','showcase'),(:id,'Godown','storage')
+                ON CONFLICT (shop_id,name) DO NOTHING
+            """), {"id": DEFAULT_SHOP_ID})
+            db.commit()
+        db.info["shop_id"] = DEFAULT_SHOP_ID
         yield db
     finally:
         db.close()

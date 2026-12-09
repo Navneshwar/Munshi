@@ -38,6 +38,9 @@ export type Category = { id: RecordId; name: string; parent_id: RecordId | null 
 export type PurchaseLine = { id: RecordId; product_id: RecordId; description_snapshot: string; quantity: number; unit: string; unit_cost: number; discount: number; tax: number; line_total: number; received_quantity: number }
 export type PurchaseBill = { id: RecordId; supplier_id: RecordId; bill_number: string | null; bill_date: string; due_date: string | null; status: 'draft' | 'posted' | 'cancelled'; subtotal: number; discount_total: number; tax_total: number; grand_total: number; lines: PurchaseLine[] }
 export type ImportPreview = { id: RecordId; module: string; contract_version: string; status: 'ready' | 'invalid'; counts: { total: number; valid: number; invalid: number }; rows: { row_number: number; data: Record<string, unknown>; status: 'valid' | 'invalid'; errors: string[] }[] }
+export type ReminderStatus = 'pending' | 'snoozed' | 'completed' | 'cancelled'
+export type Reminder = { id: RecordId; linked_entity_type: string | null; linked_entity_id: RecordId | null; reason: string; due_at: string; status: ReminderStatus; snoozed_until: string | null; completed_at: string | null; created_at: string; is_due: boolean }
+export type ReminderHistory = { id: RecordId; action: string; previous_state: Record<string, unknown> | null; new_state: Record<string, unknown> | null; actor_id: RecordId | null; created_at: string }
 
 export function parseApiDate(value: string): Date {
   // The API stores timestamps as naive UTC, so give those values an explicit zone before parsing.
@@ -141,6 +144,17 @@ export type CreditPolicy = NonNullable<CreditOutstanding['policy']>
 export const getCustomerCredit = (id: RecordId) => request<CreditOutstanding>(`credit/customers/${id}`)
 export const setCustomerCreditPolicy = (id: RecordId, data: { policy_type: CreditPolicy['policy_type']; limit_amount: number; period_timezone: string }, idempotencyKey: string) =>
   request<CreditPolicy>(`credit/customers/${id}/policy`, { method: 'PUT', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ ...data, owner_approved: true }) })
+export const getReminders = (status: 'active' | 'due' | 'upcoming' | 'completed' | 'cancelled' | 'all' = 'active') =>
+  request<Reminder[]>(`reminders?status=${status}`)
+export const createReminder = (data: { reason: string; due_at: string; linked_entity_type?: string | null; linked_entity_id?: RecordId | null }) =>
+  request<Reminder>('reminders', { method: 'POST', body: JSON.stringify(data) })
+export const updateReminder = (id: RecordId, data: { reason?: string; due_at?: string }) =>
+  request<Reminder>(`reminders/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+export const snoozeReminder = (id: RecordId, snoozed_until: string) =>
+  request<Reminder>(`reminders/${id}/snooze`, { method: 'POST', body: JSON.stringify({ snoozed_until }) })
+export const completeReminder = (id: RecordId) => request<Reminder>(`reminders/${id}/complete`, { method: 'POST' })
+export const cancelReminder = (id: RecordId) => request<Reminder>(`reminders/${id}/cancel`, { method: 'POST' })
+export const getReminderHistory = (id: RecordId) => request<ReminderHistory[]>(`reminders/${id}/history`)
 export async function previewImport(module: 'products' | 'customers' | 'suppliers', file: File): Promise<ImportPreview> {
   let response: Response
   try { response = await fetch(`/api/data/imports/${module}/preview?file_name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }) }

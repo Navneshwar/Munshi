@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { allocatePayment, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
+import { cancelReminder, completeReminder, createReminder, getReminderHistory, getReminders, snoozeReminder, updateReminder, type Reminder, type ReminderHistory } from '../api'
 
-type Area = 'catalogue' | 'purchases' | 'payments' | 'data'
+type Area = 'catalogue' | 'purchases' | 'payments' | 'data' | 'reminders'
 export default function Modules() {
   const [area, setArea] = useState<Area>('catalogue')
   return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">CATALOGUE · PURCHASING · DATA</span><h2>Shop operations</h2></div></div>
-    <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Payments &amp; credit</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button></div>
-    {area === 'catalogue' ? <Catalogue /> : area === 'purchases' ? <Purchases /> : area === 'payments' ? <PaymentsCredit /> : <DataTools />}
+    <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Payments &amp; credit</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button><button aria-pressed={area === 'reminders'} onClick={() => setArea('reminders')}>Reminders</button></div>
+    {area === 'catalogue' ? <Catalogue /> : area === 'purchases' ? <Purchases /> : area === 'payments' ? <PaymentsCredit /> : area === 'data' ? <DataTools /> : <Reminders />}
   </section>
 }
 
@@ -170,4 +171,92 @@ function DataTools() {
   async function commit() { if (!preview || preview.status !== 'ready') return; setBusy(true); setError(''); try { const result = await commitImport(preview.id); setMessage(`${result.counts.committed ?? 0} records imported successfully.`); setPreview(null); setFile(null) } catch (e) { setError(e instanceof Error ? e.message : 'Could not commit import.') } finally { setBusy(false) } }
   async function exportFile(format: 'csv' | 'xlsx') { setBusy(true); setError(''); try { await downloadExport(module, format) } catch (e) { setError(e instanceof Error ? e.message : 'Could not export data.') } finally { setBusy(false) } }
   return <section className="data-section"><h3>Import or export records</h3><p className="settings-description">Imports are validated before changes are committed. Fix every invalid row before committing. Exports download the selected shop data.</p><label className="field-label">Data type<select value={module} onChange={e => { setModule(e.target.value as typeof module); setPreview(null); setFile(null) }}><option value="products">Products</option><option value="customers">Customers</option><option value="suppliers">Suppliers</option></select></label><div className="row-actions"><button className="small-action" disabled={busy} onClick={() => void exportFile('csv')}>Download CSV</button><button className="small-action" disabled={busy} onClick={() => void exportFile('xlsx')}>Download XLSX</button></div><label className="field-label">Import file<input type="file" accept=".csv,.xlsx,.xlsm" onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null) }}/></label><button className="primary-action" disabled={busy || !file} onClick={() => void inspect()}>{busy ? 'Working…' : 'Preview import'}</button>{error && <p className="error-card" role="alert">{error}</p>}{message && <p className="success-card" role="status">{message}</p>}{preview && <article className="data-card"><div className="card-top"><strong>Import preview · {preview.status}</strong><span>{preview.counts.valid} valid · {preview.counts.invalid} invalid</span></div>{preview.rows.slice(0, 20).map(row => <p key={row.row_number}>Row {row.row_number}: {String(row.data.name ?? '')} · {row.status}{row.errors.length ? ` · ${row.errors.join('; ')}` : ''}</p>)}{preview.rows.length > 20 && <p>Showing first 20 of {preview.rows.length} rows.</p>}<button className="primary-action" disabled={busy || preview.status !== 'ready'} onClick={() => void commit()}>Commit valid import</button></article>}</section>
+}
+
+function Reminders() {
+  const [rows, setRows] = useState<Reminder[]>([])
+  const [status, setStatus] = useState<'active' | 'due' | 'upcoming' | 'completed' | 'cancelled' | 'all'>('active')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState<{ id: RecordId; reason: string; dueAt: string } | null>(null)
+  const [history, setHistory] = useState<{ id: RecordId; rows: ReminderHistory[] } | null>(null)
+
+  async function refresh() {
+    setBusy(true); setError('')
+    try { setRows(await getReminders(status)) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not load reminders.') }
+    finally { setBusy(false) }
+  }
+  useEffect(() => { void refresh() }, [status])
+
+  async function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const formElement = event.currentTarget
+    const form = new FormData(formElement)
+    const reason = String(form.get('reason') || '').trim()
+    const dueAt = new Date(String(form.get('due_at') || ''))
+    if (!reason || Number.isNaN(dueAt.getTime())) { setError('Enter a reminder and a valid due time.'); return }
+    setBusy(true); setError('')
+    try { await createReminder({ reason, due_at: dueAt.toISOString() }); formElement.reset(); await refresh() }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not create reminder.') }
+    finally { setBusy(false) }
+  }
+
+  async function change(action: 'complete' | 'cancel' | 'snooze', id: RecordId) {
+    setBusy(true); setError('')
+    try {
+      if (action === 'complete') await completeReminder(id)
+      else if (action === 'cancel') await cancelReminder(id)
+      else await snoozeReminder(id, new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString())
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not update reminder.') }
+    finally { setBusy(false) }
+  }
+
+  async function saveEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!editing) return
+    const form = new FormData(event.currentTarget)
+    const dueAt = new Date(String(form.get('due_at') || ''))
+    const reason = String(form.get('reason') || '').trim()
+    if (!reason || Number.isNaN(dueAt.getTime())) { setError('Enter a reminder and a valid due time.'); return }
+    setBusy(true); setError('')
+    try { await updateReminder(editing.id, { reason, due_at: dueAt.toISOString() }); setEditing(null); await refresh() }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not update reminder.') }
+    finally { setBusy(false) }
+  }
+
+  async function showHistory(id: RecordId) {
+    if (history?.id === id) { setHistory(null); return }
+    setError('')
+    try { setHistory({ id, rows: await getReminderHistory(id) }) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not load reminder history.') }
+  }
+
+  return <section className="data-section">
+    <div className="card-top"><h3>Reminders and follow-ups</h3><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div>
+    <p className="settings-description">Create a dated follow-up. Reminders notify you; they never place orders or change stock automatically.</p>
+    <form className="receive-form" onSubmit={event => void add(event)}>
+      <label>Reminder<input name="reason" required maxLength={500} placeholder="e.g. Call Ravi about the delivery" /></label>
+      <label>Due date and time<input name="due_at" type="datetime-local" required defaultValue={localDateTime(new Date(Date.now() + 24 * 60 * 60 * 1000))} /></label>
+      <button className="primary-action" disabled={busy}>Add reminder</button>
+    </form>
+    {error && <p className="error-card" role="alert">{error}</p>}
+    <label className="field-label">Show reminders<select value={status} onChange={event => setStatus(event.target.value as typeof status)}><option value="active">Due and upcoming</option><option value="due">Due now</option><option value="upcoming">Upcoming</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option><option value="all">All</option></select></label>
+    {!busy && rows.length === 0 && <p className="empty-card">No reminders in this view.</p>}
+    {rows.map(reminder => <article className="data-card" key={reminder.id}>
+      <div className="card-top"><strong>{reminder.reason}</strong><span className={`status-chip ${reminder.status}`}>{reminder.is_due ? 'Due' : reminder.status}</span></div>
+      <p>Due {new Date(reminder.snoozed_until ?? reminder.due_at).toLocaleString('en-IN')}{reminder.linked_entity_type ? ` · Linked ${reminder.linked_entity_type}` : ''}</p>
+      {editing?.id === reminder.id ? <form className="receive-form" onSubmit={event => void saveEdit(event)}><label>Reminder<input name="reason" required maxLength={500} defaultValue={editing.reason}/></label><label>Due date and time<input name="due_at" type="datetime-local" required defaultValue={editing.dueAt}/></label><div className="row-actions"><button className="primary-action" disabled={busy}>Save changes</button><button type="button" className="secondary" onClick={() => setEditing(null)}>Cancel edit</button></div></form> : <div className="row-actions">
+        {(reminder.status === 'pending' || reminder.status === 'snoozed') && <><button disabled={busy} onClick={() => setEditing({ id: reminder.id, reason: reminder.reason, dueAt: localDateTime(new Date(reminder.due_at)) })}>Edit</button><button disabled={busy} onClick={() => void change('snooze', reminder.id)}>Snooze 1 day</button><button className="primary-action" disabled={busy} onClick={() => void change('complete', reminder.id)}>Complete</button><button className="secondary" disabled={busy} onClick={() => void change('cancel', reminder.id)}>Cancel reminder</button></>}
+        <button className="secondary" onClick={() => void showHistory(reminder.id)}>History</button>
+      </div>}
+      {history?.id === reminder.id && <div className="contact-history"><strong>Reminder history</strong>{history.rows.map(row => <p key={row.id}>{row.action} · {new Date(row.created_at).toLocaleString('en-IN')}</p>)}</div>}
+    </article>)}
+  </section>
+}
+
+function localDateTime(date: Date) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+  return local.toISOString().slice(0, 16)
 }

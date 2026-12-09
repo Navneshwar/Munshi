@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   createCategory: vi.fn(), createCatalogueProduct: vi.fn(), changeSellingPrice: vi.fn(), getPriceHistory: vi.fn(), updateCatalogueProduct: vi.fn(),
   getCustomers: vi.fn(), getPayments: vi.fn(), getCustomerCredit: vi.fn(), getSupplierOutstanding: vi.fn(),
   recordPayment: vi.fn(), allocatePayment: vi.fn(), setCustomerCreditPolicy: vi.fn(),
+  getReminders: vi.fn(), createReminder: vi.fn(), updateReminder: vi.fn(), snoozeReminder: vi.fn(),
+  completeReminder: vi.fn(), cancelReminder: vi.fn(), getReminderHistory: vi.fn(),
 }))
 vi.mock('../api', async importOriginal => ({
   ...await importOriginal<typeof import('../api')>(),
@@ -25,6 +27,7 @@ describe('Catalogue, purchasing, and data tools', () => {
     mocks.getSupplierOutstanding.mockResolvedValue({ supplier_id: 'supplier-1', supplier_name: 'Ravi Traders', invoiced: 0, paid: 0, outstanding: 0, bills: [] })
     mocks.getItems.mockResolvedValue([{ id: 'product-1', name: 'PVC pipe', size: null, label: 'PVC pipe', unit: 'pcs', price_inr: 30, reorder_level: 3, supplier: null, showcase: 0, godown: 0, total: 0, low: false }])
     mocks.getPurchases.mockResolvedValue([])
+    mocks.getReminders.mockResolvedValue([])
   })
 
   it('previews an import and commits only a ready job', async () => {
@@ -72,5 +75,19 @@ describe('Catalogue, purchasing, and data tools', () => {
     await waitFor(() => expect(mocks.recordPayment).toHaveBeenCalledWith(expect.objectContaining({
       counterparty_type: 'customer', customer_id: 'customer-1', direction: 'in', amount: 120, method: 'UPI',
     }), expect.any(String)))
+  })
+
+  it('creates and completes a reminder', async () => {
+    mocks.createReminder.mockResolvedValue({ id: 'reminder-1', status: 'pending' })
+    mocks.getReminders.mockResolvedValue([{ id: 'reminder-1', reason: 'Call Ravi about delivery', due_at: '2026-12-10T10:00:00Z', status: 'pending', is_due: false, linked_entity_type: null, linked_entity_id: null, snoozed_until: null, completed_at: null, created_at: '2026-12-09T10:00:00Z' }])
+    mocks.completeReminder.mockResolvedValue({ id: 'reminder-1', status: 'completed' })
+    render(<Modules />)
+    fireEvent.click(screen.getByRole('button', { name: 'Reminders' }))
+    fireEvent.change(await screen.findByLabelText('Reminder'), { target: { value: 'Call Ravi about delivery' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add reminder' }))
+    await waitFor(() => expect(mocks.createReminder).toHaveBeenCalledWith(expect.objectContaining({ reason: 'Call Ravi about delivery', due_at: expect.any(String) })))
+    expect(await screen.findByText('Call Ravi about delivery')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
+    await waitFor(() => expect(mocks.completeReminder).toHaveBeenCalledWith('reminder-1'))
   })
 })

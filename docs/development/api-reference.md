@@ -16,6 +16,7 @@ All HTTP routes are mounted below `/api` and reached through the web Nginx proxy
 | Payments and credit | `GET/POST /payments`, `POST /payments/{id}/allocations`, customer/supplier outstanding and bill history routes, `GET /credit/customers/{id}`, `PUT /credit/customers/{id}/policy` |
 | Purchasing | `GET/POST /purchases`, `GET /purchases/{id}`, `POST /purchases/{id}/post` |
 | Briefing and orders | `GET /briefing`, `GET /insights`, `GET /orders/{supplier_id}/draft` |
+| Reminders | `GET/POST /reminders`, `PATCH /reminders/{id}`, `POST /reminders/{id}/snooze`, `/complete`, `/cancel`, `GET /reminders/{id}/history` |
 | Imports and exports | `POST /data/imports/{products\|customers\|suppliers}/preview`, `POST /data/imports/{job_id}/commit`, `GET /data/exports/{module}?format=csv\|xlsx` |
 
 ## Runtime and identifier notes

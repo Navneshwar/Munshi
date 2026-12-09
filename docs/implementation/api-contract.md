@@ -64,6 +64,12 @@ This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the
 | POST | `/sample-data` or `/settings/sample-store` | Load fictional demo records only into an empty shop; repeated loads report existing state. |
 | GET | `/briefing` | Sales summary, recent bills/activity, inventory attention, requests and reorder groups. |
 | GET | `/insights?days=7` | Request, callback, shortage and receipt summary for a period. |
+| GET/POST | `/reminders` | List reminders by status or create a dated owner follow-up. |
+| PATCH | `/reminders/{reminder_id}` | Edit an active reminder's reason or due date. |
+| POST | `/reminders/{reminder_id}/snooze` | Snooze an active reminder until a specified time. |
+| POST | `/reminders/{reminder_id}/complete` | Complete an active reminder. |
+| POST | `/reminders/{reminder_id}/cancel` | Cancel an active reminder. |
+| GET | `/reminders/{reminder_id}/history` | Read the reminder's lifecycle history. |
 | GET | `/orders/{supplier_id}/draft` | Prepare an unsent supplier WhatsApp order draft. |
 | POST | `/data/imports/{module}/preview?file_name=` | Preview CSV/XLSX for `products`, `customers` or `suppliers`; stores a validated import job. |
 | POST | `/data/imports/{job_id}/commit` | Commit a ready import job transactionally. |

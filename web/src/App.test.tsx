@@ -10,6 +10,7 @@ vi.mock('./api', () => ({
     getMovements: mocks.getMovements, getCustomers: mocks.getCustomers, getSuppliers: mocks.getSuppliers,
     getInsights: mocks.getInsights, getBills: mocks.getBills,
     getSalesInsights: vi.fn().mockResolvedValue({ period_days: 7, total_sales_inr: 0, completed_bill_count: 0, average_bill_inr: 0, sales_by_day: [], best_selling: [], sales_by_category: [] }),
+    getMonthlyReport: vi.fn().mockResolvedValue({ period_start:'2026-12-01',period_end_exclusive:'2027-01-01',posted_sales_inr:0,posted_bill_count:0,customer_request_count:0,fulfilled_request_count:0,estimated_request_value_inr:0,request_value_unknown_count:0,receipt_count:0,products_received:0,units_received:0,shortage_count:0,sales_recovered_from_requests_inr:null,reorders_in_time_count:null,request_value_basis:'Current catalogue price; an estimate, not recorded sales revenue.' }),
   },
   getOrderDraft: vi.fn(), updateSettings: vi.fn(), markCalled: vi.fn(), undoRequest: vi.fn(), receiveStock: vi.fn(),
   interpret: vi.fn(), confirm: vi.fn(), cancel: vi.fn(), loadSampleData: vi.fn(), transcribeAudio: vi.fn(),

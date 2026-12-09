@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import text
@@ -72,4 +72,52 @@ def sales_insights(db: Session, days: int = 7) -> dict:
         "sales_by_day": sales_by_day,
         "best_selling": [dict(row) for row in products],
         "sales_by_category": [dict(row) for row in categories],
+    }
+
+
+def monthly_report(db: Session, year: int, month: int) -> dict:
+    shop = db.info.get("shop_id")
+    if shop is None:
+        raise Conflict("shop context is required")
+    start = date(year, month, 1)
+    end = date(year + (month == 12), month % 12 + 1, 1)
+    sales = db.execute(text("""SELECT count(*) AS bill_count,COALESCE(sum(grand_total),0) AS total_inr
+        FROM sales_bills WHERE shop_id=:shop AND bill_status='posted'
+          AND (bill_date AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date>=:start
+          AND (bill_date AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date<:end"""),
+        {"shop": shop, "start": start, "end": end}).mappings().one()
+    demand = db.execute(text("""SELECT count(*) FILTER(WHERE r.status<>'cancelled') AS request_count,
+        count(*) FILTER(WHERE r.status='fulfilled') AS fulfilled_count,
+        COALESCE(sum(r.quantity*p.current_selling_price) FILTER(WHERE r.status<>'cancelled'
+            AND r.quantity IS NOT NULL AND p.current_selling_price IS NOT NULL),0) AS estimated_value,
+        count(*) FILTER(WHERE r.status<>'cancelled' AND
+            (r.quantity IS NULL OR p.current_selling_price IS NULL)) AS unknown_value_count
+        FROM customer_requests r LEFT JOIN products p ON p.shop_id=r.shop_id AND p.id=r.resolved_product_id
+        WHERE r.shop_id=:shop AND r.requested_at >= ((CAST(:start AS date))::timestamp AT TIME ZONE
+            (SELECT timezone FROM shops WHERE id=:shop))
+          AND r.requested_at < ((CAST(:end AS date))::timestamp AT TIME ZONE
+            (SELECT timezone FROM shops WHERE id=:shop))"""),
+        {"shop": shop, "start": start, "end": end}).mappings().one()
+    receipts = db.execute(text("""SELECT count(*) AS receipt_count,
+        count(DISTINCT product_id) AS products_received,COALESCE(sum(quantity),0) AS units_received
+        FROM stock_movements WHERE shop_id=:shop AND movement_type='receipt'
+          AND (created_at AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date>=:start
+          AND (created_at AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date<:end"""),
+        {"shop": shop, "start": start, "end": end}).mappings().one()
+    shortages = db.execute(text("""SELECT count(*) FROM stock_movements
+        WHERE shop_id=:shop AND source_type='voice_shortage'
+          AND (created_at AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date>=:start
+          AND (created_at AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date<:end"""),
+        {"shop": shop, "start": start, "end": end}).scalar_one()
+    return {
+        "period_start": start.isoformat(), "period_end_exclusive": end.isoformat(),
+        "posted_sales_inr": sales["total_inr"], "posted_bill_count": sales["bill_count"],
+        "customer_request_count": demand["request_count"], "fulfilled_request_count": demand["fulfilled_count"],
+        "estimated_request_value_inr": demand["estimated_value"],
+        "request_value_unknown_count": demand["unknown_value_count"],
+        "receipt_count": receipts["receipt_count"], "products_received": receipts["products_received"],
+        "units_received": receipts["units_received"], "shortage_count": shortages,
+        # The target schema does not link requests to sales or prove a reorder prevented a lost sale.
+        "sales_recovered_from_requests_inr": None, "reorders_in_time_count": None,
+        "request_value_basis": "Current catalogue price; an estimate, not recorded sales revenue.",
     }

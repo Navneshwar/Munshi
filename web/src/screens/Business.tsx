@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { getCustomers, getInsights, getSalesInsights, getSuppliers, type CustomerProfile, type Insights, type SalesInsights as SalesData, type SupplierProfile } from '../api'
+import { getCustomers, getInsights, getMonthlyReport, getSalesInsights, getSuppliers, type CustomerProfile, type Insights, type MonthlyReport as MonthlyData, type SalesInsights as SalesData, type SupplierProfile } from '../api'
 
-type View = 'sales' | 'demand' | 'contacts'
+type View = 'sales' | 'demand' | 'monthly' | 'contacts'
 type ContactTab = 'customers' | 'suppliers'
 
 export default function Business() {
@@ -11,9 +11,35 @@ export default function Business() {
     <div className="section-tabs" aria-label="Business sections">
       <button aria-pressed={view === 'sales'} onClick={() => setView('sales')}>Sales insights</button>
       <button aria-pressed={view === 'demand'} onClick={() => setView('demand')}>Demand insights</button>
+      <button aria-pressed={view === 'monthly'} onClick={() => setView('monthly')}>Monthly report</button>
       <button aria-pressed={view === 'contacts'} onClick={() => setView('contacts')}>Customers &amp; suppliers</button>
     </div>
-    {view === 'sales' ? <SalesInsights /> : view === 'demand' ? <DemandInsights /> : <Contacts />}
+    {view === 'sales' ? <SalesInsights /> : view === 'demand' ? <DemandInsights /> : view === 'monthly' ? <MonthlyReport /> : <Contacts />}
+  </section>
+}
+
+function MonthlyReport() {
+  const today = new Date()
+  const [month, setMonth] = useState(`${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`)
+  const [data, setData] = useState<MonthlyData | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    const [year, period] = month.split('-').map(Number)
+    setBusy(true); setError('')
+    getMonthlyReport(year, period).then(result => { if (active) setData(result) })
+      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load the monthly report.') })
+      .finally(() => { if (active) setBusy(false) })
+    return () => { active = false }
+  }, [month])
+  return <section className="contacts-section">
+    <div className="screen-heading contacts-heading"><div><h3>Monthly shop report</h3><p className="settings-description">Recorded activity for the selected calendar month.</p></div><label className="field-label">Month<input aria-label="Report month" type="month" value={month} onChange={event => { if (event.target.value) setMonth(event.target.value) }} /></label></div>
+    {busy && <p className="status-card">Loading monthly report…</p>}{error && <p className="error-card" role="alert">{error}</p>}
+    {data && <>
+      <div className="summary-grid"><div className="metric"><span>Posted sales</span><strong>₹{data.posted_sales_inr.toLocaleString('en-IN')}</strong><span>{data.posted_bill_count} completed bills</span></div><div className="metric"><span>Customer requests</span><strong>{data.customer_request_count}</strong><span>{data.fulfilled_request_count} fulfilled follow-ups</span></div><div className="metric"><span>Estimated request value</span><strong>₹{data.estimated_request_value_inr.toLocaleString('en-IN')}</strong><span>{data.request_value_unknown_count} with unknown value</span></div><div className="metric"><span>Stock receipts</span><strong>{data.receipt_count}</strong><span>{data.products_received} products · {data.units_received} units</span></div><div className="metric"><span>Recorded shortages</span><strong>{data.shortage_count}</strong><span>Shortage events</span></div></div>
+      <article className="data-card"><strong>Attribution limits</strong><p>{data.request_value_basis}</p><p>Recovered sales from callbacks and reorders completed in time are unavailable because the saved records do not link a request to a sale or record whether a reorder prevented a lost sale.</p></article>
+    </>}
   </section>
 }
 

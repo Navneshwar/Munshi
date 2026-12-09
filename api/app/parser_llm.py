@@ -1,30 +1,36 @@
 """Optional LLM parser (needs GROQ_API_KEY or OPENAI_API_KEY). Returns the same JSON as parser_rules,
 or None on any failure."""
 import json
+import logging
 import os
+import re
 import time
 
 import httpx
 
 from .normalise import normalise
 
-INTENTS = {"refused", "move", "shortage", "ask_stock", "briefing", "send_order", "add_item", "yes", "no", "forget", "unknown"}
+INTENTS = {"refused", "move", "shortage", "ask_stock", "briefing", "send_order", "sale", "add_item", "add_customer", "add_supplier", "yes", "no", "forget", "unknown"}
+log = logging.getLogger(__name__)
 
 PROMPT = """You read one sentence a Tamil hardware-shop owner said (Tamil, English or Tanglish).
 Return only JSON with keys: intent, item, size, qty, from, to, customer, supplier.
 intent is one of: refused (customer asked, we did not have it, "illa"), move (move stock between godown and showcase),
 shortage (finished in showcase), ask_stock, briefing (what to order today), send_order (send order to a supplier),
-add_item, yes, no, forget, unknown. "no" only if pending is true.
+sale (record a sale), add_item, add_customer, add_supplier, yes, no, forget, unknown. "no" only if pending is true.
 item: item words in English without size or quantity. size like "3/4 inch" or "10 mm" (mukkal=3/4, arai=1/2, kaal=1/4).
 qty: integer (onnu 1, rendu 2, moonu 3, naalu 4, anju 5, aaru 6, ezhu 7, ettu 8, ombodhu 9, pathu 10, aimbadhu 50).
 from/to: "godown" or "showcase" (store = godown, munnadi = showcase).
-customer/supplier: only a name from the given lists. Any value not clearly said must be null. Never guess."""
+customer/supplier: only a name from the given lists. contact_name is only the name explicitly spoken after add customer/supplier.
+phone is the explicitly spoken customer phone; whatsapp is the explicitly spoken supplier WhatsApp number.
+Any value not clearly said must be null. Never guess."""
 
 
-# Both speak the same chat-completions format. First key that is set wins: Groq has a free tier.
-# (key variable, address, model variable, default model). Change the model in .env if one is retired.
+# Providers use the existing chat-completions contract. Groq stays first; Gemini is its fallback.
+# (key variable, address, model variable, default model).
 PROVIDERS = [
-    ("GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "GROQ_MODEL", "llama-3.3-70b-versatile"),
+    ("GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "GROQ_MODEL", "openai/gpt-oss-120b"),
+    ("GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_MODEL", "gemini-2.5-flash"),
     ("OPENAI_API_KEY", "https://api.openai.com/v1/chat/completions", "OPENAI_MODEL", "gpt-4o-mini"),
 ]
 
@@ -64,28 +70,32 @@ def provider() -> tuple[str, str, str] | None:
 
 
 def _chat(system: str, payload: dict) -> dict | None:
-    """One JSON-only chat call to the first provider with a key. None on no key or any failure."""
-    chosen = provider()
-    if not chosen:
-        return None
-    key, url, model = chosen
-    try:
-        r = httpx.post(
-            url,
-            headers={"Authorization": f"Bearer {key}"},
-            json={
-                "model": model,
-                "temperature": 0,
-                "response_format": {"type": "json_object"},
-                "messages": [{"role": "system", "content": system},
-                             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-            },
-            timeout=8 if key != "local" else 30,  # a laptop CPU is slower, most of all on the first call
-        )
-        r.raise_for_status()
-        return json.loads(r.json()["choices"][0]["message"]["content"])
-    except Exception:
-        return None
+    """Try configured providers in order; parser/rules remain the no-key fallback."""
+    choices = [(os.environ[key_var], url, os.environ.get(model_var, default_model))
+               for key_var, url, model_var, default_model in PROVIDERS if os.environ.get(key_var)]
+    if local_model_ready():
+        choices.append(("local", f"{os.environ['OLLAMA_URL']}/v1/chat/completions",
+                        os.environ.get("OLLAMA_MODEL", LOCAL_MODEL_DEFAULT)))
+    for key, url, model in choices:
+        try:
+            r = httpx.post(
+                url,
+                headers={"Authorization": f"Bearer {key}"},
+                json={
+                    "model": model,
+                    "temperature": 0,
+                    "response_format": {"type": "json_object"},
+                    "messages": [{"role": "system", "content": system},
+                                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+                },
+                timeout=8 if key != "local" else 30,
+            )
+            r.raise_for_status()
+            return json.loads(r.json()["choices"][0]["message"]["content"])
+        except Exception as error:
+            log.warning("LLM parser request failed at %s (%s)", url.split("/")[2], type(error).__name__)
+            continue
+    return None
 
 
 def parse(text: str, pending: bool, customers: list[str], suppliers: list[str]) -> dict | None:
@@ -135,4 +145,7 @@ def clean(data: dict, pending: bool, customers: list[str], suppliers: list[str])
         "to": pick(text("to"), ["godown", "showcase"]),
         "customer": pick(text("customer"), customers),
         "supplier": pick(text("supplier"), suppliers),
+        "contact_name": text("contact_name"),
+        "phone": re.sub(r"\D", "", text("phone") or "") or None,
+        "whatsapp": re.sub(r"\D", "", text("whatsapp") or "") or None,
     }

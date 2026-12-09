@@ -389,27 +389,59 @@ def load_sample(db: Session = Depends(get_db)):
 
 @api.post("/stt")
 async def stt(request: Request):
-    """Body = raw audio blob (e.g. audio/webm from MediaRecorder). Whisper only; browser STT is the default."""
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
-        return JSONResponse({"detail": "key not set", **replies.key_missing()}, status_code=501)
+    """Transcribe a short raw audio clip through the configured server ASR provider."""
     audio = await request.body()
     if not audio or len(audio) > 10_000_000:
         raise HTTPException(422, "audio must be between 1 byte and 10 MB")
-    content_type = request.headers.get("content-type", "audio/webm")
+    content_type = request.headers.get("content-type", "audio/webm").split(";", 1)[0]
+    extension = {"audio/mp4": "mp4", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/ogg": "ogg"}.get(content_type, "webm")
+    file = (f"voice.{extension}", audio, content_type)
+    provider = os.environ.get("VOICE_STT_PROVIDER", "groq").strip().lower()
+    if provider == "sarvam":
+        key = os.environ.get("SARVAM_API_KEY")
+        if not key:
+            return JSONResponse({"detail": "Sarvam transcription is selected, but SARVAM_API_KEY is not configured."}, status_code=501)
+        url = "https://api.sarvam.ai/speech-to-text"
+        headers = {"api-subscription-key": key}
+        data = {"model": "saaras:v4", "mode": "codemix"}
+        field = "transcript"
+    elif provider == "elevenlabs":
+        key = os.environ.get("ELEVENLABS_API_KEY")
+        if not key:
+            return JSONResponse({"detail": "ElevenLabs transcription is not configured. Use browser speech or type instead."}, status_code=501)
+        url = "https://api.elevenlabs.io/v1/speech-to-text"
+        headers = {"xi-api-key": key}
+        data = {"model_id": os.environ.get("ELEVENLABS_STT_MODEL", "scribe_v3"), "tag_audio_events": "false", "timestamps_granularity": "none"}
+        field = "text"
+    elif provider == "groq":
+        key = os.environ.get("GROQ_API_KEY")
+        if not key:
+            return JSONResponse({"detail": "Groq transcription is not configured. Use browser speech or type instead."}, status_code=501)
+        url = "https://api.groq.com/openai/v1/audio/transcriptions"
+        headers = {"Authorization": f"Bearer {key}"}
+        language = request.headers.get("x-voice-language", "ta-IN").split("-", 1)[0].lower()
+        data = {"model": os.environ.get("GROQ_STT_MODEL", "whisper-large-v3-turbo"),
+                "language": language, "response_format": "json", "temperature": "0"}
+        field = "text"
+    elif provider == "openai":
+        key = os.environ.get("OPENAI_API_KEY")
+        if not key:
+            return JSONResponse({"detail": "OpenAI transcription is selected, but OPENAI_API_KEY is not configured."}, status_code=501)
+        url = "https://api.openai.com/v1/audio/transcriptions"
+        headers = {"Authorization": f"Bearer {key}"}
+        data = {"model": "whisper-1"}
+        field = "text"
+    else:
+        raise HTTPException(503, "Unknown VOICE_STT_PROVIDER. Choose groq, elevenlabs, sarvam, or openai.")
     try:
         async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.post(
-                "https://api.openai.com/v1/audio/transcriptions",
-                headers={"Authorization": f"Bearer {key}"},
-                data={"model": "whisper-1"},
-                files={"file": ("audio.webm", audio, content_type)},
-            )
+            r = await client.post(url, headers=headers, data=data, files={"file": file})
             r.raise_for_status()
-            return {"text": r.json().get("text", "")}
+            result = r.json().get(field, "")
+            return {"text": result.strip() if isinstance(result, str) else ""}
     except httpx.HTTPError:
-        # Frontend falls back to browser speech recognition.
-        raise HTTPException(502, "speech-to-text provider failed")
+        logging.warning("speech-to-text provider request failed (%s)", provider)
+        raise HTTPException(502, "Speech transcription failed. Try again or use Type instead.")
 
 
 if engine.dialect.name == "postgresql":

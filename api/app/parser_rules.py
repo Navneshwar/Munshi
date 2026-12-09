@@ -51,12 +51,12 @@ def _is_trigger(word: str) -> bool:
 
 # Words that are never part of an item name.
 STOPWORDS = set("""
-box boxes pcs pc piece pieces nos no can cans packet packets
-irundhu eduthutu vaa kondu la le ku kku from to the a an of and
+box boxes pcs pc piece pieces pees peesu nos no can cans packet packets
+irundhu lendhu lerndhu lerundhu eduthutu vaa kondu la le ku kku from to the a an of and
 evlo irukku irukka how many stock enna illa illai asked
 theernduchu theerndhu pochu khatam finished out kaali aayiduchu much
 sari seri aama aamaa ama aamam ok okay confirm venaam venam vendam venda thappu cancel
-pudhu item new add pannu panu move shift please for but in customer per sold sell sale bill podu pann pannu pannitten pannen vithen vithom
+pudhu item new add pannu panu move shift please pannunga pannungka panunga for but in customer per sold sell sale bill podu pann pannu pannitten pannen vithen vithom
 evvalavu evalavu ethana ethanai evvalo evalo
 """.split()) | set(LOCATION_WORDS)
 STOP_PREFIXES = ("kett", "kekk")

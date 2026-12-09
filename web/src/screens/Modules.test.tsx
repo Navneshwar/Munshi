@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   recordPayment: vi.fn(), allocatePayment: vi.fn(), setCustomerCreditPolicy: vi.fn(),
   getReminders: vi.fn(), createReminder: vi.fn(), updateReminder: vi.fn(), snoozeReminder: vi.fn(),
   completeReminder: vi.fn(), cancelReminder: vi.fn(), getReminderHistory: vi.fn(),
+  getAuditEvents: vi.fn(),
 }))
 vi.mock('../api', async importOriginal => ({
   ...await importOriginal<typeof import('../api')>(),
@@ -28,6 +29,7 @@ describe('Catalogue, purchasing, and data tools', () => {
     mocks.getItems.mockResolvedValue([{ id: 'product-1', name: 'PVC pipe', size: null, label: 'PVC pipe', unit: 'pcs', price_inr: 30, reorder_level: 3, supplier: null, showcase: 0, godown: 0, total: 0, low: false }])
     mocks.getPurchases.mockResolvedValue([])
     mocks.getReminders.mockResolvedValue([])
+    mocks.getAuditEvents.mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 })
   })
 
   it('previews an import and commits only a ready job', async () => {
@@ -89,5 +91,15 @@ describe('Catalogue, purchasing, and data tools', () => {
     expect(await screen.findByText('Call Ravi about delivery')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
     await waitFor(() => expect(mocks.completeReminder).toHaveBeenCalledWith('reminder-1'))
+  })
+
+  it('searches the shop audit log', async () => {
+    mocks.getAuditEvents.mockResolvedValue({ items: [{ id: 'event-1', event_type: 'inventory.received', entity_type: 'product', entity_id: 'product-1', description: 'Received PVC pipe stock', before_state: null, after_state: null, metadata: {}, correlation_id: null, created_at: '2026-12-09T10:00:00Z' }], total: 1, limit: 50, offset: 0 })
+    render(<Modules />)
+    fireEvent.click(screen.getByRole('button', { name: 'Logs' }))
+    fireEvent.change(await screen.findByLabelText('Search activity'), { target: { value: 'PVC pipe' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(await screen.findByText('Received PVC pipe stock')).toBeTruthy()
+    await waitFor(() => expect(mocks.getAuditEvents).toHaveBeenCalledWith('PVC pipe', '', 50, 0))
   })
 })

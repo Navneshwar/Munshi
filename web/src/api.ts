@@ -41,6 +41,8 @@ export type ImportPreview = { id: RecordId; module: string; contract_version: st
 export type ReminderStatus = 'pending' | 'snoozed' | 'completed' | 'cancelled'
 export type Reminder = { id: RecordId; linked_entity_type: string | null; linked_entity_id: RecordId | null; reason: string; due_at: string; status: ReminderStatus; snoozed_until: string | null; completed_at: string | null; created_at: string; is_due: boolean }
 export type ReminderHistory = { id: RecordId; action: string; previous_state: Record<string, unknown> | null; new_state: Record<string, unknown> | null; actor_id: RecordId | null; created_at: string }
+export type AuditEvent = { id: RecordId; event_type: string; entity_type: string; entity_id: RecordId; description: string | null; before_state: Record<string, unknown> | null; after_state: Record<string, unknown> | null; metadata: Record<string, unknown>; correlation_id: RecordId | null; created_at: string }
+export type AuditPage = { items: AuditEvent[]; total: number; limit: number; offset: number }
 
 export function parseApiDate(value: string): Date {
   // The API stores timestamps as naive UTC, so give those values an explicit zone before parsing.
@@ -155,6 +157,12 @@ export const snoozeReminder = (id: RecordId, snoozed_until: string) =>
 export const completeReminder = (id: RecordId) => request<Reminder>(`reminders/${id}/complete`, { method: 'POST' })
 export const cancelReminder = (id: RecordId) => request<Reminder>(`reminders/${id}/cancel`, { method: 'POST' })
 export const getReminderHistory = (id: RecordId) => request<ReminderHistory[]>(`reminders/${id}/history`)
+export const getAuditEvents = (query = '', eventType = '', limit = 50, offset = 0) => {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+  if (query.trim()) params.set('q', query.trim())
+  if (eventType.trim()) params.set('event_type', eventType.trim())
+  return request<AuditPage>(`logs?${params}`)
+}
 export async function previewImport(module: 'products' | 'customers' | 'suppliers', file: File): Promise<ImportPreview> {
   let response: Response
   try { response = await fetch(`/api/data/imports/${module}/preview?file_name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }) }

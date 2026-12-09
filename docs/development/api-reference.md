@@ -17,6 +17,7 @@ All HTTP routes are mounted below `/api` and reached through the web Nginx proxy
 | Purchasing | `GET/POST /purchases`, `GET /purchases/{id}`, `POST /purchases/{id}/post` |
 | Briefing and orders | `GET /briefing`, `GET /insights`, `GET /orders/{supplier_id}/draft` |
 | Reminders | `GET/POST /reminders`, `PATCH /reminders/{id}`, `POST /reminders/{id}/snooze`, `/complete`, `/cancel`, `GET /reminders/{id}/history` |
+| Audit logs | `GET /logs?q=&event_type=&limit=&offset=` |
 | Imports and exports | `POST /data/imports/{products\|customers\|suppliers}/preview`, `POST /data/imports/{job_id}/commit`, `GET /data/exports/{module}?format=csv\|xlsx` |
 
 ## Runtime and identifier notes

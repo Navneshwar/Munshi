@@ -70,6 +70,7 @@ This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the
 | POST | `/reminders/{reminder_id}/complete` | Complete an active reminder. |
 | POST | `/reminders/{reminder_id}/cancel` | Cancel an active reminder. |
 | GET | `/reminders/{reminder_id}/history` | Read the reminder's lifecycle history. |
+| GET | `/logs?q=&event_type=&limit=&offset=` | Search the current shop's append-only business audit history. |
 | GET | `/orders/{supplier_id}/draft` | Prepare an unsent supplier WhatsApp order draft. |
 | POST | `/data/imports/{module}/preview?file_name=` | Preview CSV/XLSX for `products`, `customers` or `suppliers`; stores a validated import job. |
 | POST | `/data/imports/{job_id}/commit` | Commit a ready import job transactionally. |

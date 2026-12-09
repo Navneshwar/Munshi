@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { allocatePayment, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
 import { cancelReminder, completeReminder, createReminder, getReminderHistory, getReminders, snoozeReminder, updateReminder, type Reminder, type ReminderHistory } from '../api'
+import { getAuditEvents, type AuditEvent } from '../api'
 
-type Area = 'catalogue' | 'purchases' | 'payments' | 'data' | 'reminders'
+type Area = 'catalogue' | 'purchases' | 'payments' | 'data' | 'reminders' | 'logs'
 export default function Modules() {
   const [area, setArea] = useState<Area>('catalogue')
   return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">CATALOGUE · PURCHASING · DATA</span><h2>Shop operations</h2></div></div>
-    <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Payments &amp; credit</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button><button aria-pressed={area === 'reminders'} onClick={() => setArea('reminders')}>Reminders</button></div>
-    {area === 'catalogue' ? <Catalogue /> : area === 'purchases' ? <Purchases /> : area === 'payments' ? <PaymentsCredit /> : area === 'data' ? <DataTools /> : <Reminders />}
+    <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Payments &amp; credit</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button><button aria-pressed={area === 'reminders'} onClick={() => setArea('reminders')}>Reminders</button><button aria-pressed={area === 'logs'} onClick={() => setArea('logs')}>Logs</button></div>
+    {area === 'catalogue' ? <Catalogue /> : area === 'purchases' ? <Purchases /> : area === 'payments' ? <PaymentsCredit /> : area === 'data' ? <DataTools /> : area === 'reminders' ? <Reminders /> : <AuditLogs />}
   </section>
 }
 
@@ -259,4 +260,38 @@ function Reminders() {
 function localDateTime(date: Date) {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
   return local.toISOString().slice(0, 16)
+}
+
+function AuditLogs() {
+  const [rows, setRows] = useState<AuditEvent[]>([])
+  const [query, setQuery] = useState('')
+  const [eventType, setEventType] = useState('')
+  const [appliedQuery, setAppliedQuery] = useState('')
+  const [appliedType, setAppliedType] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [total, setTotal] = useState(0)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState('')
+
+  async function refresh(q = appliedQuery, type = appliedType, page = offset) {
+    setBusy(true); setError('')
+    try { const result = await getAuditEvents(q, type, 50, page); setRows(result.items); setTotal(result.total) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Could not load activity logs.') }
+    finally { setBusy(false) }
+  }
+  useEffect(() => { void refresh() }, [appliedQuery, appliedType, offset])
+
+  function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setOffset(0); setAppliedQuery(query); setAppliedType(eventType)
+  }
+
+  return <section className="data-section">
+    <div className="card-top"><h3>Business activity log</h3><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div>
+    <p className="settings-description">Read-only history of recorded shop changes.</p>
+    <form className="stock-search" onSubmit={search}><input value={query} onChange={event => setQuery(event.target.value)} aria-label="Search activity" placeholder="Search event, record or description"/><input value={eventType} onChange={event => setEventType(event.target.value)} aria-label="Filter by event type" placeholder="Event type (optional)"/><button disabled={busy}>Search</button></form>
+    {error && <p className="error-card" role="alert">{error}</p>}
+    {!busy && rows.length === 0 && <p className="empty-card">No activity matched this search.</p>}
+    {rows.map(row => <article className="data-card" key={row.id}><div className="card-top"><strong>{row.description || row.event_type}</strong><span>{new Date(row.created_at).toLocaleString('en-IN')}</span></div><p>{row.event_type} · {row.entity_type} · {row.entity_id}</p>{(row.before_state || row.after_state || Object.keys(row.metadata).length > 0) && <details><summary>Change details</summary><pre>{JSON.stringify({ before: row.before_state, after: row.after_state, metadata: row.metadata }, null, 2)}</pre></details>}</article>)}
+    <div className="row-actions"><button className="secondary" disabled={busy || offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</button><span>{total ? `${offset + 1}–${Math.min(offset + rows.length, total)} of ${total}` : '0 results'}</span><button className="secondary" disabled={busy || offset + rows.length >= total} onClick={() => setOffset(offset + 50)}>Next</button></div>
+  </section>
 }

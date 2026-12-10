@@ -52,6 +52,22 @@ def _bill(db, product_id, customer_id, quantity, key):
     return result
 
 
+def test_sales_tax_rate_is_snapshotted_on_bill_line(shop_db):
+    db, product_id, customer_id, _, _ = shop_db
+    db.execute(text("UPDATE products SET tax_rate=18.00 WHERE id=:id"), {"id": product_id})
+    db.commit()
+    draft = _bill(db, product_id, customer_id, "1", "tax-snapshot-sale")
+    line = db.execute(text("SELECT tax,tax_rate_snapshot FROM sales_bill_lines WHERE sales_bill_id=:id"),
+                      {"id": draft["id"]}).mappings().one()
+    assert line["tax"] == Decimal("0.23")
+    assert line["tax_rate_snapshot"] == Decimal("18.00")
+    db.execute(text("UPDATE products SET tax_rate=5.00 WHERE id=:id"), {"id": product_id})
+    db.commit()
+    retained = db.execute(text("SELECT tax_rate_snapshot FROM sales_bill_lines WHERE sales_bill_id=:id"),
+                          {"id": draft["id"]}).scalar_one()
+    assert retained == Decimal("18.00")
+
+
 def _complete(db, bill_id, key):
     result = billing.complete_bill(db, bill_id, key)
     db.commit()

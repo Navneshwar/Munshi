@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Modules from './Modules'
+vi.mock('../components/DialogProvider', () => ({ useDialogs: () => ({ confirm: vi.fn().mockResolvedValue(true), prompt: vi.fn().mockResolvedValue(null), notify: vi.fn() }) }))
 
 const mocks = vi.hoisted(() => ({
   getCatalogue: vi.fn(), getCategories: vi.fn(), getSuppliers: vi.fn(), getItems: vi.fn(), getPurchases: vi.fn(), getPurchase: vi.fn(),

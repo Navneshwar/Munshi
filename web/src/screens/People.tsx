@@ -3,9 +3,11 @@ import { createCustomer, createSupplier, deleteCustomer, deleteSupplier, getCust
 import DataButtons from '../components/DataButtons'
 import Balance from '../components/BalanceTiles'
 import Pagination from '../components/Pagination'
+import { useDialogs } from '../components/DialogProvider'
 
 type Kind = 'customers' | 'suppliers'
 export default function People({ initialKind = 'customers', onKindChange }: { initialKind?: Kind; onKindChange?: (kind: Kind) => void }) {
+  const { confirm, notify } = useDialogs()
   const [kind, setKind] = useState<Kind>(initialKind)
   const [customers, setCustomers] = useState<CustomerProfile[]>([])
   const [suppliers, setSuppliers] = useState<SupplierProfile[]>([])
@@ -59,7 +61,8 @@ export default function People({ initialKind = 'customers', onKindChange }: { in
     const impact = kind === 'customers'
       ? 'Their requests and bills will remain, but will no longer show this customer.'
       : 'Their products and stock will remain, but will no longer be linked to this supplier.'
-    if (!window.confirm(`Deactivate ${row.name}? ${impact}`)) return
+    const approved = await confirm({ title: `Deactivate ${row.name}?`, message: impact, confirmLabel: 'Deactivate', destructive: true })
+    if (!approved) return
     setBusy(true); setError(''); setNotice('')
     try {
       if (kind === 'customers') {
@@ -70,7 +73,8 @@ export default function People({ initialKind = 'customers', onKindChange }: { in
         setSuppliers(current => current.filter(contact => contact.id !== row.id))
       }
       setNotice(`${row.name} deactivated. ${impact}`)
-    } catch (reason) { setError(reason instanceof Error ? reason.message : `Could not delete this ${name}.`) }
+      notify(`${row.name} deactivated.`)
+    } catch (reason) { const message = reason instanceof Error ? reason.message : `Could not deactivate this ${name}.`; setError(message); notify(message, 'error') }
     finally { setBusy(false) }
   }
 

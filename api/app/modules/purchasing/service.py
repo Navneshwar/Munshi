@@ -34,7 +34,7 @@ def _view(db: Session, bill: PurchaseBill) -> dict:
             "lines": [{"id": line.id, "product_id": line.product_id,
                        "description": line.description_snapshot, "quantity": line.quantity,
                        "received_quantity": line.received_quantity, "unit": line.unit,
-                       "unit_cost": line.unit_cost, "line_total": line.line_total} for line in lines]}
+                       "unit_cost": line.unit_cost, "tax": line.tax, "tax_rate_snapshot": line.tax_rate_snapshot, "line_total": line.line_total} for line in lines]}
 
 
 def create(db: Session, data: dict, *, transactional: bool = True) -> dict:
@@ -65,7 +65,8 @@ def create(db: Session, data: dict, *, transactional: bool = True) -> dict:
         tax_total += tax
         lines.append(PurchaseBillLine(product_id=item.id, description_snapshot=source.get("description") or item.label,
                                       quantity=qty, unit=source["unit"], unit_cost=cost, discount=discount,
-                                      tax=tax, line_total=total, received_quantity=0))
+                                      tax=tax, tax_rate_snapshot=Decimal(source["tax_percent"]) if source.get("tax_percent") is not None else None,
+                                      line_total=total, received_quantity=0))
     bill = PurchaseBill(supplier_id=supplier.id, bill_number=(data.get("bill_number") or "").strip() or None,
                         bill_date=data["bill_date"], due_date=data.get("due_date"),
                         payment_terms_snapshot=data.get("payment_terms_snapshot"), subtotal=subtotal,
@@ -150,9 +151,11 @@ def _get_postgres(db: Session, shop: UUID, bill_id: UUID) -> dict:
             "subtotal": bill["subtotal"], "discount_total": bill["discount_total"],
             "tax_total": bill["tax_total"], "grand_total": bill["grand_total"],
             "lines": [{"id": line["id"], "product_id": line["product_id"],
-                       "description": line["description_snapshot"], "quantity": line["quantity"],
+                       "description": line["description_snapshot"], "description_snapshot": line["description_snapshot"],
+                       "product_name_snapshot": line["product_name_snapshot"], "brand_snapshot": line["brand_snapshot"],
+                       "quantity": line["quantity"],
                        "received_quantity": line["received_quantity"], "unit": line["unit"],
-                       "unit_cost": line["unit_cost"], "line_total": line["line_total"]} for line in lines]}
+                       "unit_cost": line["unit_cost"], "tax": line["tax"], "tax_rate_snapshot": line["tax_rate_snapshot"], "line_total": line["line_total"]} for line in lines]}
 
 
 def _create_postgres(db: Session, data: dict, *, transactional: bool = True) -> dict:
@@ -173,7 +176,7 @@ def _create_postgres_in_transaction(db: Session, shop: UUID, data: dict) -> UUID
     prepared = []
     for source in data["lines"]:
         product_id = UUID(str(source["product_id"]))
-        product = db.execute(text("SELECT name,base_unit FROM products WHERE shop_id=:shop AND id=:id AND status='active'"),
+        product = db.execute(text("SELECT name,brand,base_unit FROM products WHERE shop_id=:shop AND id=:id AND status='active'"),
                              {"shop": shop, "id": product_id}).mappings().first()
         if not product:
             raise NotFound("active product not found")
@@ -188,8 +191,9 @@ def _create_postgres_in_transaction(db: Session, shop: UUID, data: dict) -> UUID
         discount_total += discount
         tax_total += tax
         prepared.append({"product_id": product_id, "quantity": quantity, "cost": cost,
-                         "discount": discount, "tax": tax, "total": total,
-                         "unit": source["unit"], "description": source.get("description") or product["name"]})
+                         "discount": discount, "tax": tax, "tax_rate": Decimal(source["tax_percent"]) if source.get("tax_percent") is not None else None, "total": total,
+                         "unit": source["unit"], "product_name": product["name"], "brand": product["brand"],
+                         "description": source.get("description") or product["name"]})
     bill_id = uuid.uuid4()
     db.execute(text("""INSERT INTO purchase_bills(id,shop_id,supplier_id,bill_number,bill_date,due_date,
         subtotal,discount_total,tax_total,grand_total,payment_terms_snapshot)
@@ -200,11 +204,12 @@ def _create_postgres_in_transaction(db: Session, shop: UUID, data: dict) -> UUID
          "terms": data.get("payment_terms_snapshot")})
     for line in prepared:
         db.execute(text("""INSERT INTO purchase_bill_lines(id,shop_id,purchase_bill_id,product_id,
-            description_snapshot,quantity,unit,unit_cost,discount,tax,line_total)
-            VALUES (:id,:shop,:bill,:product,:description,:quantity,:unit,:cost,:discount,:tax,:total)"""),
+            product_name_snapshot,brand_snapshot,description_snapshot,quantity,unit,unit_cost,discount,tax,tax_rate_snapshot,line_total)
+            VALUES (:id,:shop,:bill,:product,:product_name,:brand,:description,:quantity,:unit,:cost,:discount,:tax,:tax_rate,:total)"""),
             {"id": uuid.uuid4(), "shop": shop, "bill": bill_id, "product": line["product_id"],
+             "product_name": line["product_name"], "brand": line["brand"],
              "description": line["description"], "quantity": line["quantity"], "unit": line["unit"],
-             "cost": line["cost"], "discount": line["discount"], "tax": line["tax"], "total": line["total"]})
+             "cost": line["cost"], "discount": line["discount"], "tax": line["tax"], "tax_rate": line["tax_rate"], "total": line["total"]})
     return bill_id
 
 

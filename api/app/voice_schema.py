@@ -324,21 +324,32 @@ class VoiceInterpretation(StrictModel):
             raise ValueError("Operation IDs must be unique")
 
         known_ids = set(operation_ids)
+        referenced_ids = set(self.context.referenced_operations)
 
-        # Dependencies must point to operations in this interpretation.
+        # Dependencies may point to current-turn operations or explicitly
+        # referenced historical operations from this session.
+        allowed_dependency_ids = known_ids | referenced_ids
+
         for operation in self.operations:
-            unknown = set(operation.depends_on) - known_ids
+            unknown = set(operation.depends_on) - allowed_dependency_ids
             if unknown:
                 raise ValueError(
                     f"Operation {operation.id} has unknown dependencies: "
                     f"{sorted(unknown)}"
                 )
 
-        # A dependency graph must be acyclic.
+        # Only current-turn dependencies form edges in this turn's DAG.
+        # Historical dependencies are checked by the planner against
+        # trusted persisted operation statuses.
         graph = {
-            operation.id: operation.depends_on
+            operation.id: [
+                dependency_id
+                for dependency_id in operation.depends_on
+                if dependency_id in known_ids
+            ]
             for operation in self.operations
         }
+
         visiting: set[str] = set()
         visited: set[str] = set()
 
@@ -360,11 +371,9 @@ class VoiceInterpretation(StrictModel):
         for operation_id in graph:
             visit(operation_id)
 
-        # Corrections must refer to an operation in the current interpretation
-        # or to a previously referenced operation from session context.
-        correction_targets = (
-            known_ids | set(self.context.referenced_operations)
-        )
+        # Corrections must refer to a current operation or a previously
+        # referenced operation from session context.
+        correction_targets = known_ids | referenced_ids
 
         for correction in self.corrections:
             if correction.target_operation_id not in correction_targets:

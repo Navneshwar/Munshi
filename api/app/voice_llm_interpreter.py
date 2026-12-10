@@ -64,7 +64,7 @@ Return ONLY a JSON object with this structure:
 Allowed actions:
 refused, move, shortage, ask_stock, ask_balance, set_credit_policy,
 briefing, send_order, sale, receive_stock, record_payment, add_item,
-add_customer, add_supplier, yes, no, forget, unknown.
+add_customer, add_supplier, forget, unknown.
 
 Each distinct requested action must be a separate operation.
 Preserve the order in which operations were spoken.

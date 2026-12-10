@@ -359,34 +359,199 @@ def _pending_proposal(db: Session):
         AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at DESC LIMIT 1""", shop=_shop(db))
 
 
+def _voice_context_for_session(db: Session, session_id: uuid.UUID):
+    """Rebuild the lightweight context manager from persisted turns."""
+    from .voice_context import VoiceContextManager
+    from .voice_schema import VoiceInterpretation
+
+    manager = VoiceContextManager()
+    # Fetch the newest bounded window, then replay it chronologically so the
+    # context manager retains the most recent operations and references.
+    turns = _all(db, """SELECT extracted_slots FROM conversation_turns
+        WHERE shop_id=:shop AND session_id=:session AND direction='outbound'
+        ORDER BY created_at DESC LIMIT 100""", shop=_shop(db), session=session_id)
+    for turn in reversed(turns):
+        slots = turn.get("extracted_slots") or {}
+        if not isinstance(slots, dict):
+            continue
+        # Current records wrap application slots under `extracted`; older
+        # records may have stored canonical_interpretation at the top level.
+        extracted = slots.get("extracted")
+        canonical = None
+        if isinstance(extracted, dict):
+            canonical = extracted.get("canonical_interpretation")
+        if not isinstance(canonical, dict):
+            canonical = slots.get("canonical_interpretation")
+        if not isinstance(canonical, dict):
+            continue
+        try:
+            interpretation = VoiceInterpretation.model_validate(canonical)
+            if interpretation.context.session_id != str(session_id):
+                continue
+            manager.ingest(interpretation)
+        except (ValueError, TypeError):
+            # An older or invalid snapshot must not break a new voice turn.
+            continue
+    return manager
+
+
+FOLLOW_UP_TTL_SECONDS = 120  # Munshi's last question can be answered for two minutes (same as actions.py)
+
+
+def _recent_clarification(db: Session, session_id: uuid.UUID) -> dict | None:
+    """Slots saved with Munshi's latest question, but only if that question is still open:
+    it was the most recent thing Munshi said in this session and was asked recently."""
+    from . import voice_followup
+
+    row = _one(db, """SELECT status, extracted_slots FROM conversation_turns
+        WHERE shop_id=:shop AND session_id=:session AND direction='outbound'
+          AND created_at > now() - (:ttl * interval '1 second')
+        ORDER BY created_at DESC LIMIT 1""", shop=_shop(db), session=session_id, ttl=FOLLOW_UP_TTL_SECONDS)
+    if not row or row.get("status") != "clarification":
+        return None
+    return voice_followup.clean_prior(row.get("extracted_slots"))
+
+
+def _item_resolves(db: Session, parsed: dict) -> bool:
+    """True when the spoken item phrase is recognised by the catalogue (one product or candidates)."""
+    if not parsed.get("item"):
+        return False
+    product, candidates = _find_product(db, parsed["item"], parsed.get("size"))
+    return product is not None or bool(candidates)
+
+
+def _unit_conversions(db: Session, product: dict) -> dict:
+    """Configured packaging for a product: {"box": 10} means 1 box = 10 base units.
+
+    The code I was given has no packaging/conversion table (products only carry base_unit), so
+    nothing is configured and every non-base unit is clarified, never guessed. When a packaging
+    source exists, read it here; voice_units.resolve_quantity already applies it.
+    """
+    return {}
+
+
+def _plain_number(value: Decimal | int | float):
+    value = Decimal(str(value))
+    return int(value) if value == value.to_integral_value() else float(value)
+
+
+def _describe_operation(operation) -> str:
+    """One short English line for an operation, used only when we refuse to run several at once."""
+    if operation.action.value == "unknown":
+        return "something I could not understand"
+    parts = [operation.action.value.replace("_", " ")]
+    quantity = operation.quantity
+    if quantity.value:
+        parts.append(f"{quantity.value:g}" + (f" {quantity.unit}" if quantity.unit else ""))
+    if operation.target.product_name:
+        parts.append(operation.target.product_name)
+    if operation.source_location or operation.destination_location:
+        parts.append(f"from {operation.source_location or '?'} to {operation.destination_location or '?'}")
+    return " ".join(parts)
+
+
+def _save_voice_proposal(db: Session, *args, **kwargs) -> dict:
+    """Save a voice proposal. A NEW proposal supersedes older pending ones: the owner has moved on,
+    and a forgotten proposal must not be approvable by a later, unrelated "sari"."""
+    for stale in _all(db, "SELECT id FROM approval_proposals WHERE shop_id=:shop AND status='pending'", shop=_shop(db)):
+        _cancel_proposal(db, stale["id"], commit=False)
+    return _save_proposal(db, *args, **kwargs)
+
+
 def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dict:
-    from . import parser_llm, parser_rules, replies
+    from . import parser_llm, parser_rules, replies, voice_followup, voice_legacy_adapter, voice_orchestrator, voice_units
+    from .voice_schema import OperationAction
+
+    # Session.info is used only to return non-persisted orchestration metadata
+    # to the /interpret handler. Clear it first to prevent stale reuse.
+    db.info.pop("_voice_orchestration", None)
 
     names = [x["name"] for x in _all(db, "SELECT name FROM customers WHERE shop_id=:shop AND status='active'", shop=_shop(db))]
     suppliers = [x["name"] for x in _all(db, "SELECT name FROM suppliers WHERE shop_id=:shop AND status='active'", shop=_shop(db))]
     pending = _pending_proposal(db)
     text_input = body.text.strip()
+
+    # Hydrate context BEFORE planning. Persisted canonical interpretations do
+    # not contain trusted execution/approval outcomes, so every restored
+    # historical operation remains unknown unless a trusted state source is
+    # added explicitly in a future schema-backed change.
+    context = _voice_context_for_session(db, session_id)
+    prior_statuses = {
+        record.operation.id: (
+            record.execution_state
+            if record.execution_state in context.TERMINAL_EXECUTION_STATES
+            else "unknown"
+        )
+        for record in context.get_operations(str(session_id))
+    }
+
+    orchestration = voice_orchestrator.orchestrate(
+        text_input,
+        pending=pending is not None,
+        customers=names,
+        suppliers=suppliers,
+        session_id=str(session_id),
+        prior_statuses=prior_statuses,
+    )
+    db.info["_voice_orchestration"] = orchestration
+    if orchestration.interpretation is not None:
+        context.ingest(orchestration.interpretation)
+
+    # 1. Approval is decided first, before any interpretation or context merge.
+    #    Only the deterministic detector in the orchestrator may authorise it, and only
+    #    against a proposal that is actually pending. _confirm_proposal re-checks the
+    #    proposal (shop, status, expiry, payload hash) under a row lock.
+    if pending and orchestration.approval_response == "approve":
+        return _confirm_proposal(db, pending["id"], str(uuid.uuid4()), commit=False)
+    if pending and orchestration.approval_response == "reject":
+        return _cancel_proposal(db, pending["id"], commit=False)
+    if orchestration.status == "no_pending_proposal":
+        return replies.no_pending()
+
+    # 2. Several requests in one utterance. The legacy executor runs one operation, so run
+    #    none, and say truthfully what was heard. Never execute only the first.
+    interpretation = orchestration.interpretation
+    operations = list(interpretation.operations) if interpretation is not None else []
+    if len(operations) > 1:
+        legacy = orchestration.legacy
+        return {
+            "intent": "unknown",
+            **replies.several_requests([_describe_operation(op) for op in operations]),
+            "staged": True,
+            "_clarification_slots": {"staged_operation_ids": [op.id for op in operations],
+                                     "reason": getattr(legacy, "reason", None)},
+        }
+
+    # 3. Interpret THIS utterance on its own first; old context is applied afterwards.
     parsed = parser_rules.parse(text_input, pending is not None, names, suppliers)
-    prior = _one(db, """SELECT extracted_slots FROM conversation_turns WHERE shop_id=:shop AND session_id=:session
-        AND direction='outbound' AND status='clarification' ORDER BY created_at DESC LIMIT 1""",
-        shop=_shop(db), session=session_id)
-    if prior and isinstance(prior.get("extracted_slots"), dict):
-        merged = {**prior["extracted_slots"]}
-        for key, value in parsed.items():
-            if value is not None and (key != "intent" or value != "unknown"):
-                merged[key] = value
-        if parsed.get("intent") == "unknown":
-            merged["intent"] = prior["extracted_slots"].get("intent", "unknown")
-        parsed = merged
-    if body.item_id:
-        parsed["item_id"] = str(body.item_id)
+    if parsed["intent"] == "unknown" and len(operations) == 1:
+        slots = voice_legacy_adapter.slots_for_operation(operations[0])
+        if slots is not None and slots["intent"] != "unknown":
+            parsed = dict(slots)  # the canonical (LLM + rules) reading of this one operation
+        elif slots is None and operations[0].action != OperationAction.UNKNOWN:
+            # Understood, but conditional/dependent/unsupported: say so instead of guessing.
+            return {**replies.not_supported_yet(), "intent": "unknown"}
     if parsed["intent"] == "unknown" and parser_llm.provider():
         parsed = parser_llm.parse(text_input, pending is not None, names, suppliers) or parsed
+    if isinstance(parsed.get("qty"), float) and parsed["qty"].is_integer():
+        parsed["qty"] = int(parsed["qty"])
+
+    # 4. Context: merge Munshi's open question only if this utterance really answers it.
+    prior = _recent_clarification(db, session_id)
+    if prior is not None:
+        parsed = voice_followup.apply_follow_up(
+            parsed, prior,
+            item_resolves=bool(body.item_id) or _item_resolves(db, parsed),
+            explicit_item=bool(body.item_id),
+        )
+    if body.item_id:
+        parsed["item_id"] = str(body.item_id)
+
     intent = parsed["intent"]
-    if intent == "yes" and pending:
-        return _confirm_proposal(db, pending["id"], str(uuid.uuid4()), commit=False)
-    if intent == "no" and pending:
-        return _cancel_proposal(db, pending["id"], commit=False)
+    if intent in ("yes", "no"):
+        # A yes/no-sounding sentence that was not an explicit decision. Do not claim
+        # "nothing waiting" if a proposal IS waiting.
+        return replies.confirm_unclear() if pending else replies.no_pending()
     if intent == "briefing":
         return {"intent": intent, **get_briefing(db)}
     if intent == "send_order":
@@ -427,7 +592,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                    "customer_id": str(contact["id"]) if counterparty_type == "customer" else None,
                    "supplier_id": str(contact["id"]) if counterparty_type == "supplier" else None,
                    "direction": direction, "amount": str(Decimal(str(amount))), "method": method}
-        prop = _save_proposal(db, "payment", f"{counterparty_type}_payment", contact["id"], payload)
+        prop = _save_voice_proposal(db, "payment", f"{counterparty_type}_payment", contact["id"], payload)
         return {"intent": intent, "confirmation_required": True,
                 "reply_ta": f"{contact['name']}-oda ₹{amount:g} {method} payment-a note pannattuma?",
                 "reply_en": f"Record a ₹{amount:g} {method} payment from {contact['name']}?" if direction == "in"
@@ -481,7 +646,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         payload = {"type": "credit_policy", "customer_id": str(customer["id"]),
                    "policy_type": policy_type, "limit_amount": str(Decimal(str(amount))),
                    "period_timezone": timezone_name}
-        prop = _save_proposal(db, "credit_policy", "customer", customer["id"], payload)
+        prop = _save_voice_proposal(db, "credit_policy", "customer", customer["id"], payload)
         return {"intent": intent, "confirmation_required": True,
                 "reply_ta": f"{customer['name']}-ku {policy_type} credit limit ₹{amount:g}-a set pannattuma?",
                 "reply_en": f"Set {customer['name']}'s {policy_type} credit limit to ₹{amount:g}?",
@@ -516,11 +681,31 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
             return {**replies.which_one(), "intent": intent,
                     "candidates": [{"item_id": x["id"], "label": x["name"]} for x in candidates],
                     "_clarification_slots": parsed}
+
+        if intent == "ask_stock" and not parsed.get("item") and not chosen_id:
+            return {
+                "intent": intent,
+                "reply_ta": "Endha product-oda stock paakanum?",
+                "reply_en": "Which product's stock would you like to check?",
+                "_clarification_slots": parsed,
+            }
+
         if product is None:
             return {**(replies.not_in_catalogue() if intent == "refused" else replies.did_not_hear()),
                     "intent": intent, "_clarification_slots": parsed}
         if body.item_id:
             _learn_voice_alias(db, product, parsed.get("item"), parsed.get("size"))
+        # The owner's spoken unit is kept. It is converted only with configured packaging,
+        # otherwise Munshi asks. "1 box" must never silently become "1 pcs".
+        spoken = ""
+        if intent in ("move", "sale", "receive_stock", "refused") and parsed.get("qty") is not None:
+            resolved = voice_units.resolve_quantity(parsed["qty"], parsed.get("unit"), product["base_unit"],
+                                                    _unit_conversions(db, product))
+            if resolved.status == "needs_conversion":
+                return {**replies.unit_needs_conversion(product["name"], resolved.spoken_unit, product["base_unit"]),
+                        "intent": intent, "_clarification_slots": parsed}
+            parsed["qty"] = _plain_number(resolved.base_quantity)
+            spoken = f" ({resolved.spoken_text})" if resolved.spoken_text else ""
         if intent == "receive_stock":
             supplier_name = parsed.get("supplier")
             supplier = _one(db, "SELECT id,name FROM suppliers WHERE shop_id=:shop AND status='active' AND lower(name)=lower(:name) LIMIT 1",
@@ -537,12 +722,12 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
             draft = purchasing_service.create(db, {"supplier_id": supplier["id"], "bill_date": date.today(),
                 "lines": [{"product_id": product["id"], "quantity": quantity, "unit": product["base_unit"],
                            "unit_cost": unit_cost, "description": product["name"]}]}, transactional=False)
-            prop = _save_proposal(db, "purchase_receipt", "purchase_bill", draft["id"],
+            prop = _save_voice_proposal(db, "purchase_receipt", "purchase_bill", draft["id"],
                 {"type": "purchase", "purchase_id": str(draft["id"]), "product_id": str(product["id"]),
                  "quantity": str(quantity), "supplier_id": str(supplier["id"])})
             return {"intent": intent, "confirmation_required": True,
                 "reply_ta": f"{supplier['name']}-kitta irundhu {quantity} {product['base_unit']} {product['name']} vandhirukku. ₹{unit_cost} per unit. Godown-la receive pannattuma?",
-                "reply_en": f"Receive {quantity} {product['base_unit']} {product['name']} from {supplier['name']} into Godown at ₹{unit_cost} per unit?",
+                "reply_en": f"Receive {quantity} {product['base_unit']}{spoken} {product['name']} from {supplier['name']} into Godown at ₹{unit_cost} per unit?",
                 "proposal": {"id": prop["id"], "type": "purchase", "purchase_id": draft["id"],
                     "item_id": product["id"], "item_label": product["name"], "qty": float(quantity),
                     "unit": product["base_unit"], "amount_inr": float(draft["grand_total"]), "name": supplier["name"]}}
@@ -565,7 +750,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
             return {**replies.stock_answer(int(b["showcase"]), int(b["godown"])),
                     "intent": intent, "item": _legacy_item(db, product["id"])}
         if intent == "shortage":
-            prop = _save_proposal(db, "shortage", "product", product["id"], {"type": "shortage", "product_id": str(product["id"])})
+            prop = _save_voice_proposal(db, "shortage", "product", product["id"], {"type": "shortage", "product_id": str(product["id"])})
             return {**replies.stock_answer(0, int(b["godown"])), "confirmation_required": True,
                     "intent": intent, "proposal": {"id": prop["id"], "type": "shortage", "item_id": product["id"],
                         "item_label": product["name"]},
@@ -576,10 +761,11 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                 return replies.did_not_hear()
             if b[parsed["from"]] < qty:
                 return replies.not_enough(parsed["from"], int(b[parsed["from"]]))
-            prop = _save_proposal(db, "stock_transfer", "product", product["id"],
+            prop = _save_voice_proposal(db, "stock_transfer", "product", product["id"],
                 {"type": "move", "product_id": str(product["id"]), "quantity": qty,
                  "from": parsed["from"], "to": parsed["to"]})
-            return {**replies.move_readback(qty, product["base_unit"], product["name"], parsed["to"]),
+            return {**replies.move_readback(qty, product["base_unit"], product["name"], parsed["to"],
+                                            spoken=spoken.strip(" ()") or None),
                     "intent": intent, "confirmation_required": True,
                     "proposal": {"id": prop["id"], "type": "move", "item_id": product["id"],
                         "item_label": product["name"], "qty": qty, "unit": product["base_unit"],
@@ -592,11 +778,11 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
             draft = _create_bill(BillIn(idempotency_key=str(uuid.uuid4()), customer_id=customer["id"] if customer else None,
                 lines=[BillLineIn(product_id=product["id"], quantity=Decimal(parsed["qty"]))]), db,
                 transactional=False)
-            prop = _save_proposal(db, "sale", "sales_bill", draft["id"],
+            prop = _save_voice_proposal(db, "sale", "sales_bill", draft["id"],
                                   {"type": "bill", "bill_id": str(draft["id"]), "product_id": str(product["id"]), "quantity": parsed["qty"]})
             return {"intent": "sale", "confirmation_required": True,
                 "reply_ta": f"{parsed['qty']} {product['base_unit']} {product['name']} bill confirm pannattuma?",
-                "reply_en": f"Confirm the bill for {parsed['qty']} {product['base_unit']} {product['name']}?",
+                "reply_en": f"Confirm the bill for {parsed['qty']} {product['base_unit']}{spoken} {product['name']}?",
                 "proposal": {"id": prop["id"], "type": "bill", "bill_id": draft["id"], "item_id": product["id"],
                              "item_label": product["name"], "qty": parsed["qty"], "unit": product["base_unit"], "amount_inr": draft["grand_total"]}}
     if intent in ("add_item", "add_customer", "add_supplier"):
@@ -605,7 +791,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
             return replies.did_not_hear()
         entity_type = "product" if intent == "add_item" else "customer" if intent == "add_customer" else "supplier"
         payload = {"type": intent, "name": name, "phone": parsed.get("phone") or parsed.get("whatsapp")}
-        prop = _save_proposal(db, intent, entity_type, uuid.uuid4(), payload)
+        prop = _save_voice_proposal(db, intent, entity_type, uuid.uuid4(), payload)
         return {"intent": intent, "confirmation_required": True,
                 "reply_ta": f"{name}-a add pannattuma? Sariya?", "reply_en": f"Add {name}? Please confirm.",
                 "proposal": {"id": prop["id"], "type": "add_item" if entity_type == "product" else "add_contact",
@@ -647,13 +833,28 @@ def interpret(body: InterpretBody, idempotency_key: str | None = Header(default=
     try:
         result = _voice_reply(db, body, session_id)
     except Exception:
+        db.info.pop("_voice_orchestration", None)
         db.rollback()
         raise
+    orchestration = db.info.pop("_voice_orchestration", None)
     slots = result.pop("_clarification_slots", None)
     response = {"heard": body.text, **result}
+    extracted = slots or result
+    if orchestration is not None:
+        extracted = {
+            **(extracted if isinstance(extracted, dict) else {}),
+            "orchestration_status": orchestration.status,
+            "orchestration_warnings": orchestration.warnings,
+        }
+        if orchestration.interpretation is not None:
+            extracted["canonical_interpretation"] = (
+                orchestration.interpretation.model_dump(mode="json")
+            )
+        if orchestration.approval_response is not None:
+            extracted["approval_response"] = orchestration.approval_response
     _turn(db, session_id, "outbound", result.get("reply_en", ""), result.get("intent"),
           "clarification" if slots else "confirmation" if result.get("confirmation_required") else "answered",
-          {"voice_turn_id": turn_id, "response": jsonable_encoder(response), "extracted": slots or result})
+          {"voice_turn_id": turn_id, "response": jsonable_encoder(response), "extracted": extracted})
     if not slots and not result.get("confirmation_required"):
         db.execute(text("UPDATE conversation_sessions SET ended_at=now() WHERE shop_id=:shop AND id=:id"),
                    {"shop": _shop(db), "id": session_id})
@@ -706,6 +907,8 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
         return {"ok": True, "reply_ta": "Idhu munnaadiye mudinjiduchu.", "reply_en": "This operation was already completed."}
     if row["status"] != "pending" or (row["expires_at"] and row["expires_at"] <= datetime.now(timezone.utc)):
         raise HTTPException(409, "proposal is cancelled or expired")
+    if hashlib.sha256(json.dumps(row["payload_json"], sort_keys=True, default=str).encode()).hexdigest() != row["payload_hash"]:
+        raise HTTPException(409, "proposal payload does not match what was approved; please ask again")
     if not record:
         db.execute(text("""INSERT INTO idempotency_records(shop_id,idempotency_key,operation_type,request_hash,result_ref,status)
             VALUES(:shop,:key,'approval',:hash,:ref,'processing')"""),

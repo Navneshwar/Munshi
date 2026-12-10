@@ -292,3 +292,61 @@ def test_different_products_are_not_silently_merged():
         "anchor bolt",
         "cement",
     }
+
+
+def test_unknown_rules_action_is_replaced_by_single_llm_fallback():
+    rules = make_interpretation(
+        source="rules",
+        operations=[
+            make_operation(
+                operation_id="rules-op-1",
+                action="unknown",
+                product="anchor bolt",
+            ),
+        ],
+    )
+    llm = make_interpretation(
+        source="llm",
+        operations=[
+            make_operation(
+                operation_id="llm-op-1",
+                action="move",
+                product="anchor bolt",
+            ),
+        ],
+    )
+
+    result = reconcile(rules, llm)
+
+    assert result is not None
+    assert len(result.operations) == 1
+    assert result.operations[0].action.value == "move"
+    assert result.operations[0].status == OperationStatus.INTERPRETED
+
+
+def test_unknown_action_does_not_merge_different_explicit_products():
+    rules = make_interpretation(
+        source="rules",
+        operations=[
+            make_operation(
+                operation_id="rules-op-1",
+                action="unknown",
+                product="anchor bolt",
+            ),
+        ],
+    )
+    llm = make_interpretation(
+        source="llm",
+        operations=[
+            make_operation(
+                operation_id="llm-op-1",
+                action="move",
+                product="cement",
+            ),
+        ],
+    )
+
+    result = reconcile(rules, llm)
+
+    assert result is not None
+    assert len(result.operations) == 2

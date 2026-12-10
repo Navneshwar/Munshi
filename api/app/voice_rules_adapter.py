@@ -46,7 +46,7 @@ def _entity(entity_type: str, value: object) -> EntityReference | None:
     )
 
 
-def _quantity(value: object) -> Quantity:
+def _quantity(value: object, unit: object = None) -> Quantity:
     # bool is a subclass of int in Python; reject it explicitly.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return Quantity(type=QuantityType.UNSPECIFIED)
@@ -57,6 +57,7 @@ def _quantity(value: object) -> Quantity:
     return Quantity(
         type=QuantityType.ABSOLUTE,
         value=float(value),
+        unit=_optional_text(unit),  # the spoken unit is kept; it is never dropped or converted here
     )
 
 
@@ -66,6 +67,7 @@ def _provenance(data: dict, transcript: str) -> list[FieldProvenance]:
         "item",
         "size",
         "qty",
+        "unit",
         "unit_cost",
         "amount_inr",
         "method",
@@ -150,7 +152,7 @@ def interpret(
         id=f"rules-{uuid4().hex}",
         action=action,
         target=target,
-        quantity=_quantity(parsed.get("qty")),
+        quantity=_quantity(parsed.get("qty"), parsed.get("unit")),
         source_location=_optional_text(parsed.get("from")),
         destination_location=_optional_text(parsed.get("to")),
         unit_cost=parsed.get("unit_cost"),

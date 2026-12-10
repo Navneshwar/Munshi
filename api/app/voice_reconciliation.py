@@ -39,6 +39,7 @@ CRITICAL_FIELDS = {
 }
 
 MERGE_FIELDS = (
+    "action",
     "target.product_name",
     "target.variant",
     "target.product_reference",
@@ -120,15 +121,19 @@ def _can_match(left: Operation, right: Operation, left_count: int, right_count: 
     left_action, left_product = _operation_identity(left)
     right_action, right_product = _operation_identity(right)
 
-    if left_action != right_action:
+    # UNKNOWN is a deterministic parser's explicit signal that it could
+    # not classify the utterance. In a one-to-one fallback, let the LLM
+    # propose the action instead of treating UNKNOWN as a conflicting action.
+    if left_action != right_action and "unknown" not in {left_action, right_action}:
         return False
 
-    # Strong match: same action and same explicitly named product.
+    # Strong match: same explicitly named product. If both names exist and
+    # differ, never align the operations merely because one action is unknown.
     if left_product and right_product:
         return left_product == right_product
 
-    # A missing product name is only safe to align when there is exactly
-    # one operation on each side with the same action.
+    # Missing product identity is only safe to align when there is exactly
+    # one operation on each side.
     return left_count == 1 and right_count == 1
 
 
@@ -186,6 +191,13 @@ def _merge_operation(
         rules_value = _get(rules_data, path)
         llm_value = _get(llm_data, path)
 
+        if path == "action":
+            if rules_value == "unknown" and llm_value not in (None, "unknown"):
+                _set(merged, path, llm_value)
+                continue
+            if llm_value == "unknown":
+                continue
+
         if not _has_value(rules_value) and _has_value(llm_value):
             _set(merged, path, llm_value)
             continue
@@ -201,7 +213,15 @@ def _merge_operation(
 
         if path in CRITICAL_FIELDS:
             conflicts.append(path)
-            _set(merged, path, None)
+
+            # Retain provisional values for required schema fields.
+            # The operation is marked NEEDS_CLARIFICATION, so it cannot
+            # be treated as an executable instruction.
+            if not (
+                path == "action"
+                or path.startswith("quantity.")
+            ):
+                _set(merged, path, None)
 
     # Keep provenance from both interpretations, including disagreements.
     provenance: list[dict] = []
@@ -309,10 +329,15 @@ def reconcile(
             continue
 
         used_llm_indices.add(match_index)
+        llm_operation = llm_operations[match_index]
         merged, conflicts = _merge_operation(
             rules_operation,
-            llm_operations[match_index],
+            llm_operation,
         )
+        # UNKNOWN has no semantic action to preserve. Use the matched LLM
+        # action while retaining deterministic fields and identity.
+        if _operation_identity(rules_operation)[0] == "unknown":
+            merged.action = llm_operation.action
         merged_operations.append(merged)
 
         if conflicts:

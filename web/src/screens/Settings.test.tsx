@@ -16,8 +16,8 @@ describe('Settings', () => {
 
   it('shows key status and confirms a successful sample load', async () => {
     render(<Settings onBack={() => {}} />)
-    expect(await screen.findByText(/API key is not set/)).toBeTruthy()
-    expect(screen.getByText(/Groq key is set/)).toBeTruthy()
+    expect(await screen.findByText(/Gemini language model/)).toBeTruthy()
+    expect(screen.getByText(/Configured and preferred for language parsing/)).toBeTruthy()
     expect(screen.getByText(/Local model is ready/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Load sample shop' }))
 

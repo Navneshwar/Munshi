@@ -15,7 +15,10 @@ RULES = [
     ("add_supplier", r"\b(add|new|pudhu)\s+(?:a\s+)?supplier\b"),
     ("add_item", r"\b(pudhu item|new item|add pannu|add panu)"),
     ("sale", r"\b(sold|sell|sale|bill podu|bill pannu?|vithen|vithom)\b"),
+    ("receive_stock", r"\b(received|receive|delivered|vanthuchu|vandhuchu|stock vandhuchu)\b"),
 ]
+RECORD_PAYMENT = r"\b(paid|payment received|received payment|collected payment|made payment)\b"
+CREDIT_POLICY = r"\b(set|change|update)\b.*\b(credit|limit|udhaar)\b"
 REFUSED_ASK = r"\b(kettaar|kettaanga|kekkuraanga|asked)"
 REFUSED_NO = r"\b(illa|illai)\b"
 YES = r"\b(sari|seri|aama|aamaa|ama|aamam|ok|okay|confirm)\b"
@@ -51,12 +54,12 @@ def _is_trigger(word: str) -> bool:
 
 # Words that are never part of an item name.
 STOPWORDS = set("""
-box boxes pcs pc piece pieces nos no can cans packet packets
-irundhu eduthutu vaa kondu la le ku kku from to the a an of and
+box boxes pcs pc piece pieces pees peesu nos no can cans packet packets
+irundhu lendhu lerndhu lerundhu eduthutu vaa kondu la le ku kku from to the a an of and
 evlo irukku irukka how many stock enna illa illai asked
 theernduchu theerndhu pochu khatam finished out kaali aayiduchu much
 sari seri aama aamaa ama aamam ok okay confirm venaam venam vendam venda thappu cancel
-pudhu item new add pannu panu move shift please for but in customer per sold sell sale bill podu pann pannu pannitten pannen vithen vithom
+pudhu item new add pannu panu move shift please pannunga pannungka panunga for but in customer per sold sell sale bill podu pann pannu pannitten pannen vithen vithom received receive delivered at cost rate rupees rs paid payment collected cash upi gpay phonepe paytm bank transfer card cheque
 evvalavu evalavu ethana ethanai evvalo evalo
 """.split()) | set(LOCATION_WORDS)
 STOP_PREFIXES = ("kett", "kekk")
@@ -92,6 +95,12 @@ def _intent(low: str, supplier: str | None, pending: bool) -> str:
     words = re.findall(r"[a-z]+", low)
     if re.search(REFUSED_NO, low) and (re.search(REFUSED_ASK, low) or _heard(words, "refused")):
         return "refused"
+    if re.search(RECORD_PAYMENT, low):
+        return "record_payment"
+    if re.search(CREDIT_POLICY, low):
+        return "set_credit_policy"
+    if re.search(r"\b(balance|outstanding|credit|udhaar|owe|due)\b", low):
+        return "ask_balance"
     if re.search(RULES[0][1], low):
         return "move"
     if re.search(RULES[1][1], low) or _heard(words, "shortage"):
@@ -109,6 +118,8 @@ def _intent(low: str, supplier: str | None, pending: bool) -> str:
         return "add_supplier"
     if re.search(RULES[6][1], low):
         return "add_item"
+    if re.search(RULES[8][1], low):
+        return "receive_stock"
     if re.search(RULES[7][1], low):
         return "sale"
     if re.search(YES, low):
@@ -138,9 +149,13 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
             frm, to = frm or other[to], to or other[frm]
 
     qty_match = re.search(r"\b(\d+)\b", rest)
+    cost_match = re.search(r"\b(?:at|cost|rate|vilai|rupees?|rs\.?)\s*(?:₹\s*)?(\d+(?:\.\d{1,4})?)\b", norm, re.IGNORECASE)
+    amount_match = re.search(r"(?:₹\s*|(?:rs\.?|rupees?)\s*|(?:paid|payment(?:\s+received)?|collected|amount(?:\s+is)?|(?:credit\s+)?limit(?:\s+to|\s+of|\s+is)?)\s*)(\d+(?:\.\d{1,2})?)\b|\b(\d+(?:\.\d{1,2})?)\s*(?:₹|rs\.?|rupees?)", norm, re.IGNORECASE)
+    method_match = re.search(r"\b(bank\s+transfer|cash|upi|gpay|phonepe|paytm|card|cheque)\b", low)
+    policy_match = re.search(r"\b(weekly|monthly|none)\b", low)
     drop = {w.lower() for w in re.findall(r"[A-Za-z]+", rest)
             if any(_is_name(w, n) for n in (customer, supplier) if n)}
-    item = _item_text(rest, drop) if intent not in ("briefing", "send_order", "yes", "forget", "add_customer", "add_supplier") else None
+    item = _item_text(rest, drop) if intent not in ("briefing", "send_order", "yes", "forget", "add_customer", "add_supplier", "record_payment", "set_credit_policy", "ask_balance") else None
     contact_name = phone = whatsapp = None
     if intent in ("add_customer", "add_supplier"):
         kind = "customer" if intent == "add_customer" else "supplier"
@@ -162,6 +177,10 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
         "item": item,
         "size": size,
         "qty": int(qty_match.group(1)) if qty_match else None,
+        "unit_cost": float(cost_match.group(1)) if cost_match else None,
+        "amount_inr": float(next(value for value in amount_match.groups() if value)) if amount_match else None,
+        "method": method_match.group(1).lower() if method_match else None,
+        "policy_type": policy_match.group(1).lower() if policy_match else None,
         "from": frm if intent == "move" else None,
         "to": to if intent == "move" else None,
         "customer": customer,

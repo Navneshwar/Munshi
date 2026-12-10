@@ -1,0 +1,124 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import Modules from './Modules'
+
+const mocks = vi.hoisted(() => ({
+  getCatalogue: vi.fn(), getCategories: vi.fn(), getSuppliers: vi.fn(), getItems: vi.fn(), getPurchases: vi.fn(), getPurchase: vi.fn(),
+  createPurchase: vi.fn(), postPurchase: vi.fn(), previewImport: vi.fn(), commitImport: vi.fn(), downloadExport: vi.fn(),
+  createCategory: vi.fn(), createCatalogueProduct: vi.fn(), changeSellingPrice: vi.fn(), getPriceHistory: vi.fn(), updateCatalogueProduct: vi.fn(),
+  getCustomers: vi.fn(), getPayments: vi.fn(), getCustomerCredit: vi.fn(), getSupplierOutstanding: vi.fn(),
+  recordPayment: vi.fn(), allocatePayment: vi.fn(), setCustomerCreditPolicy: vi.fn(),
+  getReminders: vi.fn(), createReminder: vi.fn(), updateReminder: vi.fn(), snoozeReminder: vi.fn(),
+  completeReminder: vi.fn(), cancelReminder: vi.fn(), getReminderHistory: vi.fn(),
+  getAuditEvents: vi.fn(), getProductInformation: vi.fn(),
+}))
+vi.mock('../api', async importOriginal => ({
+  ...await importOriginal<typeof import('../api')>(),
+  ...mocks,
+}))
+
+describe('Catalogue, purchasing, and data tools', () => {
+  beforeEach(() => {
+    for (const mock of Object.values(mocks)) mock.mockReset()
+    mocks.getCatalogue.mockResolvedValue([]); mocks.getCategories.mockResolvedValue([])
+    mocks.getSuppliers.mockResolvedValue([{ id: 'supplier-1', name: 'Ravi Traders', whatsapp: null, items: [] }])
+    mocks.getCustomers.mockResolvedValue([{ id: 'customer-1', name: 'Murugan', phone: null, requests: [] }])
+    mocks.getPayments.mockResolvedValue([])
+    mocks.getCustomerCredit.mockResolvedValue({ customer_id: 'customer-1', customer_name: 'Murugan', invoiced: 0, paid: 0, outstanding: 0, policy: null, bills: [] })
+    mocks.getSupplierOutstanding.mockResolvedValue({ supplier_id: 'supplier-1', supplier_name: 'Ravi Traders', invoiced: 0, paid: 0, outstanding: 0, bills: [] })
+    mocks.getItems.mockResolvedValue([{ id: 'product-1', name: 'PVC pipe', size: null, label: 'PVC pipe', unit: 'pcs', price_inr: 30, reorder_level: 3, supplier: null, showcase: 0, godown: 0, total: 0, low: false }])
+    mocks.getPurchases.mockResolvedValue([])
+    mocks.getReminders.mockResolvedValue([])
+    mocks.getAuditEvents.mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 })
+    mocks.getProductInformation.mockResolvedValue({
+      id: 'product-1', name: 'PVC pipe', brand: null, manufacturer_name: null, variant: null, product_code: null,
+      category_id: null, category_name: 'Pipes', size_value: null, size_unit: null, base_unit: 'pcs', reorder_level: 2,
+      description: null, current_selling_price: 30, status: 'active', aliases: [], locations: [{ id: 'showcase', name: 'Showcase', quantity: 8 }],
+      batches: [], suppliers: [], purchase_history: [], price_history: [], movements: [],
+      sales: { units_sold: 2, revenue: 60, known_cost_units: 2, unknown_cost_units: 0, known_cogs: 20, known_cost_revenue: 60, unknown_cost_revenue: 0, period_days: 30, velocity_per_day: 0.0667, days_of_stock: 120, classification: 'selling', gross_profit_on_known_cost: 40 },
+      stock_investment: { known_cost_inr: 80, unknown_cost_quantity: 0 },
+    })
+  })
+
+  it('previews an import and commits only a ready job', async () => {
+    mocks.previewImport.mockResolvedValue({ id: 'job-1', module: 'products', contract_version: 'v2', status: 'ready', counts: { total: 1, valid: 1, invalid: 0 }, rows: [{ row_number: 2, data: { name: 'PVC pipe' }, status: 'valid', errors: [] }] })
+    mocks.commitImport.mockResolvedValue({ id: 'job-1', status: 'committed', counts: { committed: 1 } })
+    render(<Modules />)
+    fireEvent.click(screen.getByRole('button', { name: 'Import & export' }))
+    const file = new File(['name,base_unit\nPVC pipe,pcs'], 'products.csv', { type: 'text/csv' })
+    fireEvent.change(screen.getByLabelText('Import file'), { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview import' }))
+    expect(await screen.findByText('Row 2: PVC pipe · valid')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Commit valid import' }))
+    await waitFor(() => expect(mocks.commitImport).toHaveBeenCalledWith('job-1'))
+    expect(await screen.findByText('1 records imported successfully.')).toBeTruthy()
+  })
+
+  it('saves a supplier bill draft and posts it after confirmation', async () => {
+    const savedBill = { id: 'bill-1', supplier_id: 'supplier-1', bill_number: 'R-10', bill_date: '2026-12-09', due_date: null, status: 'draft' as const, subtotal: 60, discount_total: 0, tax_total: 0, grand_total: 60, lines: [{ id: 'line-1', product_id: 'product-1', description_snapshot: 'PVC pipe', quantity: 2, unit: 'pcs', unit_cost: 30, discount: 0, tax: 0, line_total: 60, received_quantity: 0 }] }
+    mocks.createPurchase.mockResolvedValue(savedBill); mocks.postPurchase.mockResolvedValue({ ...savedBill, status: 'posted' })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<Modules />)
+    fireEvent.click(screen.getByRole('button', { name: 'Purchases' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New Purchase' }))
+    fireEvent.change(await screen.findByLabelText('Supplier'), { target: { value: 'supplier-1' } })
+    fireEvent.change(screen.getByLabelText('Supplier bill number'), { target: { value: 'R-10' } })
+    fireEvent.change(screen.getByLabelText('Product'), { target: { value: 'product-1' } })
+    fireEvent.change(screen.getByLabelText('Quantity'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('Unit cost (₹)'), { target: { value: '30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save purchase draft' }))
+    expect(await screen.findByText('Purchase bill R-10')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Post bill and receive stock' }))
+    await waitFor(() => expect(mocks.postPurchase).toHaveBeenCalledWith('bill-1'))
+  })
+
+  it('shows customer credit and records an owner-confirmed payment', async () => {
+    mocks.recordPayment.mockResolvedValue({ id: 'payment-1' })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<Modules />)
+    fireEvent.click(screen.getByRole('button', { name: 'Payments & credit' }))
+    await screen.findByText('Payments and customer credit')
+    fireEvent.change(await screen.findByLabelText('Customer'), { target: { value: 'customer-1' } })
+    expect((await screen.findAllByText('₹0.00')).length).toBe(3)
+    fireEvent.change(screen.getByLabelText('Amount (₹)'), { target: { value: '120' } })
+    fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'UPI' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Record payment' }))
+    await waitFor(() => expect(mocks.recordPayment).toHaveBeenCalledWith(expect.objectContaining({
+      counterparty_type: 'customer', customer_id: 'customer-1', direction: 'in', amount: 120, method: 'UPI',
+    }), expect.any(String)))
+  })
+
+  it('creates and completes a reminder', async () => {
+    mocks.createReminder.mockResolvedValue({ id: 'reminder-1', status: 'pending' })
+    mocks.getReminders.mockResolvedValue([{ id: 'reminder-1', reason: 'Call Ravi about delivery', due_at: '2026-12-10T10:00:00Z', status: 'pending', is_due: false, linked_entity_type: null, linked_entity_id: null, snoozed_until: null, completed_at: null, created_at: '2026-12-09T10:00:00Z' }])
+    mocks.completeReminder.mockResolvedValue({ id: 'reminder-1', status: 'completed' })
+    render(<Modules />)
+    fireEvent.click(screen.getByRole('button', { name: 'Reminders' }))
+    fireEvent.change(await screen.findByLabelText('Reminder'), { target: { value: 'Call Ravi about delivery' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add reminder' }))
+    await waitFor(() => expect(mocks.createReminder).toHaveBeenCalledWith(expect.objectContaining({ reason: 'Call Ravi about delivery', due_at: expect.any(String) })))
+    expect(await screen.findByText('Call Ravi about delivery')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
+    await waitFor(() => expect(mocks.completeReminder).toHaveBeenCalledWith('reminder-1'))
+  })
+
+  it('searches the shop audit log', async () => {
+    mocks.getAuditEvents.mockResolvedValue({ items: [{ id: 'event-1', event_type: 'inventory.received', entity_type: 'product', entity_id: 'product-1', description: 'Received PVC pipe stock', before_state: null, after_state: null, metadata: {}, correlation_id: null, created_at: '2026-12-09T10:00:00Z' }], total: 1, limit: 50, offset: 0 })
+    render(<Modules />)
+    fireEvent.click(screen.getByRole('button', { name: 'Logs' }))
+    fireEvent.change(await screen.findByLabelText('Search activity'), { target: { value: 'PVC pipe' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    expect(await screen.findByText('Received PVC pipe stock')).toBeTruthy()
+    await waitFor(() => expect(mocks.getAuditEvents).toHaveBeenCalledWith('PVC pipe', '', 50, 0))
+  })
+
+  it('shows catalogue and stock intelligence for a selected product', async () => {
+    mocks.getCatalogue.mockResolvedValue([{ id: 'product-1', name: 'PVC pipe', brand: null, manufacturer_name: null, variant: null, product_code: null, category_id: null, size_value: null, size_unit: null, base_unit: 'pcs', reorder_level: 2, description: null, current_selling_price: 30, status: 'active' }])
+    render(<Modules />)
+    fireEvent.click(screen.getByRole('button', { name: 'Product information' }))
+    expect(await screen.findByText('Sales, last 30 days')).toBeTruthy()
+    expect(screen.getByText('Known current stock investment')).toBeTruthy()
+    expect(screen.getByText(/Gross profit on known-cost units: ₹40/)).toBeTruthy()
+    expect(mocks.getProductInformation).toHaveBeenCalledWith('product-1')
+  })
+})

@@ -1,0 +1,41 @@
+"""Pure stock-batch allocation planning; persistence and locking belong to services."""
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+from uuid import UUID
+
+
+@dataclass(frozen=True)
+class Batch:
+    id: UUID
+    remaining_quantity: Decimal
+    received_at: datetime
+    expiry_date: date | None = None
+    status: str = "active"
+
+
+def plan_sale_allocation(
+    batches: list[Batch], quantity: Decimal, on_date: date,
+    policy: Literal["fefo", "fifo"],
+) -> list[tuple[UUID, Decimal]]:
+    """Allocate by an explicit policy; expiry tracking never silently selects one."""
+    if quantity <= 0:
+        raise ValueError("quantity must be greater than zero")
+    if policy not in ("fefo", "fifo"):
+        raise ValueError("allocation policy must be explicitly fefo or fifo")
+
+    eligible = [b for b in batches if b.status == "active" and b.remaining_quantity > 0
+                and (b.expiry_date is None or b.expiry_date >= on_date)]
+    eligible.sort(key=lambda b: (b.received_at, b.id))
+    if policy == "fefo":
+        eligible.sort(key=lambda b: (b.expiry_date is None, b.expiry_date or date.max))
+    remaining = quantity
+    result = []
+    for batch in eligible:
+        allocated = min(batch.remaining_quantity, remaining)
+        result.append((batch.id, allocated))
+        remaining -= allocated
+        if remaining == 0:
+            return result
+    raise ValueError("insufficient unexpired stock")

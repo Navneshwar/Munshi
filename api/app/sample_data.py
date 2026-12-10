@@ -3,6 +3,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .db import now
+from .normalise import normalize_alias
+from .modules.catalogue.service import record_initial_price
 from .models import (Customer, CustomerRequest, CustomerRequestHistory, Inventory, Item, ItemAlias,
                      ShopSettings, Supplier)
 
@@ -101,9 +103,13 @@ def _load_empty(db: Session, include_requests: bool) -> dict:
     items_by_label: dict[str, Item] = {}
     for name, size, unit, price, reorder, sup, showcase, godown, aliases in ITEMS:
         item = Item(name=name, size=size, unit=unit, price_inr=price, reorder_level=reorder,
-                    supplier=suppliers[sup], aliases=[ItemAlias(alias=a) for a in aliases])
+                    supplier=suppliers[sup], aliases=[
+                        ItemAlias(alias=a, normalized_alias=normalize_alias(a), source="sample")
+                        for a in aliases
+                    ])
         db.add(item)
         db.flush()
+        record_initial_price(db, item, "sample_store")
         items_by_label[item.label] = item
         db.add_all([Inventory(item_id=item.id, location="showcase", qty=showcase),
                     Inventory(item_id=item.id, location="godown", qty=godown)])

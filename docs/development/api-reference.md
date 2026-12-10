@@ -1,110 +1,33 @@
 # API reference
 
-All routes are mounted under `/api`. The frontend reaches them through the Nginx proxy.
+All HTTP routes are mounted below `/api` and reached through the web Nginx proxy. The authoritative request/response rules, validation behavior, business invariants and feature limits are in the [PostgreSQL API contract](../implementation/api-contract.md).
 
-The expanded request/response schemas, examples, status codes, confirmation rules and idempotency behavior are maintained in [the implementation API contract](../implementation/api-contract.md).
+## Route groups
 
-## Health and setup
+| Area | Routes |
+| --- | --- |
+| Health and shop | `GET /health`, `GET/PATCH /settings`, `POST /sample-data`, `POST /settings/sample-store` |
+| Talk | `POST /interpret`, `POST /confirm`, `POST /cancel`, `POST /stt` |
+| Catalogue | `GET /products`, `GET/POST /items`, `GET/PATCH /items/{id}`, `POST /products`, `PATCH /products/{id}`, `/catalogue/categories`, `/catalogue/products`, product resolve and price history routes |
+| Customers and suppliers | `GET/POST /customers`, `GET/PATCH/DELETE /customers/{id}`, corresponding `/suppliers` routes, supplier product mappings and quote history |
+| Requests | `GET/POST /requests`, `GET /requests/{id}`, `PATCH /requests/{id}/status`, `POST /requests/{id}/called`, `POST /requests/{id}/undo` |
+| Inventory | `GET /inventory`, `GET /inventory/attention`, `GET /inventory/movements`, `POST /inventory/transfers`, `POST /inventory/receive`, compatibility `POST /receive` |
+| Sales | `GET/POST /bills`, `GET /bills/{id}`, `POST /bills/{id}/complete`, `POST /bills/{id}/cancel` |
+| Payments and credit | `GET/POST /payments`, `POST /payments/{id}/allocations`, customer/supplier outstanding and bill history routes, `GET /credit/customers/{id}`, `PUT /credit/customers/{id}/policy` |
+| Purchasing | `GET/POST /purchases`, `GET /purchases/{id}`, `POST /purchases/{id}/post` |
+| Briefing and orders | `GET /briefing`, `GET /insights`, `GET /orders/{supplier_id}/draft` |
+| Sales analytics | `GET /sales-insights?days=7` (posted bill totals, daily sales and best-selling products; `days` 1–365) |
+| Monthly shop report | `GET /monthly-report?year=2026&month=12` (calendar-month sales, requests, receipts and recorded shortages) |
+| Reminders | `GET/POST /reminders`, `PATCH /reminders/{id}`, `POST /reminders/{id}/snooze`, `/complete`, `/cancel`, `GET /reminders/{id}/history` |
+| Audit logs | `GET /logs?q=&event_type=&limit=&offset=` |
+| Imports and exports | `POST /data/imports/{products\|customers\|suppliers}/preview`, `POST /data/imports/{job_id}/commit`, `GET /data/exports/{module}?format=csv\|xlsx` |
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/health` | API health and optional provider-key/model status |
-| POST | `/api/sample-data` | Load fictional sample shop if the database is empty |
-| GET/PATCH | `/api/settings` | Read/update shop details, language and units |
+## Runtime and identifier notes
 
-## Conversation and operations
+- PostgreSQL is the application runtime. Business record identifiers are UUID strings, not prototype integer IDs.
+- The selected shop is configured with `MUNSHI_SHOP_ID` (default UUID `00000000-0000-4000-8000-000000000001`). Authentication/RBAC is not yet enabled.
+- The legacy screen adapters (`/items`, `/receive`, legacy body field aliases) preserve familiar response field names while using UUID identifiers.
+- The SQLite ORM routes are retained for the existing prototype unit tests; they are not the PostgreSQL contract.
+- Error statuses: `422` invalid input, `404` unknown shop-scoped record, `409` state/uniqueness/stock conflict.
 
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/api/interpret` | Interpret text, optional selected item ID and transcript alternatives |
-| POST | `/api/confirm` | Confirm a proposal with an idempotency key |
-| POST | `/api/cancel` | Cancel a pending proposal |
-| POST | `/api/stt` | Optional Whisper transcription endpoint; requires `OPENAI_API_KEY` |
-
-`/api/interpret` request fields:
-
-```json
-{
-  "text": "Godown-la irundhu anju box anchor bolt 10 mm showcase-ku eduthutu vaa",
-  "item_id": null,
-  "alternatives": []
-}
-```
-
-`text` is limited to 500 characters. Each alternative is limited to 500 characters and the list is limited to five.
-
-`/api/confirm` request:
-
-```json
-{
-  "proposal_id": 123,
-  "idempotency_key": "unique-client-generated-key"
-}
-```
-
-## Requests
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/requests` | List requests; optional `status` query parameter |
-| POST | `/api/requests/{request_id}/undo` | Undo a recent waiting request within the permitted window |
-| POST | `/api/requests/{request_id}/called` | Mark a waiting/arrived request called |
-| POST | `/api/requests` | Record a customer request |
-| GET | `/api/requests/{request_id}` | Read request and status history |
-| PATCH | `/api/requests/{request_id}/status` | Apply a supported status transition |
-
-## Catalogue and stock
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/items?q=...` | Search catalogue and return stock balances |
-| POST | `/api/receive` | Receive positive quantity for an item at `showcase` or `godown` |
-| POST | `/api/items` | Create an item with aliases and optional starting stock |
-| GET/PATCH | `/api/items/{item_id}` | Read/update product details |
-| GET | `/api/inventory` | Inventory rows and total stock |
-| GET | `/api/inventory/attention` | Showcase restock and supplier reorder recommendations |
-| GET | `/api/inventory/movements` | Recent stock movement history |
-| POST | `/api/inventory/transfers` | Prepare a confirmation-required location transfer |
-
-`/api/receive` request:
-
-```json
-{
-  "item_id": 12,
-  "qty": 4,
-  "location": "godown"
-}
-```
-
-## Briefing, orders and business directory
-
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/briefing` | Low stock, waiting requests, callbacks and supplier reorder groups |
-| GET | `/api/orders/{supplier_id}/draft` | Prepare supplier-specific WhatsApp draft |
-| GET | `/api/customers` | Customer directory and request history |
-| GET | `/api/suppliers` | Supplier directory and linked catalogue items |
-| POST | `/api/customers`, `/api/suppliers` | Create a customer or supplier |
-| GET/PATCH | `/api/customers/{customer_id}`, `/api/suppliers/{supplier_id}` | Read/update a contact |
-| GET | `/api/insights` | Seven-day operational/request insights |
-| GET | `/api/bills` | Completed bill history |
-| POST | `/api/bills` | Save an idempotent draft with line snapshots |
-| GET | `/api/bills/{bill_id}` | Read a bill and its snapshots |
-| POST | `/api/bills/{bill_id}/complete` | Confirm and atomically deduct showcase stock |
-
-## Billing and dashboard sales
-
-Completed bills are now the source for dashboard sales totals and the seven-day sales series. Insights that count turned-away requests continue to describe request value, not sales. Draft bill creation does not change stock. Completion revalidates showcase quantities, records sale movements, and changes the bill status in one transaction. Repeating completion returns the completed bill without repeating deductions.
-
-## Sample data
-
-The sample loader includes 30 fictional items, 45 aliases, five customers, three suppliers and four requests in waiting/arrived/called statuses. It returns actual table counts. Any existing shop data causes an `already_loaded` response without modifying records.
-
-## Error handling
-
-- `404`: record or supplier not found.
-- `409`: operation conflict, expired/cancelled proposal or invalid status transition.
-- `422`: request validation or invalid business input.
-- `/api/stt` returns `501` with a key-not-set reply when `OPENAI_API_KEY` is absent and `502` when the upstream speech provider fails.
-
-For exact response fields, inspect the route and the functions it calls in `api/app/main.py`, `api/app/actions.py` and `api/app/briefing.py`.
+For board screen mapping, required refreshes and frontend integration notes, see [frontend handoff](../implementation/frontend-handoff.md).

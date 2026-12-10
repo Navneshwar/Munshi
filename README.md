@@ -29,7 +29,7 @@ If the shop is empty, open **Settings → Load sample shop**. The microphone wor
 | Frontend | React, TypeScript, Vite, Tailwind CSS |
 | Web server | Nginx |
 | Backend | Python 3.12, FastAPI |
-| ORM / persistence | SQLAlchemy and SQLite |
+| ORM / persistence | SQLAlchemy, PostgreSQL and Alembic |
 | Default speech input | Browser Web Speech API (`ta-IN`; `en-IN` fallback when Tamil is unsupported) |
 | Language processing | Tamil/Tanglish normalization and rule-based parser |
 | Catalogue matching | RapidFuzz |
@@ -49,6 +49,7 @@ If the shop is empty, open **Settings → Load sample shop**. The microphone wor
 - [Optional AI providers and local model](docs/features/optional-ai.md)
 - [Screen and frontend flow](docs/features/frontend-screens.md)
 - [Database schema](docs/development/database-schema.md)
+- [PostgreSQL migrations and legacy data transfer](docs/development/docker-and-setup.md#database-and-data-volumes)
 - [API reference](docs/development/api-reference.md)
 - [Docker and local setup](docs/development/docker-and-setup.md)
 - [Testing](docs/development/testing.md)
@@ -116,8 +117,10 @@ Create a local `.env` file from `.env.example` and set one of the supported keys
 cp .env.example .env
 ```
 
-- `GROQ_API_KEY` takes precedence over OpenAI.
-- `OPENAI_API_KEY` is used when Groq is not configured.
+- Groq is preferred for optional language parsing; Gemini, OpenAI and a ready local model are fallbacks.
+- Browser speech is the default. Set `ELEVENLABS_API_KEY` for server transcription on browsers without Web Speech.
+- Keep `VOICE_STT_PROVIDER=groq` for development (Groq Whisper via `GROQ_API_KEY`). Set it to `sarvam` only for demo/final testing. ElevenLabs is also selectable with `VOICE_STT_PROVIDER=elevenlabs`.
+- `GEMINI_API_KEY` enables Gemini language parsing. `KRISP_API_KEY` is not used by the current audio capture path.
 - Do not commit `.env`.
 
 ### Local model (no API key)
@@ -194,8 +197,8 @@ npm test
 
 ## Scope and current limitations
 
-- The backend has an optional `/api/stt` Whisper endpoint when `OPENAI_API_KEY` is configured, but the current Talk screen uses browser Web Speech API rather than calling that endpoint.
-- Browser Speech Synthesis is the current spoken-reply implementation. A Google TTS key is exposed in configuration/status, but Google TTS is not wired into the current frontend voice path.
+- Talk uses browser speech when available and a server ASR fallback otherwise. See [the voice pipeline](docs/features/voice-pipeline.md) for provider configuration and limitations.
+- Browser Speech Synthesis provides spoken replies; there is no external TTS integration in the current voice path.
 - An item added by voice starts with no price and zero stock; set the price and stock on the **Stock** screen.
 - Bills are simple (items, quantities, catalogue prices). There is no GST, tax invoice or payment handling.
 - **No login.** Anyone with the link can read and change all data through the app or the `/api` routes. Use only the fictional sample shop; never enter real customer, supplier or stock data. Login and per-shop data separation are the next step before real use.

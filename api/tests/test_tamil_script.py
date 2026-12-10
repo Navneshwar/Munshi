@@ -10,6 +10,12 @@ SUPPLIERS = ["Ravi", "Selvam", "Kumar"]
 
 # text, pending, intent, size, qty, name (customer or supplier), catalogue item the owner meant
 CASES = [
+    ("Mukkal inch CPVC elbow-la rendu piece showcase-lendhu godown-ku move pannunga",
+     False, "move", "3/4 inch", 2, None, "CPVC elbow 3/4 inch"),
+    ("முக்கால் இன்ச் சி பிவிசி எல் போல ரெண்டு பீஸ் ஷோகேஸ்ல இருந்து குடோன்க்கு மூவ் பண்ணுங்க",
+     False, "move", "3/4 inch", 2, None, "CPVC elbow 3/4 inch"),
+    ("முக்கால் இன்ச் சி பி வி சி எல் போ ரெண்டு பேஸ் ஷோகேஸ்ல இருந்து குடோன்க்கு மூவ் பண்ணுங்க ப்ளீஸ்",
+     False, "move", "3/4 inch", 2, None, "CPVC elbow 3/4 inch"),
     ("முருகன் ட்ரக் ஏர் ஃபில்டர் கேட்டாரு இல்லை", False, "refused", None, None, "Murugan", "Truck air filter"),
     ("செந்தில் கிளட்ச் பிளேட் கேட்டாரு இல்ல", False, "refused", None, None, "Senthil", "Clutch plate"),
     ("பாண்டி பிரேக் ஷூ கேட்டாங்க இல்ல", False, "refused", None, None, "Pandi", "Brake shoe"),

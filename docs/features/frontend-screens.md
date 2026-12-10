@@ -2,21 +2,24 @@
 
 ## 1. Application shell
 
-`web/src/App.tsx` provides five bottom navigation destinations:
+`web/src/App.tsx` provides these bottom navigation destinations:
 
-1. Talk (default)
-2. Today
-3. Requests
+1. Home (default)
+2. Talk
+3. Billing
 4. Stock
-5. More (Business screen)
+5. Requests
+6. People
+7. Modules
+8. Settings
 
-Settings is opened from the header and replaces the current screen content.
+Talk opens the conversation overlay. Settings is also available from the header.
 
 ## 2. Talk
 
 Source: `web/src/screens/Talk.tsx`.
 
-- Hold-to-speak microphone control.
+- Tap to start and tap again to stop browser speech recognition; a cancel action discards the recording.
 - Transcript display and transcript editing.
 - Typed fallback.
 - Tanglish reply and English translation.
@@ -25,7 +28,7 @@ Source: `web/src/screens/Talk.tsx`.
 - Confirm / Change / Cancel controls for stock proposals.
 - 10-second Undo for newly saved customer requests.
 
-## 3. Today
+## 3. Home
 
 Source: `web/src/screens/Today.tsx`.
 
@@ -33,8 +36,7 @@ Source: `web/src/screens/Today.tsx`.
 - Low-stock list.
 - Turned-away requests and known/unknown request values.
 - Callback reminders.
-- Supplier-wise reorder groups.
-- WhatsApp draft preview and open action.
+- Sales totals from posted bills, recent activity and current stock/customer-request priorities.
 
 ## 4. Requests
 
@@ -55,21 +57,20 @@ Source: `web/src/screens/Stock.tsx`.
 - Manual stock receipt by item, quantity and location.
 - Displays callbacks returned by the backend after receipt.
 
-## 6. More / Business
+## 6. People and Modules
 
-Source: `web/src/screens/Business.tsx`.
+People source: `web/src/screens/People.tsx`. Modules source: `web/src/screens/Modules.tsx`.
 
-- Sales insights based on request and movement records.
-- Customer directory and request history.
-- Supplier directory and associated stock items.
+- People supports customer and supplier add, edit, deactivate and contact details.
+- Modules provides Catalogue, Purchasing, Payments & credit, and Import & export.
 
-The screen labels include “Sales insights”, but the underlying data is not a sales ledger. It shows turned-away request values and operational counts.
+Home sales totals are based on posted bills. The separate `/insights` API reports demand and stock activity rather than sales revenue.
 
 ## 7. Settings
 
 Source: `web/src/screens/Settings.tsx`.
 
-- Browser speech input capability.
+- Shop name, browser speech input capability and browser speech output capability.
 - Browser speech output capability.
 - OpenAI/Groq/local AI/Google TTS configuration status.
 - Sample-shop loader.

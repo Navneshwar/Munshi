@@ -31,7 +31,7 @@ The browser opens WhatsApp with the draft. The owner reviews and sends it. The a
 
 ## 4. Business insights
 
-`GET /api/insights` returns a seven-day summary by default:
+`GET /api/insights` returns a seven-day demand and stock-activity summary by default:
 
 - Turned-away request count and known value.
 - Called-back request count and known value.
@@ -39,12 +39,12 @@ The browser opens WhatsApp with the draft. The owner reviews and sends it. The a
 - Distinct items with shortage movements.
 - Number of stock-receipt movements.
 
-The UI explicitly states that these values are counted from requests and stock records and that Munshi does not record sales or bills.
+The Home dashboard separately shows actual posted-bill sales totals. Request values in this insights response are demand estimates based on current catalogue prices, not sales revenue.
 
 ## 5. Source mapping
 
-- Calculations and order draft: `api/app/briefing.py`
+- Calculations and order draft: `api/app/postgres_api.py` for PostgreSQL and `api/app/briefing.py` for the SQLite prototype
 - Reply text: `api/app/replies.py`
-- Routes: `api/app/main.py`
-- UI: `web/src/screens/Today.tsx`, `web/src/screens/Business.tsx`
+- Routes: `api/app/main.py` and `api/app/postgres_api.py`
+- UI: `web/src/screens/Dashboard.tsx`
 - Client methods: `web/src/api.ts`

@@ -30,6 +30,7 @@ TAMIL = {
     # move
     "எடுத்துட்டு வா": "eduthutu vaa", "எடுத்துட்டு வாங்க": "eduthutu vaa",
     "கொண்டு வா": "kondu vaa", "கொண்டு வாங்க": "kondu vaa",
+    "மூவ்": "move",
     "இருந்து": "irundhu", "லருந்து": "-la irundhu", "லேருந்து": "-la irundhu",
     # shortage
     "தீர்ந்துடுச்சு": "theernduchu", "தீர்ந்துச்சு": "theernduchu", "தீர்ந்து போச்சு": "theerndhu pochu",
@@ -50,7 +51,8 @@ TAMIL = {
     "முக்கால்": "mukkal", "அரை": "arai", "கால்": "kaal",
     # locations (longest first is handled in tamil_to_latin)
     "கோடவுன்லருந்து": "godown-la irundhu", "கோடவுன்ல": "godown-la", "கோடவுனுக்கு": "godown-ku",
-    "கோடவுன்": "godown", "ஸ்டோர்ல": "store-la", "ஸ்டோர்": "store",
+    "கோடவுன்": "godown", "குடோன்க்கு": "godown-ku", "குடோனுக்கு": "godown-ku",
+    "கோடவுன்க்கு": "godown-ku", "ஸ்டோர்ல": "store-la", "ஸ்டோர்": "store",
     "ஷோகேஸ்லருந்து": "showcase-la irundhu", "ஷோகேஸ்ல": "showcase-la", "ஷோகேஸ்க்கு": "showcase-ku",
     "ஷோகேஸ்": "showcase", "முன்னாடி": "munnadi",
     # units and catalogue loanwords, so the matcher gets Latin item words
@@ -58,10 +60,12 @@ TAMIL = {
     "ட்ரக்": "truck", "டிரக்": "truck", "லாரி": "lorry", "ஏர்": "air", "ஆயில்": "oil",
     "ஃபில்டர்": "filter", "பில்டர்": "filter", "டீசல்": "diesel", "ஃபேன்": "fan", "பேன்": "fan",
     "பெல்ட்": "belt", "ஆங்கர்": "anchor", "போல்ட்": "bolt", "பில்ட்": "bolt",  # Chrome often hears "bolt" as பில்ட்
-    "எல்போ": "elbow",
+    "எல்போ": "elbow", "எல் போல": "elbow", "எல் போ": "elbow",
     "டீ": "tee", "பைப்": "pipe", "வால்வ்": "valve", "டேப்": "tape", "ஸ்க்ரூ": "screw",
     "கிளாம்ப்": "clamp", "பிளேடு": "blade", "பிரேக்": "brake", "கிரீஸ்": "grease",
     "கிளட்ச்": "clutch", "இன்ஜின்": "engine", "சிபிவிசி": "cpvc", "ஜிஐ": "GI",
+    "சி பிவிசி": "cpvc", "சி பி வி சி": "cpvc", "பீஸ்": "piece", "பேஸ்": "piece",
+    "பண்ணுங்க": "pannunga", "ப்ளீஸ்": "please",
 }
 _TAMIL_RE = re.compile("|".join(sorted(map(re.escape, TAMIL), key=len, reverse=True)))
 
@@ -116,6 +120,11 @@ def normalise(text: str) -> str:
             return str(NUMBERS[word])
         return FRACTIONS.get(word, m.group(0))
     return re.sub(r"[A-Za-z]+", repl, text)
+
+
+def normalize_alias(text: str) -> str:
+    """Return the stable case- and whitespace-normalized form stored for catalogue aliases."""
+    return " ".join(normalise(text).casefold().split())
 
 
 def find_size(text: str) -> tuple[str | None, str]:

@@ -9,12 +9,20 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import actions, briefing, management, parser_llm, replies, sample_data
-from .db import Base, engine, get_db
+from .db import engine, get_db
 from .models import Item
+from .modules.catalogue.routes import router as catalogue_router
+from .modules.purchasing.routes import router as purchasing_router
+from .modules.imports_exports.routes import router as data_router
+from .modules.suppliers.routes import router as supplier_catalogue_router
+from .modules.payments.routes import router as payments_router
+from .modules.credit.routes import router as credit_router
+from .modules.reminders.routes import router as reminders_router
+from .modules.audit.routes import router as audit_router
+from .modules.product_intelligence.routes import router as product_intelligence_router
+from .modules.analytics.routes import router as analytics_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")  # shows the "munshi" sentence log
-
-Base.metadata.create_all(engine)
 
 app = FastAPI(title="Munshi API")
 api = APIRouter(prefix="/api")
@@ -101,21 +109,47 @@ class RequestStatusIn(BaseModel):
 class CustomerCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=320)
+    address: str | None = Field(default=None, max_length=500)
+    customer_type: str | None = Field(default=None, max_length=40)
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class CustomerUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=320)
+    address: str | None = Field(default=None, max_length=500)
+    customer_type: str | None = Field(default=None, max_length=40)
+    status: Literal["active", "inactive"] | None = None
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class SupplierCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     whatsapp: str = Field(default="", max_length=40)
+    contact_person: str | None = Field(default=None, max_length=200)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=320)
+    address: str | None = Field(default=None, max_length=500)
+    payment_terms: str | None = Field(default=None, max_length=500)
+    credit_period_days: int | None = Field(default=None, ge=0)
+    credit_limit: float | None = Field(default=None, ge=0)
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class SupplierUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     whatsapp: str | None = Field(default=None, max_length=40)
+    contact_person: str | None = Field(default=None, max_length=200)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=320)
+    address: str | None = Field(default=None, max_length=500)
+    payment_terms: str | None = Field(default=None, max_length=500)
+    credit_period_days: int | None = Field(default=None, ge=0)
+    credit_limit: float | None = Field(default=None, ge=0)
+    status: Literal["active", "inactive"] | None = None
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class SettingsUpdateIn(BaseModel):
@@ -138,7 +172,16 @@ class BillCreateIn(BaseModel):
 
 
 def _keys() -> dict:
+    stt_provider = os.environ.get("VOICE_STT_PROVIDER", "groq").strip().lower()
+    stt_keys = {"groq": "GROQ_API_KEY", "sarvam": "SARVAM_API_KEY",
+                "openai": "OPENAI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}
     return {"openai": bool(os.environ.get("OPENAI_API_KEY")), "groq": bool(os.environ.get("GROQ_API_KEY")),
+            "gemini": bool(os.environ.get("GEMINI_API_KEY")),
+            "elevenlabs": bool(os.environ.get("ELEVENLABS_API_KEY")),
+            "sarvam": bool(os.environ.get("SARVAM_API_KEY")),
+            "krisp": bool(os.environ.get("KRISP_API_KEY")),
+            "voice_stt_provider": stt_provider,
+            "voice_stt_ready": bool(os.environ.get(stt_keys.get(stt_provider, ""))),
             "local_ai": parser_llm.local_model_ready(), "google_tts": bool(os.environ.get("GOOGLE_TTS_API_KEY"))}
 
 
@@ -359,27 +402,79 @@ def load_sample(db: Session = Depends(get_db)):
 
 @api.post("/stt")
 async def stt(request: Request):
-    """Body = raw audio blob (e.g. audio/webm from MediaRecorder). Whisper only; browser STT is the default."""
-    key = os.environ.get("OPENAI_API_KEY")
-    if not key:
-        return JSONResponse({"detail": "key not set", **replies.key_missing()}, status_code=501)
+    """Transcribe a short raw audio clip through the configured server ASR provider."""
     audio = await request.body()
     if not audio or len(audio) > 10_000_000:
         raise HTTPException(422, "audio must be between 1 byte and 10 MB")
-    content_type = request.headers.get("content-type", "audio/webm")
+    content_type = request.headers.get("content-type", "audio/webm").split(";", 1)[0]
+    extension = {"audio/mp4": "mp4", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/ogg": "ogg"}.get(content_type, "webm")
+    file = (f"voice.{extension}", audio, content_type)
+    provider = os.environ.get("VOICE_STT_PROVIDER", "groq").strip().lower()
+    if provider == "sarvam":
+        key = os.environ.get("SARVAM_API_KEY")
+        if not key:
+            return JSONResponse({"detail": "Sarvam transcription is selected, but SARVAM_API_KEY is not configured."}, status_code=501)
+        url = "https://api.sarvam.ai/speech-to-text"
+        headers = {"api-subscription-key": key}
+        data = {"model": "saaras:v4", "mode": "codemix"}
+        field = "transcript"
+    elif provider == "elevenlabs":
+        key = os.environ.get("ELEVENLABS_API_KEY")
+        if not key:
+            return JSONResponse({"detail": "ElevenLabs transcription is not configured. Use browser speech or type instead."}, status_code=501)
+        url = "https://api.elevenlabs.io/v1/speech-to-text"
+        headers = {"xi-api-key": key}
+        data = {"model_id": os.environ.get("ELEVENLABS_STT_MODEL", "scribe_v3"), "tag_audio_events": "false", "timestamps_granularity": "none"}
+        field = "text"
+    elif provider == "groq":
+        key = os.environ.get("GROQ_API_KEY")
+        if not key:
+            return JSONResponse({"detail": "Groq transcription is not configured. Use browser speech or type instead."}, status_code=501)
+        url = "https://api.groq.com/openai/v1/audio/transcriptions"
+        headers = {"Authorization": f"Bearer {key}"}
+        language = request.headers.get("x-voice-language", "ta-IN").split("-", 1)[0].lower()
+        data = {"model": os.environ.get("GROQ_STT_MODEL", "whisper-large-v3-turbo"),
+                "language": language, "response_format": "json", "temperature": "0"}
+        field = "text"
+    elif provider == "openai":
+        key = os.environ.get("OPENAI_API_KEY")
+        if not key:
+            return JSONResponse({"detail": "OpenAI transcription is selected, but OPENAI_API_KEY is not configured."}, status_code=501)
+        url = "https://api.openai.com/v1/audio/transcriptions"
+        headers = {"Authorization": f"Bearer {key}"}
+        data = {"model": "whisper-1"}
+        field = "text"
+    else:
+        raise HTTPException(503, "Unknown VOICE_STT_PROVIDER. Choose groq, elevenlabs, sarvam, or openai.")
     try:
         async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.post(
-                "https://api.openai.com/v1/audio/transcriptions",
-                headers={"Authorization": f"Bearer {key}"},
-                data={"model": "whisper-1"},
-                files={"file": ("audio.webm", audio, content_type)},
-            )
+            r = await client.post(url, headers=headers, data=data, files={"file": file})
             r.raise_for_status()
-            return {"text": r.json().get("text", "")}
+            result = r.json().get(field, "")
+            return {"text": result.strip() if isinstance(result, str) else ""}
     except httpx.HTTPError:
-        # Frontend falls back to browser speech recognition.
-        raise HTTPException(502, "speech-to-text provider failed")
+        logging.warning("speech-to-text provider request failed (%s)", provider)
+        raise HTTPException(502, "Speech transcription failed. Try again or use Type instead.")
 
 
-app.include_router(api)
+if engine.dialect.name == "postgresql":
+    # Production PostgreSQL schema uses shop-scoped UUID records. The SQLite
+    # prototype handlers below remain wired only for the isolated test suite.
+    from .postgres_api import router as postgres_router
+
+    app.include_router(postgres_router, prefix="/api")
+    app.include_router(payments_router, prefix="/api")
+    app.include_router(credit_router, prefix="/api")
+    app.include_router(reminders_router, prefix="/api")
+    app.include_router(audit_router, prefix="/api")
+    app.include_router(product_intelligence_router, prefix="/api")
+    app.include_router(analytics_router, prefix="/api")
+    app.add_api_route("/api/stt", stt, methods=["POST"])
+else:
+    app.include_router(api)
+    app.include_router(catalogue_router, prefix="/api")
+    app.include_router(purchasing_router, prefix="/api")
+    app.include_router(data_router, prefix="/api")
+    app.include_router(supplier_catalogue_router, prefix="/api")
+    app.include_router(payments_router, prefix="/api")
+    app.include_router(credit_router, prefix="/api")

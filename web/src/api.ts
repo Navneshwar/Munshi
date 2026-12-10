@@ -1,37 +1,62 @@
+export type RecordId = string | number
 export type Reply = {
   reply_ta: string
   reply_en: string
   intent?: string
   heard?: string // the guess Munshi used, when Chrome gave several
   proposal?: Proposal
-  candidates?: { item_id: number; label: string }[]
-  saved_request_id?: number
+  candidates?: { item_id: RecordId; label: string }[]
+  saved_request_id?: RecordId
   wa_link?: string
   order_text?: string
   ok?: boolean
   balances?: { showcase: number; godown: number; total: number }
 }
-export type Proposal = { id: number; type: 'move' | 'bill' | 'add_item' | 'add_contact'; item_id?: number; item_label?: string; qty?: number; unit?: string; from?: string; to?: string; bill_id?: number; amount_inr?: number; kind?: 'customer' | 'supplier'; name?: string }
-export type RequestItem = { id: number; customer: string | null; customer_phone: string | null; item_id: number | null; item: string; size: string | null; count: number; value_inr: number | null; status: 'waiting' | 'arrived' | 'called' | 'undone'; created_at: string; arrived_at: string | null; called_at: string | null }
-export type StockItem = { id: number; name: string; size: string | null; label: string; unit: string; brand?: string | null; price_inr: number | null; reorder_level: number; supplier_id?: number | null; supplier: string | null; aliases?: string[]; showcase: number; godown: number; total: number; low: boolean }
-export type Activity = { type: string; description: string; created_at: string; total_inr?: number; qty?: number; bill_id?: number; item_id?: number; from?: string; to?: string }
-export type Briefing = Reply & { low_stock: StockItem[]; turned_away: RequestItem[]; turned_away_value_inr: number; turned_away_unknown_count: number; callbacks: (RequestItem & Reply)[]; reorder: SupplierOrder[]; sales_today_inr?: number; sales_yesterday_inr?: number; sales_change_percent?: number | null; sales_last_7_days?: { date: string; sales_inr: number }[]; recent_bills?: { id: number; total_inr: number; customer: string | null; completed_at: string | null }[]; recent_activity?: Activity[] }
-export type SupplierOrder = { supplier_id: number; supplier: string; whatsapp: string; lines: { item_id: number; label: string; unit: string; qty: number }[] }
+export type Proposal = { id: RecordId; type: 'move' | 'shortage' | 'bill' | 'purchase' | 'add_item' | 'add_contact' | 'payment' | 'credit_policy'; item_id?: RecordId; item_label?: string; qty?: number; unit?: string; from?: string; to?: string; bill_id?: RecordId; purchase_id?: RecordId; customer_id?: RecordId; amount_inr?: number; method?: string; policy_type?: 'weekly' | 'monthly'; kind?: 'customer' | 'supplier'; name?: string }
+export type RequestItem = { id: RecordId; customer: string | null; customer_phone: string | null; item_id: RecordId | null; item: string; size: string | null; count: number | null; value_inr: number | null; status: 'waiting' | 'arrived' | 'called' | 'undone'; created_at: string; arrived_at: string | null; called_at: string | null }
+export type StockItem = { id: RecordId; name: string; size: string | null; label: string; unit: string; brand?: string | null; price_inr: number | null; reorder_level: number; supplier_id?: RecordId | null; supplier: string | null; aliases?: string[]; showcase: number; godown: number; total: number; low: boolean }
+export type Activity = { type: string; description: string; created_at: string; total_inr?: number; qty?: number; bill_id?: RecordId; item_id?: RecordId; from?: string; to?: string }
+export type Briefing = Reply & { low_stock: StockItem[]; turned_away: RequestItem[]; turned_away_value_inr: number; turned_away_unknown_count: number; callbacks: (RequestItem & Reply)[]; reorder: SupplierOrder[]; sales_today_inr?: number; sales_yesterday_inr?: number; sales_change_percent?: number | null; sales_last_7_days?: { date: string; sales_inr: number }[]; recent_bills?: { id: RecordId; total_inr: number; customer: string | null; completed_at: string | null }[]; recent_activity?: Activity[] }
+export type SupplierOrder = { supplier_id: RecordId; supplier: string; whatsapp: string; lines: { item_id: RecordId; label: string; unit: string; qty: number }[] }
 export type OrderDraft = { supplier: string; text: string; lines: SupplierOrder['lines']; wa_link: string | null }
 export type ReceiveResult = {
-  item_id: number
+  item_id: RecordId
   balances: { showcase: number; godown: number; total: number }
   callbacks: (RequestItem & Reply)[]
 }
-export type Health = { ok: boolean; keys: { openai: boolean; groq: boolean; local_ai: boolean; google_tts: boolean } }
-export type CustomerProfile = { id: number; name: string; phone: string | null; requests: RequestItem[] }
+export type Health = { ok: boolean; keys: { openai: boolean; groq: boolean; local_ai: boolean; google_tts: boolean; gemini?: boolean; elevenlabs?: boolean; sarvam?: boolean; krisp?: boolean; voice_stt_provider?: string; voice_stt_ready?: boolean } }
+export type CustomerProfile = { id: RecordId; name: string; phone: string | null; requests: RequestItem[] }
 export type Insights = { days: number; turned_away_count: number; turned_away_value_inr: number; turned_away_unknown_count: number; called_back_count: number; called_back_value_inr: number; most_asked: { item: string; count: number }[]; shortages: number; deliveries: number }
-export type SupplierProfile = { id: number; name: string; whatsapp: string; items: StockItem[] }
-export type BillLine = { id: number; item_id: number; item_name: string; item_size: string | null; label: string; unit: string; qty: number; unit_price_inr: number; amount_inr: number }
-export type Bill = { id: number; status: 'draft' | 'completed'; customer_id: number | null; customer: string | null; total_inr: number; created_at: string; completed_at: string | null; lines: BillLine[] }
-export type ItemInput = { name: string; size?: string | null; unit?: string; brand?: string | null; price_inr?: number | null; reorder_level?: number; supplier_id?: number | null; aliases?: string[]; showcase?: number; godown?: number }
+export type SalesInsights = { period_days: number; total_sales_inr: number; completed_bill_count: number; average_bill_inr: number; sales_by_day: { date: string; sales_inr: number; completed_bill_count: number }[]; best_selling: { product_id: RecordId; product_name: string; units_sold: number; sales_inr: number }[]; sales_by_category: { category_id: RecordId | null; category_name: string; completed_bill_count: number; units_sold: number; sales_inr: number }[] }
+export type MonthlyReport = { period_start: string; period_end_exclusive: string; posted_sales_inr: number; posted_bill_count: number; customer_request_count: number; fulfilled_request_count: number; estimated_request_value_inr: number; request_value_unknown_count: number; receipt_count: number; products_received: number; units_received: number; shortage_count: number; sales_recovered_from_requests_inr: number | null; reorders_in_time_count: number | null; request_value_basis: string }
+export type SupplierProfile = { id: RecordId; name: string; whatsapp: string | null; items: (StockItem & { quoted_price?: number | null })[] }
+export type BillLine = { id: RecordId; item_id: RecordId; item_name: string; item_size: string | null; label: string; unit: string; qty: number; unit_price_inr: number; amount_inr: number }
+export type Bill = { id: RecordId; status: 'draft' | 'completed' | 'cancelled'; customer_id: RecordId | null; customer: string | null; total_inr: number; created_at: string; completed_at: string | null; lines: BillLine[] }
+export type ItemInput = { name: string; size?: string | null; unit?: string; brand?: string | null; price_inr?: number | null; reorder_level?: number; supplier_id?: RecordId | null; aliases?: string[]; showcase?: number; godown?: number }
 export type ContactInput = { name: string; phone?: string | null; whatsapp?: string }
-export type ShopSettings = { shop_name: string; phone: string; address: string; language: string; units: Record<string, string> }
+export type ShopSettings = { shop_name: string; phone: string | null; address: string | null; language: string; units: Record<string, string> }
+export type CatalogueProduct = { id: RecordId; name: string; brand: string | null; manufacturer_name: string | null; variant: string | null; product_code: string | null; category_id: RecordId | null; size_value: number | null; size_unit: string | null; base_unit: string; reorder_level: number; description: string | null; current_selling_price: number | null; status: 'active' | 'inactive' | 'archived' }
+export type Category = { id: RecordId; name: string; parent_id: RecordId | null }
+export type PurchaseLine = { id: RecordId; product_id: RecordId; description_snapshot: string; quantity: number; unit: string; unit_cost: number; discount: number; tax: number; line_total: number; received_quantity: number }
+export type PurchaseBill = { id: RecordId; supplier_id: RecordId; bill_number: string | null; bill_date: string; due_date: string | null; status: 'draft' | 'posted' | 'cancelled'; subtotal: number; discount_total: number; tax_total: number; grand_total: number; lines: PurchaseLine[] }
+export type ImportPreview = { id: RecordId; module: string; contract_version: string; status: 'ready' | 'invalid'; counts: { total: number; valid: number; invalid: number }; rows: { row_number: number; data: Record<string, unknown>; status: 'valid' | 'invalid'; errors: string[] }[] }
+export type ReminderStatus = 'pending' | 'snoozed' | 'completed' | 'cancelled'
+export type Reminder = { id: RecordId; linked_entity_type: string | null; linked_entity_id: RecordId | null; reason: string; due_at: string; status: ReminderStatus; snoozed_until: string | null; completed_at: string | null; created_at: string; is_due: boolean }
+export type ReminderHistory = { id: RecordId; action: string; previous_state: Record<string, unknown> | null; new_state: Record<string, unknown> | null; actor_id: RecordId | null; created_at: string }
+export type AuditEvent = { id: RecordId; event_type: string; entity_type: string; entity_id: RecordId; description: string | null; before_state: Record<string, unknown> | null; after_state: Record<string, unknown> | null; metadata: Record<string, unknown>; correlation_id: RecordId | null; created_at: string }
+export type AuditPage = { items: AuditEvent[]; total: number; limit: number; offset: number }
+export type ProductInformation = CatalogueProduct & {
+  category_name: string | null
+  aliases: { alias: string; language: string | null; source: string }[]
+  locations: { id: RecordId; name: string; quantity: number }[]
+  batches: { id: RecordId; supplier: string | null; supplier_lot_number: string | null; received_at: string; expiry_date: string | null; received_quantity: number; remaining_quantity: number; unit: string; unit_cost_snapshot: number | null; status: string; location: string }[]
+  suppliers: { id: RecordId; name: string; supplier_product_name: string | null; quoted_price: number | null; currency_code: string; moq: number | null; lead_time_days: number | null; last_verified_at: string | null }[]
+  purchase_history: { bill_id: RecordId; bill_number: string | null; bill_date: string; status: string; supplier_id: RecordId; supplier: string; quantity: number; unit: string; unit_cost: number; received_quantity: number }[]
+  price_history: { old_price: number | null; new_price: number; effective_at: string; source: string | null }[]
+  movements: Movement[]
+  sales: { units_sold: number; revenue: number; known_cost_units: number; unknown_cost_units: number; known_cogs: number; known_cost_revenue: number; unknown_cost_revenue: number; period_days: number; velocity_per_day: number; days_of_stock: number | null; classification: 'selling' | 'no_sales_in_stock' | 'no_sales_out_of_stock'; gross_profit_on_known_cost: number }
+  stock_investment: { known_cost_inr: number; unknown_cost_quantity: number }
+}
 
 export function parseApiDate(value: string): Date {
   // The API stores timestamps as naive UTC, so give those values an explicit zone before parsing.
@@ -53,41 +78,124 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 export const getHealth = () => request<Health>('health')
 export const getSettings = () => request<ShopSettings>('settings')
-export const updateSettings = (data: ShopSettings) => request<ShopSettings>('settings', { method: 'PATCH', body: JSON.stringify(data) })
-export const interpret = (text: string, itemId?: number, alternatives?: string[]) =>
-  request<Reply>('interpret', { method: 'POST', body: JSON.stringify({ text, item_id: itemId, ...(alternatives?.length ? { alternatives } : {}) }) })
-export const confirm = (proposalId: number, idempotencyKey: string) => request<Reply>('confirm', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId, idempotency_key: idempotencyKey }) })
-export const cancel = (proposalId: number) => request<Reply>('cancel', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId }) })
-export const undoRequest = (id: number) => request<RequestItem>(`requests/${id}/undo`, { method: 'POST' })
-export const markCalled = (id: number) => request<RequestItem>(`requests/${id}/called`, { method: 'POST' })
+export const updateSettings = (data: Pick<ShopSettings, 'shop_name'>) => request<ShopSettings>('settings', { method: 'PATCH', body: JSON.stringify(data) })
+export const interpret = (text: string, itemId?: RecordId, alternatives?: string[], idempotencyKey?: string) =>
+  request<Reply>('interpret', { method: 'POST', headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    body: JSON.stringify({ text, item_id: itemId, ...(alternatives?.length ? { alternatives } : {}) }) })
+export async function transcribeAudio(audio: Blob): Promise<{ text: string }> {
+  let response: Response
+  try {
+    response = await fetch('/api/stt', { method: 'POST', headers: { 'Content-Type': audio.type || 'audio/webm' }, body: audio })
+  } catch {
+    throw new Error('Could not reach the speech service. Check your connection and try again.')
+  }
+  const data = await response.json().catch(() => ({})) as { text?: string; detail?: string }
+  if (!response.ok) throw new Error(data.detail || `Speech transcription failed (${response.status}).`)
+  return { text: data.text?.trim() ?? '' }
+}
+export const confirm = (proposalId: RecordId, idempotencyKey: string) => request<Reply>('confirm', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId, idempotency_key: idempotencyKey }) })
+export const cancel = (proposalId: RecordId) => request<Reply>('cancel', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId }) })
+export const undoRequest = (id: RecordId) => request<RequestItem>(`requests/${id}/undo`, { method: 'POST' })
+export const markCalled = (id: RecordId) => request<RequestItem>(`requests/${id}/called`, { method: 'POST' })
 export const getRequests = (query = '', status?: string) => request<RequestItem[]>(`requests?q=${encodeURIComponent(query)}${status ? `&status=${encodeURIComponent(status)}` : ''}`)
-export const updateRequestStatus = (id: number, status: 'arrived' | 'called') => request<RequestItem>(`requests/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) })
-export const createRequest = (data: { customer_id?: number | null; item_id?: number | null; item_text?: string; count: number }) => request<RequestItem>('requests', { method: 'POST', body: JSON.stringify(data) })
-export const getRequest = (id: number) => request<RequestItem & { history: { from_status: string | null; to_status: string; created_at: string }[] }>(`requests/${id}`)
+export const updateRequestStatus = (id: RecordId, status: 'arrived' | 'called') => request<RequestItem>(`requests/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) })
+export const createRequest = (data: { customer_id?: RecordId | null; item_id?: RecordId | null; item_text?: string; count?: number | null }) => request<RequestItem>('requests', { method: 'POST', body: JSON.stringify(data) })
+export const getRequest = (id: RecordId) => request<RequestItem & { history: { from_status: string | null; to_status: string; created_at: string }[] }>(`requests/${id}`)
 export const getItems = (query = '') => request<StockItem[]>(`items?q=${encodeURIComponent(query)}`)
 export const getInventory = (query = '') => request<StockItem[]>(`inventory?q=${encodeURIComponent(query)}`)
 export type AttentionItem = StockItem & { showcase_restock: boolean; supplier_reorder: boolean; showcase_restock_qty: number; supplier_reorder_qty: number; recommended_action: 'bring_from_godown' | 'reorder_from_supplier' | 'both' | 'none' }
 export const getInventoryAttention = () => request<AttentionItem[]>('inventory/attention')
-export type Movement = { id: number; item_id: number; item: string; from: string | null; to: string | null; qty: number; reason: string; created_at: string }
-export const getMovements = (itemId?: number) => request<Movement[]>(`inventory/movements${itemId ? `?item_id=${itemId}` : ''}`)
-export const transferStock = (itemId: number, qty: number, from: 'showcase' | 'godown', to: 'showcase' | 'godown') => request<Reply>('inventory/transfers', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, from, to }) })
+export type Movement = { id: RecordId; item_id: RecordId; item: string; from: string | null; to: string | null; qty: number; reason: string; created_at: string }
+export const getMovements = (itemId?: RecordId) => request<Movement[]>(`inventory/movements${itemId ? `?item_id=${itemId}` : ''}`)
+export const transferStock = (itemId: RecordId, qty: number, from: 'showcase' | 'godown', to: 'showcase' | 'godown') => request<Reply>('inventory/transfers', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, from, to }) })
 export const createItem = (data: ItemInput) => request<StockItem>('items', { method: 'POST', body: JSON.stringify(data) })
-export const updateItem = (id: number, data: Partial<ItemInput>) => request<StockItem>(`items/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+export const updateItem = (id: RecordId, data: Partial<ItemInput>) => request<StockItem>(`items/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
 export const getCustomers = (query = '') => request<CustomerProfile[]>(`customers?q=${encodeURIComponent(query)}`)
 export const getInsights = () => request<Insights>('insights')
+export const getSalesInsights = (days = 7) => request<SalesInsights>(`sales-insights?days=${days}`)
+export const getMonthlyReport = (year: number, month: number) => request<MonthlyReport>(`monthly-report?year=${year}&month=${month}`)
 export const getSuppliers = (query = '') => request<SupplierProfile[]>(`suppliers?q=${encodeURIComponent(query)}`)
 export const createCustomer = (data: ContactInput) => request<CustomerProfile>('customers', { method: 'POST', body: JSON.stringify(data) })
-export const updateCustomer = (id: number, data: Partial<ContactInput>) => request<CustomerProfile>(`customers/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
-export const deleteCustomer = (id: number) => request<{ deleted: true; kind: 'customer'; id: number; detached: { requests: number; bills: number } }>(`customers/${id}`, { method: 'DELETE' })
+export const updateCustomer = (id: RecordId, data: Partial<ContactInput>) => request<CustomerProfile>(`customers/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+export const deleteCustomer = (id: RecordId) => request<{ disabled: true; kind: 'customer'; id: RecordId }>(`customers/${id}`, { method: 'DELETE' })
 export const createSupplier = (data: ContactInput) => request<SupplierProfile>('suppliers', { method: 'POST', body: JSON.stringify(data) })
-export const updateSupplier = (id: number, data: Partial<ContactInput>) => request<SupplierProfile>(`suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
-export const deleteSupplier = (id: number) => request<{ deleted: true; kind: 'supplier'; id: number; detached: { items: number } }>(`suppliers/${id}`, { method: 'DELETE' })
+export const updateSupplier = (id: RecordId, data: Partial<ContactInput>) => request<SupplierProfile>(`suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+export const deleteSupplier = (id: RecordId) => request<{ disabled: true; kind: 'supplier'; id: RecordId }>(`suppliers/${id}`, { method: 'DELETE' })
 export const getBills = () => request<Bill[]>('bills')
-export const createBill = (data: { idempotency_key: string; customer_id?: number | null; lines: { item_id: number; qty: number }[] }) => request<Bill>('bills', { method: 'POST', body: JSON.stringify(data) })
-export const getBill = (id: number) => request<Bill>(`bills/${id}`)
-export const completeBill = (id: number) => request<Bill>(`bills/${id}/complete`, { method: 'POST' })
+export const createBill = (data: { idempotency_key: string; customer_id?: RecordId | null; lines: { item_id: RecordId; qty: number }[] }) => request<Bill>('bills', { method: 'POST', body: JSON.stringify(data) })
+export const getBill = (id: RecordId) => request<Bill>(`bills/${id}`)
+export const completeBill = (id: RecordId) => request<Bill>(`bills/${id}/complete`, { method: 'POST' })
+export const cancelBill = (id: RecordId) => request<Bill>(`bills/${id}/cancel`, { method: 'POST' })
 export const getBriefing = () => request<Briefing>('briefing')
-export const getOrderDraft = (supplierId: number) => request<OrderDraft>(`orders/${supplierId}/draft`)
+export const getOrderDraft = (supplierId: RecordId) => request<OrderDraft>(`orders/${supplierId}/draft`)
 export const loadSampleData = () => request<{ status: 'loaded' | 'already_loaded' | 'failed'; loaded: boolean; counts?: { items: number; aliases: number; customers: number; suppliers: number; requests: number } }>('sample-data', { method: 'POST' })
-export const receiveStock = (itemId: number, qty: number, location: 'showcase' | 'godown') =>
-  request<ReceiveResult>('receive', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, location }) })
+export const receiveStock = (itemId: RecordId, qty: number, location: 'showcase' | 'godown', idempotencyKey: string) =>
+  request<ReceiveResult>('receive', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, location, idempotency_key: idempotencyKey }) })
+export const getCatalogue = (query = '', status = 'active') => request<CatalogueProduct[]>(`catalogue/products?q=${encodeURIComponent(query)}&status=${status}`)
+export const getCategories = () => request<Category[]>('catalogue/categories')
+export const createCategory = (name: string) => request<Category>('catalogue/categories', { method: 'POST', body: JSON.stringify({ name }) })
+export const createCatalogueProduct = (data: Partial<CatalogueProduct> & { name: string; base_unit: string; aliases?: string[] }) => request<CatalogueProduct>('catalogue/products', { method: 'POST', body: JSON.stringify(data) })
+export const updateCatalogueProduct = (id: RecordId, data: Partial<CatalogueProduct>) => request<CatalogueProduct>(`catalogue/products/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+export const getPriceHistory = (id: RecordId) => request<{ old_price: number | null; new_price: number; effective_at: string; source: string }[]>(`catalogue/products/${id}/price-history`)
+export const changeSellingPrice = (id: RecordId, price: number) => request<CatalogueProduct>(`catalogue/products/${id}/price`, { method: 'POST', body: JSON.stringify({ price }) })
+export const getPurchases = () => request<PurchaseBill[]>('purchases')
+export const getPurchase = (id: RecordId) => request<PurchaseBill>(`purchases/${id}`)
+export const createPurchase = (data: { supplier_id: RecordId; bill_number?: string; bill_date: string; due_date?: string | null; payment_terms_snapshot?: string | null; lines: { product_id: RecordId; quantity: number; unit: string; unit_cost: number; discount?: number; tax?: number }[] }) => request<PurchaseBill>('purchases', { method: 'POST', body: JSON.stringify(data) })
+export const postPurchase = (id: RecordId) => request<PurchaseBill>(`purchases/${id}/post`, { method: 'POST' })
+export type Payment = { id: RecordId; counterparty_type: 'customer' | 'supplier'; customer_id: RecordId | null; supplier_id: RecordId | null; direction: 'in' | 'out'; amount: number; method: string; paid_at: string; reference: string | null; status: 'posted' | 'reversed'; allocated_amount: number; unallocated_amount: number }
+export type CreditOutstanding = { customer_id: RecordId; customer_name: string; invoiced: number; paid: number; outstanding: number; policy: { id: RecordId; policy_type: 'none' | 'weekly' | 'monthly'; limit_amount: number; period_timezone: string; effective_from: string; effective_to: string | null; status: string } | null; bills: { bill_id: RecordId; bill_number: string; bill_date: string; total: number; paid: number; outstanding: number }[] }
+export type SupplierOutstanding = { supplier_id: RecordId; supplier_name: string; invoiced: number; paid: number; outstanding: number; bills: { bill_id: RecordId; bill_number: string; bill_date: string; total: number; paid: number; outstanding: number }[] }
+export const getPayments = (counterpartyType?: 'customer' | 'supplier', counterpartyId?: RecordId) => {
+  const params = new URLSearchParams()
+  if (counterpartyType) params.set('counterparty_type', counterpartyType)
+  if (counterpartyId) params.set('counterparty_id', String(counterpartyId))
+  return request<Payment[]>(`payments${params.size ? `?${params}` : ''}`)
+}
+export const recordPayment = (data: { counterparty_type: 'customer' | 'supplier'; customer_id?: RecordId; supplier_id?: RecordId; direction: 'in' | 'out'; amount: number; method: string; paid_at: string; reference?: string }, idempotencyKey: string) =>
+  request<Payment>('payments', { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ ...data, owner_approved: true }) })
+export const allocatePayment = (paymentId: RecordId, allocations: { bill_id: RecordId; amount: number }[], idempotencyKey: string) =>
+  request<{ payment_id: RecordId; unallocated_amount: number; replayed: boolean }>(`payments/${paymentId}/allocations`, { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ allocations, owner_approved: true }) })
+export const getCustomerOutstanding = (id: RecordId) => request<CreditOutstanding>(`payments/customers/${id}/outstanding`)
+export const getSupplierOutstanding = (id: RecordId) => request<SupplierOutstanding>(`payments/suppliers/${id}/outstanding`)
+export const getBillPayments = (id: RecordId) => request<Payment[]>(`payments/bills/${id}`)
+export type CreditPolicy = NonNullable<CreditOutstanding['policy']>
+export const getCustomerCredit = (id: RecordId) => request<CreditOutstanding>(`credit/customers/${id}`)
+export const setCustomerCreditPolicy = (id: RecordId, data: { policy_type: CreditPolicy['policy_type']; limit_amount: number; period_timezone: string }, idempotencyKey: string) =>
+  request<CreditPolicy>(`credit/customers/${id}/policy`, { method: 'PUT', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify({ ...data, owner_approved: true }) })
+export const getReminders = (status: 'active' | 'due' | 'upcoming' | 'completed' | 'cancelled' | 'all' = 'active') =>
+  request<Reminder[]>(`reminders?status=${status}`)
+export const createReminder = (data: { reason: string; due_at: string; linked_entity_type?: string | null; linked_entity_id?: RecordId | null }) =>
+  request<Reminder>('reminders', { method: 'POST', body: JSON.stringify(data) })
+export const updateReminder = (id: RecordId, data: { reason?: string; due_at?: string }) =>
+  request<Reminder>(`reminders/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
+export const snoozeReminder = (id: RecordId, snoozed_until: string) =>
+  request<Reminder>(`reminders/${id}/snooze`, { method: 'POST', body: JSON.stringify({ snoozed_until }) })
+export const completeReminder = (id: RecordId) => request<Reminder>(`reminders/${id}/complete`, { method: 'POST' })
+export const cancelReminder = (id: RecordId) => request<Reminder>(`reminders/${id}/cancel`, { method: 'POST' })
+export const getReminderHistory = (id: RecordId) => request<ReminderHistory[]>(`reminders/${id}/history`)
+export const getAuditEvents = (query = '', eventType = '', limit = 50, offset = 0) => {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+  if (query.trim()) params.set('q', query.trim())
+  if (eventType.trim()) params.set('event_type', eventType.trim())
+  return request<AuditPage>(`logs?${params}`)
+}
+export const getProductInformation = (id: RecordId, days = 30) =>
+  request<ProductInformation>(`products/${id}/intelligence?days=${days}`)
+export async function previewImport(module: 'products' | 'customers' | 'suppliers', file: File): Promise<ImportPreview> {
+  let response: Response
+  try { response = await fetch(`/api/data/imports/${module}/preview?file_name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }) }
+  catch { throw new Error('Could not reach Munshi. Check your connection and try again.') }
+  const data = await response.json().catch(() => ({})) as { detail?: string }
+  if (!response.ok) throw new Error(data.detail || `Import preview failed (${response.status}).`)
+  return data as ImportPreview
+}
+export const commitImport = (id: RecordId) => request<{ id: RecordId; status: 'committed'; counts: Record<string, number> }>(`data/imports/${id}/commit`, { method: 'POST' })
+export async function downloadExport(module: 'products' | 'customers' | 'suppliers', format: 'csv' | 'xlsx') {
+  let response: Response
+  try { response = await fetch(`/api/data/exports/${module}?format=${format}`) }
+  catch { throw new Error('Could not reach Munshi. Check your connection and try again.') }
+  if (!response.ok) { const data = await response.json().catch(() => ({})) as { detail?: string }; throw new Error(data.detail || `Export failed (${response.status}).`) }
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${module}.${format}`; anchor.click(); URL.revokeObjectURL(url)
+}

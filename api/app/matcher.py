@@ -26,7 +26,7 @@ def _score(query: str, candidate: str) -> float:
 
 
 def _candidates(db: Session, size: str | None) -> list[Item]:
-    items = db.scalars(select(Item).options(selectinload(Item.aliases))).all()
+    items = db.scalars(select(Item).where(Item.status == "active").options(selectinload(Item.aliases))).all()
     if size:
         # Never swap a spoken size for another one: only items of that exact size compete.
         items = [i for i in items if _size_key(i.size) == _size_key(size)]
@@ -34,8 +34,13 @@ def _candidates(db: Session, size: str | None) -> list[Item]:
 
 
 def _scored(items: list[Item], query: str) -> list[tuple[float, Item]]:
+    # A single short word should not auto-resolve against a longer learned alias phrase
+    # (for example, "seal" must not resolve to the alias "seal putty"). Product names
+    # still provide the short-word candidates needed for clarification, such as "belt".
+    short_single_word = len(query.split()) == 1 and len(query.strip()) <= 4
     return sorted(
-        ((max(_score(query, c) for c in [i.name.lower(), *[a.alias for a in i.aliases]]), i) for i in items),
+        ((max(_score(query, c) for c in [i.name.lower(), *([] if short_single_word else [a.alias for a in i.aliases])]), i)
+         for i in items),
         key=lambda pair: pair[0],
         reverse=True,
     )

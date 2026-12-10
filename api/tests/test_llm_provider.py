@@ -1,4 +1,4 @@
-"""The optional LLM parser: Groq (free tier) or OpenAI, chosen by which key is set. No real calls."""
+"""Optional language providers are mocked; tests never send real requests."""
 import json
 
 from app import parser_llm
@@ -8,11 +8,14 @@ ANSWER = {"intent": "ask_stock", "item": "anchor bolt", "size": "10 mm", "qty": 
 
 
 class FakeResponse:
+    def __init__(self, answer=ANSWER):
+        self.answer = answer
+
     def raise_for_status(self):
         pass
 
     def json(self):
-        return {"choices": [{"message": {"content": json.dumps(ANSWER)}}]}
+        return {"choices": [{"message": {"content": json.dumps(self.answer)}}]}
 
 
 def capture(monkeypatch):
@@ -42,11 +45,55 @@ def test_groq_wins_when_both_keys_are_set(monkeypatch):
     assert sent["url"].startswith("https://api.groq.com/") and sent["model"] == "some-groq-model"
 
 
+def test_default_groq_model_parses_natural_stock_question(monkeypatch):
+    sent = {}
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-test-not-real")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+
+    def fake_post(url, headers, json, timeout):
+        sent.update(url=url, model=json["model"])
+        assert "current availability of PVC Pipe" in json["messages"][1]["content"]
+        return FakeResponse({**ANSWER, "item": "PVC Pipe"})
+
+    monkeypatch.setattr(parser_llm.httpx, "post", fake_post)
+    parsed = parser_llm.parse("Tell me the current availability of PVC Pipe.", False, [], [])
+
+    assert parsed["intent"] == "ask_stock" and parsed["item"] == "PVC Pipe"
+    assert sent["model"] == "openai/gpt-oss-120b"
+
+
 def test_openai_key_alone_still_works(monkeypatch):
     sent = capture(monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
     parser_llm.parse("bolt nilamai sollu", False, [], [])
     assert sent["url"].startswith("https://api.openai.com/")
+
+
+def test_gemini_key_uses_google_openai_compatible_chat(monkeypatch):
+    sent = capture(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-not-real")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-test-model")
+    parser_llm.parse("bolt nilamai sollu", False, [], [])
+    assert sent == {"url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                    "key": "Bearer gemini-test-not-real", "model": "gemini-test-model"}
+
+
+def test_groq_failure_falls_back_to_gemini(monkeypatch):
+    calls = []
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-test-not-real")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-not-real")
+
+    def fake_post(url, headers, json, timeout):
+        calls.append(url)
+        if "groq.com" in url:
+            raise RuntimeError("offline")
+        return FakeResponse()
+
+    monkeypatch.setattr(parser_llm.httpx, "post", fake_post)
+    assert parser_llm.parse("bolt nilamai sollu", False, [], [])["intent"] == "ask_stock"
+    assert calls == ["https://api.groq.com/openai/v1/chat/completions",
+                     "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"]
 
 
 def test_no_key_means_no_call(monkeypatch):

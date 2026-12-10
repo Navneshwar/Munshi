@@ -3,8 +3,9 @@ import tempfile
 
 # Must be set before app.db is imported.
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
-os.environ.pop("OPENAI_API_KEY", None)
-os.environ.pop("GROQ_API_KEY", None)
+for key in ("OPENAI_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "ELEVENLABS_API_KEY",
+            "SARVAM_API_KEY", "KRISP_API_KEY", "GOOGLE_TTS_API_KEY"):
+    os.environ.pop(key, None)
 os.environ.pop("OLLAMA_URL", None)
 os.environ.pop("GOOGLE_TTS_API_KEY", None)
 

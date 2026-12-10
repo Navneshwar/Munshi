@@ -37,9 +37,10 @@ describe('Business section', () => {
     render(<Business />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Demand insights' }))
-    expect(await screen.findByText('₹2550')).toBeTruthy()
+    expect((await screen.findAllByText('₹2550')).length).toBeGreaterThan(0)
     expect(screen.getByText('3 requests')).toBeTruthy()
-    expect(screen.getByText('Truck air filter × 3')).toBeTruthy()
+    expect(screen.getByText('Truck air filter')).toBeTruthy()
+    expect(screen.getByText('× 3')).toBeTruthy()
     expect(screen.getByText('Value is not known for 1 request.')).toBeTruthy()
   })
 

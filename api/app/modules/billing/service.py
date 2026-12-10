@@ -60,17 +60,24 @@ def _view(db: Session, shop, bill_id: uuid.UUID) -> dict:
         {"shop": shop, "id": bill_id}).mappings().all()
     return {"id": bill["id"], "bill_number": bill["bill_number"], "customer_id": bill["customer_id"],
             "bill_status": bill["bill_status"], "payment_status": bill["payment_status"],
+            "bill_type": bill["bill_type"],
             "subtotal": bill["subtotal"], "discount_total": bill["discount_total"],
             "tax_total": bill["tax_total"], "grand_total": bill["grand_total"],
             "lines": [dict(line) for line in lines]}
 
 
 def create_bill_draft(db: Session, *, customer_id: uuid.UUID | None, lines: list[dict], idempotency_key: str,
-                      transactional: bool = True) -> dict:
+                      transactional: bool = True, bill_type: str | None = None) -> dict:
     if not lines:
         raise ValueError("at least one bill line is required")
+    # Default keeps old behaviour: a named customer's bill is credit, a walk-in bill is cash.
+    bill_type = bill_type or ("credit" if customer_id else "cash")
+    if bill_type not in ("cash", "credit"):
+        raise ValueError("bill type must be cash or credit")
+    if bill_type == "credit" and not customer_id:
+        raise ValueError("a credit bill needs a customer")
     shop = _shop_id(db)
-    request = {"customer_id": customer_id, "lines": lines}
+    request = {"customer_id": customer_id, "lines": lines, "bill_type": bill_type}
     with (db.begin() if transactional else nullcontext()):
         replay = _claim(db, shop, idempotency_key, "billing.create_draft", request)
         if replay:
@@ -108,9 +115,9 @@ def create_bill_draft(db: Session, *, customer_id: uuid.UUID | None, lines: list
             prepared.append((line, product, qty, discount, tax, total))
         bill_number = f"M-{bill_id.hex[:12].upper()}"
         db.execute(text("""INSERT INTO sales_bills(id,shop_id,customer_id,bill_number,subtotal,discount_total,
-            tax_total,grand_total,payment_status,bill_status) VALUES (:id,:shop,:customer,:number,:subtotal,
-            :discount,:tax,:total,'unpaid','draft')"""),
-            {"id": bill_id, "shop": shop, "customer": customer_id, "number": bill_number,
+            tax_total,grand_total,payment_status,bill_status,bill_type) VALUES (:id,:shop,:customer,:number,:subtotal,
+            :discount,:tax,:total,'unpaid','draft',:bill_type)"""),
+            {"id": bill_id, "shop": shop, "customer": customer_id, "number": bill_number, "bill_type": bill_type,
              "subtotal": subtotal, "discount": discounts, "tax": taxes, "total": subtotal-discounts+taxes})
         for line, product, qty, discount, tax, total in prepared:
             db.execute(text("""INSERT INTO sales_bill_lines(id,shop_id,sales_bill_id,product_id,
@@ -180,11 +187,24 @@ def complete_bill(db: Session, bill_id: uuid.UUID, idempotency_key: str, *, tran
             db.execute(text("""UPDATE inventory_balances SET quantity=quantity-:qty,updated_at=now()
                 WHERE shop_id=:shop AND product_id=:product AND location_id=:location"""),
                 {"qty": line["quantity"], "shop": shop, "product": line["product_id"], "location": showcase})
-        db.execute(text("UPDATE sales_bills SET bill_status='posted' WHERE shop_id=:shop AND id=:id"),
-                    {"shop": shop, "id": bill_id})
+        cash = bill["bill_type"] == "cash"
+        db.execute(text("""UPDATE sales_bills SET bill_status='posted',payment_status=:paid
+            WHERE shop_id=:shop AND id=:id"""), {"shop": shop, "id": bill_id, "paid": "paid" if cash else "unpaid"})
+        if cash and bill["customer_id"] and Decimal(bill["grand_total"]) > 0:
+            # Outstanding is bills minus allocations, so a named customer's cash bill needs a matching receipt.
+            payment_id = uuid.uuid4()
+            db.execute(text("""INSERT INTO payments(id,shop_id,counterparty_type,customer_id,direction,amount,method,
+                paid_at,reference) VALUES (:id,:shop,'customer',:customer,'in',:amount,'cash',now(),:ref)"""),
+                {"id": payment_id, "shop": shop, "customer": bill["customer_id"],
+                 "amount": bill["grand_total"], "ref": bill["bill_number"]})
+            db.execute(text("""INSERT INTO payment_allocations(id,shop_id,payment_id,sales_bill_id,allocated_amount)
+                VALUES (:id,:shop,:payment,:bill,:amount)"""),
+                {"id": uuid.uuid4(), "shop": shop, "payment": payment_id, "bill": bill_id,
+                 "amount": bill["grand_total"]})
         db.execute(text("""INSERT INTO audit_events(id,shop_id,event_type,entity_type,entity_id,description)
-            VALUES (:id,:shop,'bill.completed','sales_bill',:entity,'Bill posted; payment remains unpaid')"""),
-            {"id": uuid.uuid4(), "shop": shop, "entity": bill_id})
+            VALUES (:id,:shop,'bill.completed','sales_bill',:entity,:description)"""),
+            {"id": uuid.uuid4(), "shop": shop, "entity": bill_id,
+             "description": "Cash bill posted and paid" if cash else "Credit bill posted; payment remains unpaid"})
         _finish_key(db, shop, idempotency_key, bill_id)
     return _view(db, shop, bill_id)
 

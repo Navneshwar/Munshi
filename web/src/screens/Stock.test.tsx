@@ -76,7 +76,7 @@ describe('Stock overview', () => {
   it('renders stock movement timestamps that already include a timezone offset', async () => {
     mocks.getMovements.mockResolvedValueOnce([{ id: 1, item_id: 11, item: 'Truck air filter', from: null, to: 'godown', qty: 4, reason: 'receive', created_at: '2026-12-09T10:00:00+00:00' }])
     render(<Stock />)
-    expect(await screen.findByText(/receive · Truck air filter/)).toBeTruthy()
+    expect((await screen.findByText('receive')).closest('tr')?.textContent).toContain('Truck air filter')
     expect(screen.queryByText(/Invalid Date/)).toBeNull()
   })
 

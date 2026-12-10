@@ -442,3 +442,35 @@ def test_frontend_read_routes_are_wired_to_postgresql_api(shop_db):
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous)
+
+
+def test_cash_bill_is_paid_and_credit_bill_adds_to_outstanding(shop_db):
+    db, product_id, customer_id, showcase, _ = shop_db
+    _receive(db, product_id, showcase, "10", "type-stock")
+    cash = billing.create_bill_draft(db, customer_id=customer_id, bill_type="cash",
+        lines=[{"product_id": product_id, "quantity": Decimal("2")}], idempotency_key="cash-draft")
+    db.commit()
+    credit_bill = billing.create_bill_draft(db, customer_id=customer_id, bill_type="credit",
+        lines=[{"product_id": product_id, "quantity": Decimal("4")}], idempotency_key="credit-draft")
+    db.commit()
+    posted_cash = _complete(db, cash["id"], "cash-post")
+    replay = _complete(db, cash["id"], "cash-post")
+    posted_credit = _complete(db, credit_bill["id"], "credit-post")
+    assert (posted_cash["bill_type"], posted_cash["payment_status"]) == ("cash", "paid")
+    assert replay["payment_status"] == "paid"
+    assert (posted_credit["bill_type"], posted_credit["payment_status"]) == ("credit", "unpaid")
+    # Only the credit bill (4 x 1.25) is owed; the replayed cash completion added no second receipt.
+    assert payments.customer_outstanding(db, customer_id)["outstanding"] == Decimal("5.00")
+    assert len(payments.list_payments(db, counterparty_type="customer", counterparty_id=customer_id)) == 1
+
+
+def test_walk_in_bill_defaults_to_cash_and_credit_needs_customer(shop_db):
+    db, product_id, _, showcase, _ = shop_db
+    _receive(db, product_id, showcase, "3", "walkin-stock")
+    walk_in = _bill(db, product_id, None, "1", "walkin-draft")
+    assert walk_in["bill_type"] == "cash"
+    assert _complete(db, walk_in["id"], "walkin-post")["payment_status"] == "paid"
+    with pytest.raises(ValueError):
+        billing.create_bill_draft(db, customer_id=None, bill_type="credit",
+            lines=[{"product_id": product_id, "quantity": Decimal("1")}], idempotency_key="bad-credit")
+    db.rollback()

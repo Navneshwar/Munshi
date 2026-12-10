@@ -31,7 +31,7 @@ export type SalesInsights = { period_days: number; total_sales_inr: number; comp
 export type MonthlyReport = { period_start: string; period_end_exclusive: string; posted_sales_inr: number; posted_bill_count: number; customer_request_count: number; fulfilled_request_count: number; estimated_request_value_inr: number; request_value_unknown_count: number; receipt_count: number; products_received: number; units_received: number; shortage_count: number; sales_recovered_from_requests_inr: number | null; reorders_in_time_count: number | null; request_value_basis: string }
 export type SupplierProfile = { id: RecordId; name: string; whatsapp: string | null; items: (StockItem & { quoted_price?: number | null })[] }
 export type BillLine = { id: RecordId; item_id: RecordId; item_name: string; item_size: string | null; label: string; unit: string; qty: number; unit_price_inr: number; amount_inr: number }
-export type Bill = { id: RecordId; status: 'draft' | 'completed' | 'cancelled'; customer_id: RecordId | null; customer: string | null; total_inr: number; created_at: string; completed_at: string | null; lines: BillLine[] }
+export type Bill = { id: RecordId; status: 'draft' | 'completed' | 'cancelled'; customer_id: RecordId | null; customer: string | null; total_inr: number; created_at: string; completed_at: string | null; bill_type?: 'cash' | 'credit'; payment_status?: string; lines: BillLine[] }
 export type ItemInput = { name: string; size?: string | null; unit?: string; brand?: string | null; price_inr?: number | null; reorder_level?: number; supplier_id?: RecordId | null; aliases?: string[]; showcase?: number; godown?: number }
 export type ContactInput = { name: string; phone?: string | null; whatsapp?: string }
 export type ShopSettings = { shop_name: string; phone: string | null; address: string | null; language: string; units: Record<string, string> }
@@ -54,6 +54,7 @@ export type ProductInformation = CatalogueProduct & {
   purchase_history: { bill_id: RecordId; bill_number: string | null; bill_date: string; status: string; supplier_id: RecordId; supplier: string; quantity: number; unit: string; unit_cost: number; received_quantity: number }[]
   price_history: { old_price: number | null; new_price: number; effective_at: string; source: string | null }[]
   movements: Movement[]
+  sales_by_day: { date: string; units: number; revenue_inr: number }[]
   sales: { units_sold: number; revenue: number; known_cost_units: number; unknown_cost_units: number; known_cogs: number; known_cost_revenue: number; unknown_cost_revenue: number; period_days: number; velocity_per_day: number; days_of_stock: number | null; classification: 'selling' | 'no_sales_in_stock' | 'no_sales_out_of_stock'; gross_profit_on_known_cost: number }
   stock_investment: { known_cost_inr: number; unknown_cost_quantity: number }
 }
@@ -122,7 +123,7 @@ export const createSupplier = (data: ContactInput) => request<SupplierProfile>('
 export const updateSupplier = (id: RecordId, data: Partial<ContactInput>) => request<SupplierProfile>(`suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(data) })
 export const deleteSupplier = (id: RecordId) => request<{ disabled: true; kind: 'supplier'; id: RecordId }>(`suppliers/${id}`, { method: 'DELETE' })
 export const getBills = () => request<Bill[]>('bills')
-export const createBill = (data: { idempotency_key: string; customer_id?: RecordId | null; lines: { item_id: RecordId; qty: number }[] }) => request<Bill>('bills', { method: 'POST', body: JSON.stringify(data) })
+export const createBill = (data: { idempotency_key: string; customer_id?: RecordId | null; bill_type?: 'cash' | 'credit'; lines: { item_id: RecordId; qty: number }[] }) => request<Bill>('bills', { method: 'POST', body: JSON.stringify(data) })
 export const getBill = (id: RecordId) => request<Bill>(`bills/${id}`)
 export const completeBill = (id: RecordId) => request<Bill>(`bills/${id}/complete`, { method: 'POST' })
 export const cancelBill = (id: RecordId) => request<Bill>(`bills/${id}/cancel`, { method: 'POST' })

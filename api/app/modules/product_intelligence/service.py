@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -81,6 +82,23 @@ def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
         WHERE m.shop_id=:shop AND m.product_id=:product ORDER BY m.created_at DESC,m.id DESC LIMIT 50"""),
         {"shop": shop, "product": product_id}).mappings().all()
 
+    daily = db.execute(text("""SELECT (b.bill_date AT TIME ZONE s.timezone)::date AS day,
+            sum(l.quantity) AS units,sum(l.line_total) AS revenue
+        FROM sales_bill_lines l JOIN sales_bills b ON b.shop_id=l.shop_id AND b.id=l.sales_bill_id
+        JOIN shops s ON s.id=b.shop_id
+        WHERE l.shop_id=:shop AND l.product_id=:product AND b.bill_status='posted'
+          AND b.bill_date >= now() - (:days * interval '1 day') GROUP BY 1"""),
+        {"shop": shop, "product": product_id, "days": days}).mappings().all()
+    by_day = {row["day"]: row for row in daily}
+    today = db.execute(text("SELECT (now() AT TIME ZONE timezone)::date FROM shops WHERE id=:shop"),
+                       {"shop": shop}).scalar_one()
+    sales_by_day = []
+    for offset in range(days - 1, -1, -1):
+        day = today - timedelta(days=offset)
+        row = by_day.get(day)
+        sales_by_day.append({"date": day.isoformat(), "units": row["units"] if row else Decimal(0),
+                             "revenue_inr": row["revenue"] if row else Decimal(0)})
+
     stock = sum((Decimal(row["quantity"]) for row in locations), Decimal(0))
     velocity = Decimal(sales["units_sold"]) / Decimal(days)
     result = dict(product)
@@ -88,7 +106,7 @@ def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
         aliases=[dict(row) for row in aliases], price_history=[dict(row) for row in prices],
         locations=[dict(row) for row in locations], batches=[dict(row) for row in batches],
         suppliers=[dict(row) for row in suppliers], purchase_history=[dict(row) for row in purchases],
-        movements=[dict(row) for row in movement_rows],
+        movements=[dict(row) for row in movement_rows], sales_by_day=sales_by_day,
         sales={**dict(sales), "period_days": days, "velocity_per_day": velocity,
                "days_of_stock": stock/velocity if velocity else None,
                "classification": ("selling" if sales["units_sold"] else

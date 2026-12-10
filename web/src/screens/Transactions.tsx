@@ -49,7 +49,7 @@ function buildRows(bills: Bill[], purchases: PurchaseBill[], payments: Payment[]
   const customerNames = new Map(customers.map(customer => [String(customer.id), customer.name]))
   const supplierNames = new Map(suppliers.map(supplier => [String(supplier.id), supplier.name]))
   const sales: Row[] = bills.map(bill => ({
-    id: `sale-${bill.id}`, group: 'sales', date: bill.completed_at ?? bill.created_at, type: 'Sale', reference: `Bill ${bill.id}`,
+    id: `sale-${bill.id}`, group: 'sales', date: bill.completed_at ?? bill.created_at, type: 'Sale', reference: bill.bill_number || `Bill ${bill.id}`,
     party: bill.customer || 'Walk-in customer', amount: bill.total_inr, status: titleCase(bill.status), detail: `${bill.lines.length} ${bill.lines.length === 1 ? 'line' : 'lines'}`,
   }))
   const purchasesRows: Row[] = purchases.map(purchase => ({

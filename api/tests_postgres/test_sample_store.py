@@ -109,3 +109,12 @@ def test_exports_cover_every_screen(empty_shop, module):
     for fmt in ("csv", "xlsx"):
         response = export_data(module, fmt, db)
         assert response.status_code == 200 and len(response.body) > 200
+
+
+def test_purchase_list_includes_lines_for_transactions_screen(empty_shop):
+    from app.postgres_api import list_purchase_bills
+    db, shop = empty_shop
+    load_sample_store(db)
+    bills = list_purchase_bills(100, db)
+    assert bills and all(isinstance(bill["lines"], list) for bill in bills)
+    assert all(bill["lines"] for bill in bills if bill["status"] == "posted")

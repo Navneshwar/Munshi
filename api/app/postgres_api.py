@@ -1638,7 +1638,10 @@ def cancel_sales_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
 
 @router.get("/purchases")
 def list_purchase_bills(limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
-    return _all(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop ORDER BY bill_date DESC,id DESC LIMIT :limit",
+    # Lines are included so the list matches the PurchaseBill shape the screens use.
+    return _all(db, """SELECT b.*,COALESCE((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM purchase_bill_lines l
+            WHERE l.shop_id=b.shop_id AND l.purchase_bill_id=b.id),'[]'::jsonb) AS lines
+        FROM purchase_bills b WHERE b.shop_id=:shop ORDER BY b.bill_date DESC,b.id DESC LIMIT :limit""",
                 shop=_shop(db), limit=limit)
 
 

@@ -38,9 +38,9 @@ const pages: Page[] = ['Home', 'Catalogue', 'Product information', 'Suppliers', 
 const tabs: Destination[] = ['Home', 'Talk', 'Billing', 'Stock', 'Requests']
 const moduleAreas: Partial<Record<Page, ModuleArea>> = { Catalogue: 'catalogue', 'Product information': 'product-info', Purchases: 'purchases', 'Payments & credit': 'payments', 'Import & export': 'data', Reminders: 'reminders', 'Audit logs': 'logs' }
 const navGroups: { label: string; destinations: Destination[] }[] = [
-  { label: 'Workspace', destinations: ['Home', 'Talk'] },
+  { label: 'Workspace', destinations: ['Home', 'Talk', 'Stock'] },
   { label: 'Records', destinations: ['Catalogue', 'Product information', 'Suppliers', 'Customers'] },
-  { label: 'Operations', destinations: ['Purchases', 'Stock', 'Billing', 'Transactions', 'Requests', 'Intelligence', 'Reminders'] },
+  { label: 'Operations', destinations: ['Purchases', 'Billing', 'Transactions', 'Requests', 'Intelligence', 'Reminders'] },
   { label: 'Manage', destinations: ['Payments & credit', 'Import & export', 'Audit logs', 'Settings'] },
 ]
 const navLabels: Record<Destination, string> = { Home: 'Dashboard', Talk: 'Talk with Munshi', Billing: 'Billing', Stock: 'Inventory', Requests: 'Requests', People: 'People', Customers: 'Customers', Suppliers: 'Suppliers', Business: 'Intelligence', Intelligence: 'Intelligence', Transactions: 'Transactions', Catalogue: 'Catalogue', 'Product information': 'Product information', Purchases: 'Purchasing', 'Payments & credit': 'Payments & credit', 'Import & export': 'Import & export', Reminders: 'Reminders', 'Audit logs': 'Audit Logs', Settings: 'Settings' }

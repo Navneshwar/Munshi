@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getCustomers, getInsights, getMonthlyReport, getSalesInsights, getSuppliers, type CustomerProfile, type Insights, type MonthlyReport as MonthlyData, type SalesInsights as SalesData, type SupplierProfile } from '../api'
+import { BarList } from '../components/ui'
 
 type View = 'sales' | 'demand' | 'monthly' | 'contacts'
 type ContactTab = 'customers' | 'suppliers'
@@ -65,8 +66,8 @@ function SalesInsights() {
     {data && <>
       <div className="summary-grid"><div className="metric"><span>Completed sales</span><strong>₹{data.total_sales_inr.toLocaleString('en-IN')}</strong><span>Last {data.period_days} days</span></div><div className="metric"><span>Completed bills</span><strong>{data.completed_bill_count}</strong><span>Posted sales only</span></div><div className="metric"><span>Average bill</span><strong>₹{data.average_bill_inr.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong><span>Completed bills</span></div></div>
       <article className="data-card"><strong>Sales by day</strong>{data.total_sales_inr === 0 ? <p className="empty-note">No completed sales in this period.</p> : <div className="business-sales-chart" role="img" aria-label={`Posted sales for the last ${days} days`}>{data.sales_by_day.map(row => <div className="business-sales-day" key={row.date} title={`${row.date}: ₹${row.sales_inr.toLocaleString('en-IN')} · ${row.completed_bill_count} bills`}><span style={{ height: `${Math.max(row.sales_inr ? 8 : 2, row.sales_inr / max * 100)}%` }} /><small>{new Date(`${row.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</small></div>)}</div>}</article>
-      <article className="data-card"><strong>Best-selling products</strong>{data.best_selling.length ? <div className="business-sales-table-wrap"><table className="business-sales-table"><thead><tr><th>Product</th><th>Units</th><th>Sales</th></tr></thead><tbody>{data.best_selling.map(row => <tr key={row.product_id}><th scope="row">{row.product_name}</th><td>{row.units_sold}</td><td>₹{row.sales_inr.toLocaleString('en-IN')}</td></tr>)}</tbody></table></div> : <p className="empty-note">No product sales recorded in this period.</p>}</article>
-      <article className="data-card"><strong>Sales by category</strong>{data.sales_by_category.length ? <div className="business-sales-table-wrap"><table className="business-sales-table"><thead><tr><th>Category</th><th>Units</th><th>Sales</th></tr></thead><tbody>{data.sales_by_category.map(row => <tr key={row.category_id ?? 'uncategorised'}><th scope="row">{row.category_name}</th><td>{row.units_sold}</td><td>₹{row.sales_inr.toLocaleString('en-IN')}</td></tr>)}</tbody></table></div> : <p className="empty-note">No sales to group by category in this period.</p>}</article>
+      <article className="data-card"><strong>Best-selling products</strong>{data.best_selling.length ? <BarList label="Best-selling products by units" rows={data.best_selling.map(row => ({ name: row.product_name, value: row.units_sold, display: `${row.units_sold} · ₹${row.sales_inr.toLocaleString('en-IN')}` }))} /> : <p className="empty-note">No product sales recorded in this period.</p>}</article>
+      <article className="data-card"><strong>Sales by category</strong>{data.sales_by_category.length ? <BarList label="Sales by category" rows={data.sales_by_category.map(row => ({ name: row.category_name, value: row.sales_inr, display: `₹${row.sales_inr.toLocaleString('en-IN')}` }))} /> : <p className="empty-note">No sales to group by category in this period.</p>}</article>
     </>}
   </section>
 }
@@ -98,8 +99,9 @@ function DemandInsights() {
         <div className="metric"><span>Deliveries</span><strong>{data.deliveries}</strong><span>stock received</span></div>
       </div>
       {data.turned_away_unknown_count > 0 && <p className="empty-note">Value is not known for {data.turned_away_unknown_count} request{data.turned_away_unknown_count === 1 ? '' : 's'}.</p>}
+      <article className="data-card"><strong>Turned away vs won back (₹)</strong><BarList label="Turned away versus called back value" rows={[{ name: 'Turned away', value: data.turned_away_value_inr, display: `₹${data.turned_away_value_inr}` }, { name: 'Called back', value: data.called_back_value_inr, display: `₹${data.called_back_value_inr}` }]} /></article>
       <article className="data-card"><strong>Most asked</strong>
-        {data.most_asked.length === 0 ? <span>No customer requests yet.</span> : data.most_asked.map(row => <span key={row.item}>{row.item} × {row.count}</span>)}
+        {data.most_asked.length === 0 ? <span>No customer requests yet.</span> : <BarList label="Most asked items" rows={data.most_asked.map(row => ({ name: row.item, value: row.count, display: `× ${row.count}` }))} />}
       </article>
       <p className="settings-description">Demand and follow-up counts come from requests and stock records; sales totals come from posted bills in Sales insights.</p>
     </>}

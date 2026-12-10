@@ -293,8 +293,6 @@ button:disabled { opacity: .6; cursor: wait; }
   .bill-history-table-wrap { display:none; }
   .bill-history-cards { display:block; }
 }
-@media (max-width:899px) { .stock-table-wrap { display:none; } .stock-mobile { display:block; } }
-@media (max-width:899px) { .transaction-table-wrap { display:none; } .transaction-cards { display:block; } }
 
 /* Tab selection: the pill and colour fade in, the icon lifts a little, the new page fades up. */
 .bottom-nav button { cursor:pointer; transition:background-color .25s ease, color .25s ease, transform .15s ease; }
@@ -757,3 +755,34 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
   .mic-button svg { width:32px; height:32px; }
   .talk-controls { padding:8px 12px 10px; }
 }
+
+/* Review 10 Dec: accent-green table headers everywhere (row headers in tbody keep their own look). */
+.screen-content table thead th, .talk-overlay table thead th { background:var(--color-accent); color:#fff; }
+.screen-content table thead { background:var(--color-accent); }
+/* Desktop text was too large: shrink content about 1pt. Phones keep the >=18px rule. */
+@media (min-width:900px) { .screen-content > *, .side-nav > * { zoom:.93; } }
+/* Requests: cards laid out as aligned table-like rows. */
+.request-rows { display:grid; gap:0; border:1px solid var(--color-border); border-radius:8px; overflow:hidden; background:#fff; }
+.request-rows .request-row { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,.8fr) minmax(0,.8fr) minmax(0,1fr) 18rem; gap:12px; align-items:center; padding:12px 14px; border-bottom:1px solid var(--color-border); font-size:16px; }
+.request-rows .request-row:last-child { border-bottom:0; }
+.request-rows .request-head { background:var(--color-accent); color:#fff; font-weight:650; font-size:15px; }
+.request-rows .request-row small { display:block; color:var(--color-muted); font-size:13px; }
+.request-rows .request-row .row-actions { justify-content:flex-end; flex-wrap:wrap; }
+.request-rows .request-history { grid-column:1 / -1; }
+@media (max-width:899px) {
+  .request-rows .request-head { display:none; }
+  .request-rows .request-row { grid-template-columns:minmax(0,1fr) auto; }
+  .request-rows .request-row > [data-label]::before { content:attr(data-label) ": "; color:var(--color-muted); font-size:14px; }
+  .request-rows .request-row .row-actions { grid-column:1 / -1; justify-content:flex-start; }
+}
+/* Small bar charts (Intelligence, Product information). */
+.hbar-list { display:grid; gap:10px; margin-top:12px; }
+.hbar-row { display:grid; grid-template-columns:minmax(0,9rem) minmax(0,1fr) auto; gap:10px; align-items:center; font-size:15px; }
+.hbar-row span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hbar-track { height:14px; border-radius:4px; background:var(--color-secondary); overflow:hidden; }
+.hbar-fill { height:100%; border-radius:4px; background:#568967; }
+.bill-type-toggle { display:inline-flex; justify-self:start; width:fit-content; gap:2px; padding:2px; border:1px solid var(--color-border); border-radius:9px; background:#f3f6f3; }
+.bill-type-toggle button { min-height:44px; padding:0 16px; border:0; border-radius:7px; background:transparent; color:var(--color-muted); font-weight:650; }
+.bill-type-toggle button[aria-pressed="true"] { background:#dfede2; color:var(--color-accent); box-shadow:0 1px 3px #23442d26; }
+/* Product information summary tiles side by side. */
+.data-section > .stat-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin:12px 0; }

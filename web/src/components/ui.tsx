@@ -59,3 +59,9 @@ export function Modal({ title, children, onClose }: { title: string; children: R
     {children}
   </dialog>
 }
+
+// Horizontal bars for ranked lists (categories, best sellers, most asked). Values come from the API only.
+export function BarList({ rows, label }: { rows: { name: string; value: number; display: string }[]; label: string }) {
+  const max = Math.max(1, ...rows.map(row => row.value))
+  return <div className="hbar-list" role="list" aria-label={label}>{rows.map(row => <div className="hbar-row" role="listitem" key={row.name}><span title={row.name}>{row.name}</span><span className="hbar-track"><span className="hbar-fill" style={{ display: 'block', width: `${Math.max(2, row.value / max * 100)}%` }} /></span><span>{row.display}</span></div>)}</div>
+}

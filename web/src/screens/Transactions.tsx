@@ -39,7 +39,6 @@ export default function Transactions() {
     {error && <div className="error-card" role="alert">{error} <button onClick={() => void refresh()}>Try again</button></div>}
     {!busy && !error && visibleRows.length === 0 && <p className="empty-card">No {filter === 'all' ? '' : `${filter} `}transactions recorded.</p>}
     {visibleRows.length > 0 && <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Date</th><th>Type</th><th>Reference</th><th>Party</th><th>Amount</th><th>Status</th></tr></thead><tbody>{pageRows.map(row => <tr key={row.id}><td>{formatDate(row.date)}</td><td><strong>{row.type}</strong><small>{row.detail}</small></td><td>{row.reference}</td><td>{row.party}</td><td>₹{row.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</td><td><span className="transaction-status">{row.status}</span></td></tr>)}</tbody></table></div>}
-    {visibleRows.length > 0 && <div className="transaction-cards">{pageRows.map(row => <article className="data-card" key={row.id}><div className="card-top"><strong>{row.type}</strong><span className="transaction-status">{row.status}</span></div><p>{row.party} · {row.reference}</p><div className="card-top"><span>{formatDate(row.date)} · {row.detail}</span><strong>₹{row.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</strong></div></article>)}</div>}
     <Pagination total={visibleRows.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
   </section>
 }

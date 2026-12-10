@@ -12,6 +12,7 @@ import json
 import os
 import uuid
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -2008,6 +2009,12 @@ async def preview_import(module: str, request: Request, file_name: str = Query(d
                     errors.append("price cannot be negative")
             except Exception:
                 errors.append("price must be numeric")
+        if module == "products" and normalized.get("tax_rate"):
+            try:
+                if not 0 <= Decimal(normalized["tax_rate"]) <= 100:
+                    errors.append("tax_rate must be a percent from 0 to 100")
+            except Exception:
+                errors.append("tax_rate must be numeric")
         rows.append((index, raw, normalized, errors))
     status = "ready" if rows and not any(errors for _, _, _, errors in rows) else "invalid"
     counts = {"total": len(rows), "valid": sum(not e for _, _, _, e in rows), "invalid": sum(bool(e) for _, _, _, e in rows)}
@@ -2047,7 +2054,8 @@ def commit_import(job_id: uuid.UUID, db: Session = Depends(get_db)):
                 raise HTTPException(409, f"row {row['row_number']}: name now exists; create a new preview")
             if module == "products":
                 entity = _one(db, """INSERT INTO products(shop_id,name,base_unit,brand,product_code,size_value,size_unit,
-                    description,current_selling_price) VALUES(:shop,:name,:unit,:brand,:code,:size,:size_unit,:description,:price) RETURNING id""",
+                    description,current_selling_price,tax_rate) VALUES(:shop,:name,:unit,:brand,:code,:size,:size_unit,:description,:price,:tax) RETURNING id""",
+                    tax=Decimal(values["tax_rate"]) if values.get("tax_rate") else None,
                     shop=shop, name=values["name"], unit=values.get("base_unit") or "pcs", brand=values.get("brand"),
                     code=values.get("product_code"), size=Decimal(values["size_value"]) if values.get("size_value") else None,
                     size_unit=values.get("size_unit"), description=values.get("description"),
@@ -2077,11 +2085,8 @@ def commit_import(job_id: uuid.UUID, db: Session = Depends(get_db)):
         raise
 
 
-@router.get("/data/exports/{module}")
-def export_data(module: str, format: str = Query(default="csv", pattern="^(csv|xlsx)$"), db: Session = Depends(get_db)):
-    if module not in ("products", "customers", "suppliers"):
-        raise HTTPException(422, "exports support products, customers and suppliers")
-    fields = {"products": ("name", "base_unit", "brand", "product_code", "size_value", "size_unit", "description", "current_selling_price", "reorder_level", "aliases"),
+def _contact_export(db: Session, module: str):
+    fields = {"products": ("name", "base_unit", "brand", "product_code", "size_value", "size_unit", "description", "current_selling_price", "tax_rate", "reorder_level", "aliases"),
               "customers": ("name", "phone", "email", "address", "customer_type", "notes"),
               "suppliers": ("name", "contact_person", "phone", "email", "address", "payment_terms", "notes")}[module]
     selected = tuple(field for field in fields if field != "aliases")
@@ -2099,6 +2104,55 @@ def export_data(module: str, format: str = Query(default="csv", pattern="^(csv|x
             aliases = _all(db, "SELECT alias FROM product_aliases WHERE shop_id=:shop AND product_id=:id ORDER BY alias",
                            shop=_shop(db), id=row["id"])
             row["aliases"] = "|".join(alias["alias"] for alias in aliases)
+    return fields, rows
+
+
+# Read-only exports of shop records; each query is filtered by shop.
+REPORT_EXPORTS = {
+    "inventory": ("""SELECT p.name,p.product_code,p.base_unit,COALESCE(sc.quantity,0) AS showcase,
+        COALESCE(gd.quantity,0) AS godown,COALESCE(sc.quantity,0)+COALESCE(gd.quantity,0) AS total,
+        COALESCE(rt.minimum_quantity,0) AS reorder_level,p.current_selling_price,p.tax_rate
+        FROM products p
+        LEFT JOIN inventory_balances sc ON sc.shop_id=p.shop_id AND sc.product_id=p.id
+          AND sc.location_id=(SELECT id FROM stock_locations WHERE shop_id=p.shop_id AND name='Showcase')
+        LEFT JOIN inventory_balances gd ON gd.shop_id=p.shop_id AND gd.product_id=p.id
+          AND gd.location_id=(SELECT id FROM stock_locations WHERE shop_id=p.shop_id AND name='Godown')
+        LEFT JOIN inventory_reorder_thresholds rt ON rt.shop_id=p.shop_id AND rt.product_id=p.id
+        WHERE p.shop_id=:shop AND p.status='active' ORDER BY p.name"""),
+    "lots": ("""SELECT p.name AS product,b.supplier_lot_number AS lot,l.name AS location,s.name AS supplier,
+        b.received_at,b.received_quantity,b.remaining_quantity,b.unit,b.unit_cost_snapshot AS unit_cost,b.expiry_date
+        FROM stock_batches b JOIN products p ON p.shop_id=b.shop_id AND p.id=b.product_id
+        JOIN stock_locations l ON l.shop_id=b.shop_id AND l.id=b.location_id
+        LEFT JOIN suppliers s ON s.shop_id=b.shop_id AND s.id=b.supplier_id
+        WHERE b.shop_id=:shop ORDER BY p.name,b.received_at"""),
+    "sales": ("""SELECT b.bill_number,b.bill_date,COALESCE(c.name,'Walk-in') AS customer,b.bill_type,b.bill_status,
+        b.payment_status,b.subtotal,b.tax_total,b.grand_total
+        FROM sales_bills b LEFT JOIN customers c ON c.shop_id=b.shop_id AND c.id=b.customer_id
+        WHERE b.shop_id=:shop ORDER BY b.bill_date DESC"""),
+    "purchases": ("""SELECT b.bill_number,b.bill_date,s.name AS supplier,b.status,b.subtotal,b.tax_total,b.grand_total,b.due_date
+        FROM purchase_bills b JOIN suppliers s ON s.shop_id=b.shop_id AND s.id=b.supplier_id
+        WHERE b.shop_id=:shop ORDER BY b.bill_date DESC"""),
+    "payments": ("""SELECT p.paid_at,p.counterparty_type,COALESCE(c.name,s.name) AS party,p.direction,p.amount,p.method,
+        p.reference,p.status FROM payments p
+        LEFT JOIN customers c ON c.shop_id=p.shop_id AND c.id=p.customer_id
+        LEFT JOIN suppliers s ON s.shop_id=p.shop_id AND s.id=p.supplier_id
+        WHERE p.shop_id=:shop ORDER BY p.paid_at DESC"""),
+    "requests": ("""SELECT r.requested_at,COALESCE(c.name,'Unknown') AS customer,r.requested_product_text AS item,
+        r.quantity,r.unit,r.status,r.fulfilled_at FROM customer_requests r
+        LEFT JOIN customers c ON c.shop_id=r.shop_id AND c.id=r.customer_id
+        WHERE r.shop_id=:shop ORDER BY r.requested_at DESC"""),
+}
+
+
+@router.get("/data/exports/{module}")
+def export_data(module: str, format: str = Query(default="csv", pattern="^(csv|xlsx)$"), db: Session = Depends(get_db)):
+    if module in REPORT_EXPORTS:
+        rows = _all(db, REPORT_EXPORTS[module], shop=_shop(db))
+        fields = tuple(db.execute(text(REPORT_EXPORTS[module] + " LIMIT 0"), {"shop": _shop(db)}).keys())
+    elif module in ("products", "customers", "suppliers"):
+        fields, rows = _contact_export(db, module)
+    else:
+        raise HTTPException(422, "unknown export")
     out = io.StringIO(newline="")
     writer = csv.DictWriter(out, fieldnames=fields, lineterminator="\r\n")
     writer.writeheader()
@@ -2110,7 +2164,10 @@ def export_data(module: str, format: str = Query(default="csv", pattern="^(csv|x
         sheet = workbook.create_sheet(module)
         sheet.append(list(fields))
         for row in rows:
-            sheet.append([row[field] for field in fields])
+            # Excel cannot store time zones or UUIDs; write local times and text ids.
+            sheet.append([value.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None) if isinstance(value, datetime) else
+                          str(value) if isinstance(value, uuid.UUID) else value
+                          for value in (row[field] for field in fields)])
         buffer = io.BytesIO()
         workbook.save(buffer)
         content = buffer.getvalue()

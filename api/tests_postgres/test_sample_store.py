@@ -99,3 +99,13 @@ def test_sales_line_takes_tax_from_product_rate(empty_shop):
     gross = product["current_selling_price"] * 2
     assert draft["tax_total"] == (gross * product["tax_rate"] / 100).quantize(Decimal("0.01"))
     assert draft["grand_total"] == gross + draft["tax_total"]
+
+
+@pytest.mark.parametrize("module", ["inventory", "lots", "sales", "purchases", "payments", "requests", "products"])
+def test_exports_cover_every_screen(empty_shop, module):
+    from app.postgres_api import export_data
+    db, shop = empty_shop
+    load_sample_store(db)
+    for fmt in ("csv", "xlsx"):
+        response = export_data(module, fmt, db)
+        assert response.status_code == 200 and len(response.body) > 200

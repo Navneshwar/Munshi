@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Dashboard from './Dashboard'
 
-const mocks = vi.hoisted(() => ({ getBriefing: vi.fn(), getInventoryAttention: vi.fn(), getReminders: vi.fn(), onNavigate: vi.fn() }))
-vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof import('../api')>(), getBriefing: mocks.getBriefing, getInventoryAttention: mocks.getInventoryAttention, getReminders: mocks.getReminders }))
+const mocks = vi.hoisted(() => ({ getBriefing: vi.fn(), getInventoryAttention: vi.fn(), getReminders: vi.fn(), getPurchases: vi.fn(), getSettings: vi.fn(), getSalesInsights: vi.fn(), onNavigate: vi.fn() }))
+vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof import('../api')>(), getBriefing: mocks.getBriefing, getInventoryAttention: mocks.getInventoryAttention, getReminders: mocks.getReminders, getPurchases: mocks.getPurchases, getSettings: mocks.getSettings, getSalesInsights: mocks.getSalesInsights }))
 
 describe('Home dashboard', () => {
   beforeEach(() => {
@@ -22,6 +22,9 @@ describe('Home dashboard', () => {
     mocks.getInventoryAttention.mockReset().mockResolvedValue([{ id: 1, name: 'CPVC pipe', size: null, label: 'CPVC pipe', unit: 'pcs', price_inr: 160, reorder_level: 3, supplier: null, showcase: 1, godown: 0, total: 1, low: true, showcase_restock: false, supplier_reorder: true, showcase_restock_qty: 0, supplier_reorder_qty: 5, recommended_action: 'reorder_from_supplier' }])
     mocks.onNavigate.mockReset()
     mocks.getReminders.mockReset().mockResolvedValue([])
+    mocks.getPurchases.mockReset().mockResolvedValue([])
+    mocks.getSettings.mockReset().mockResolvedValue({ shop_name: 'Murugan Hardware', phone: null, address: null, language: 'ta', units: {} })
+    mocks.getSalesInsights.mockReset().mockResolvedValue({ sales_by_day: [] })
   })
 
   it('renders real briefing values and directs quick actions to app flows', async () => {
@@ -33,7 +36,7 @@ describe('Home dashboard', () => {
     expect(metrics.getByText('Stock actions')).toBeTruthy()
     expect(screen.getByText('Reorder 5 from supplier')).toBeTruthy()
     expect(screen.getByText('Billed 2 × CPVC pipe')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'New bill' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New sale' }))
     expect(mocks.onNavigate).toHaveBeenCalledWith('Billing')
   })
 

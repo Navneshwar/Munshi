@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Tokens from the "Refine Dashboard Billing" design; used as Tailwind classes (bg-pine, text-muted…). */
+@theme { --color-ink:#1c2922; --color-muted:#526259; --color-line:#e2e8e3; --color-pine:#21563d; --color-mint:#eaf3ec; --color-canvas:#f7f9f7; }
+
 /* 60% soft mint, 30% forest ink, 10% business green. */
 :root { --color-major:#FFFFFF; --color-secondary:#EAF3EC; --color-secondary-soft:#FFFFFF; --color-accent:#21563D; --color-brand:#21563D; --color-ink:#1C2922; --color-muted:#526259; --color-warning:#F4B942; --color-border:#E2E8E3; --color-surface:#FFFFFF; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--color-ink); background: var(--color-major); font-synthesis: none; text-rendering: optimizeLegibility; }
 * { box-sizing: border-box; }
@@ -732,4 +735,25 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
   html { scroll-behavior:auto; }
   .screen-content > * { animation:none; }
   .side-nav-group button,.bottom-nav button,.header-settings,.dashboard-quick-actions > button { transition:none; }
+}
+
+/* Small-screen layout fix: Talk is part of the page column instead of an absolutely positioned layer,
+   so header, nav strip, Talk and the bottom tabs can never overlap whatever their heights are. */
+@media (max-width:899px) {
+  body { padding:0; }
+  .app-shell { max-width:none; height:100dvh; border:0; border-radius:0; box-shadow:none; }
+  .app-header { order:0; }
+  .side-nav { order:1; }
+  .side-nav button[data-tab] { display:none; } /* already in the bottom tabs */
+  .screen-content, .talk-overlay { order:2; }
+  .bottom-nav { order:3; position:static; border-top:1px solid var(--color-border); border-bottom:0; }
+  .talk-overlay { position:static; inset:auto; flex:1 1 auto; min-height:0; width:100%; box-shadow:none; }
+  .talk-open .screen-content { display:none; }
+}
+.talk-screen .conversation { min-height:120px; }
+.welcome { min-height:0; }
+@media (max-height:700px) {
+  .mic-button { width:72px; height:72px; }
+  .mic-button svg { width:32px; height:32px; }
+  .talk-controls { padding:8px 12px 10px; }
 }

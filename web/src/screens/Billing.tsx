@@ -1,82 +1,174 @@
 import { useEffect, useRef, useState } from 'react'
-import { cancelBill, completeBill, createBill, getBills, getCustomers, getItems, parseApiDate, type Bill, type CustomerProfile, type RecordId, type StockItem } from '../api'
+import { cancelBill, completeBill, createBill, getBills, getCustomerOutstanding, getCustomers, getItems, parseApiDate, type Bill, type CreditOutstanding, type CustomerProfile, type RecordId, type StockItem } from '../api'
 import Pagination from '../components/Pagination'
+import { Badge, CardHeader, Icon, Modal, button, card, input, money, primary, screen, textLink } from '../components/ui'
 
-type Line = { item_id: RecordId; qty: number }
-export default function Billing() {
-  const [items, setItems] = useState<StockItem[]>([])
-  const [customers, setCustomers] = useState<CustomerProfile[]>([])
-  const [history, setHistory] = useState<Bill[]>([])
-  const [historyPage, setHistoryPage] = useState(1)
-  const [lines, setLines] = useState<Line[]>([])
-  const [itemId, setItemId] = useState('')
-  const [productQuery, setProductQuery] = useState('')
-  const [qty, setQty] = useState('1')
-  const [customerId, setCustomerId] = useState('')
-  const [draft, setDraft] = useState<Bill | null>(null)
+type Line = { item_id: RecordId; qty: string }
+const billDate = (bill: Bill) => parseApiDate(bill.completed_at ?? bill.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+// PostgreSQL bill IDs are UUIDs; the first 8 characters are enough to tell bills apart on screen.
+const billNo = (id: RecordId) => String(id).length > 12 ? String(id).slice(0, 8).toUpperCase() : String(id)
+const statusTone = (status: Bill['status']) => status === 'completed' ? 'green' : status === 'draft' ? 'amber' : 'neutral'
+const statusLabel = (status: Bill['status']) => status[0].toUpperCase() + status.slice(1)
+
+function BillDetails({ bill }: { bill: Bill }) {
+  return <div className="px-5 py-5">
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="font-semibold">{bill.customer || 'Walk-in customer'}</div><div className="mt-1 text-sm text-muted">{billDate(bill)}</div></div><Badge tone={statusTone(bill.status)}>{statusLabel(bill.status)}</Badge></div>
+    <div className="mt-5 overflow-x-auto rounded-lg border border-line"><table className="w-full border-collapse text-left text-sm"><thead className="border-b border-line bg-[#f3f6f3] text-muted"><tr>{['Product', 'Qty', 'Price', 'Line total'].map(h => <th key={h} scope="col" className="px-4 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
+      <tbody className="divide-y divide-line">{bill.lines.map(line => <tr key={line.id}><td className="px-4 py-2.5">{line.label}</td><td className="px-4 py-2.5 whitespace-nowrap">{line.qty} {line.unit}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.unit_price_inr)}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.amount_inr)}</td></tr>)}</tbody></table></div>
+    <dl className="mt-5 mb-0 flex justify-between border-t border-line pt-3 text-base font-bold"><dt>Grand total</dt><dd className="m-0">{money(bill.total_inr)}</dd></dl>
+  </div>
+}
+
+function BillHistory({ bills, onNew, onRefresh, busy }: { bills: Bill[]; onNew: () => void; onRefresh: () => void; busy: boolean }) {
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<Bill | null>(null)
+  const matching = bills.filter(bill => `${bill.id} ${bill.customer ?? 'walk-in'} ${bill.status} ${bill.lines.map(line => line.label).join(' ')}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const pageSize = 10
+  const current = Math.min(page, Math.max(1, Math.ceil(matching.length / pageSize)))
+  const visible = matching.slice((current - 1) * pageSize, current * pageSize)
+  return <>
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-4"><div><h1 className="m-0 text-[30px] leading-tight font-bold tracking-[-1.05px] sm:text-[34px]">Sales / Billing</h1><p className="mt-1.5 mb-0 text-sm text-muted">Create bills and view your sales history.</p></div><div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={onRefresh}>Refresh</button><button className={primary} onClick={onNew}><Icon name="plus" /> New Bill</button></div></div>
+    <section className={`${card} overflow-hidden`}>
+      <CardHeader title="Bill history" icon="receipt" />
+      <div className="flex flex-wrap items-center gap-3 px-5 py-4"><label className="relative w-full max-w-md"><Icon name="search" className="pointer-events-none absolute top-3.5 left-3 text-muted" size={16} /><input className={`${input} w-full pl-9`} type="search" aria-label="Search bill history" placeholder="Search by bill no., customer, or product…" value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} /></label><span className="text-sm text-muted">{matching.length} bills</span></div>
+      <div className="overflow-x-auto"><table aria-label="Bill history" className="w-full border-collapse text-left text-sm"><thead className="border-b border-line bg-[#f3f6f3] text-muted"><tr>{['Bill No.', 'Customer', 'Date', 'Items', 'Amount', 'Status'].map(h => <th key={h} scope="col" className="px-4 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
+        <tbody className="divide-y divide-line">
+          {visible.map(bill => <tr key={bill.id} className="hover:bg-[#f8faf8]"><td className="px-4 py-1 whitespace-nowrap"><button className={`${textLink} border-0 bg-transparent p-0`} aria-label={`View bill ${billNo(bill.id)}`} onClick={() => setSelected(bill)}>#{billNo(bill.id)}</button></td><td className="px-4 py-2.5">{bill.customer || 'Walk-in'}</td><td className="px-4 py-2.5 whitespace-nowrap">{billDate(bill)}</td><td className="px-4 py-2.5">{bill.lines.reduce((total, line) => total + line.qty, 0)}</td><td className="px-4 py-2.5 font-semibold whitespace-nowrap">{money(bill.total_inr)}</td><td className="px-4 py-2.5"><Badge tone={statusTone(bill.status)}>{statusLabel(bill.status)}</Badge></td></tr>)}
+          {!matching.length && <tr><td colSpan={6} className="px-4 py-2.5 text-muted">{bills.length ? 'No bills match your search.' : 'No bills yet. Create the first one with New Bill.'}</td></tr>}
+        </tbody></table></div>
+      {matching.length > pageSize && <div className="px-5 pb-4"><Pagination total={matching.length} page={current} pageSize={pageSize} onPageChange={setPage} /></div>}
+    </section>
+    {selected && <Modal title={`Bill #${billNo(selected.id)}`} onClose={() => setSelected(null)}><BillDetails bill={selected} /></Modal>}
+  </>
+}
+
+function NewBill({ items, customers, onBack, onCompleted }: { items: StockItem[]; customers: CustomerProfile[]; onBack: () => void; onCompleted: () => Promise<void> }) {
+  const [customerId, setCustomerId] = useState('')
+  const [credit, setCredit] = useState<CreditOutstanding | null>(null)
+  const [query, setQuery] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [lines, setLines] = useState<Line[]>([])
+  const [draft, setDraft] = useState<Bill | null>(null)
+  const [receipt, setReceipt] = useState<Bill | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const draftKey = useRef<{ signature: string; key: string } | null>(null)
 
-  async function refreshHistory() { setHistory(await getBills()) }
-  useEffect(() => { void Promise.all([getItems(), getCustomers(), getBills()]).then(([products, people, bills]) => { setItems(products); setCustomers(people); setHistory(bills) }).catch(reason => setError(reason instanceof Error ? reason.message : 'Could not load billing data.')) }, [])
+  useEffect(() => {
+    setCredit(null)
+    if (customerId) void getCustomerOutstanding(customerId).then(setCredit).catch(() => setCredit(null))
+  }, [customerId])
 
-  function addLine() {
-    const quantity = Number(qty)
-    if (!itemId || !Number.isInteger(quantity) || quantity < 1) { setError('Choose a product and a positive whole quantity.'); return }
-    const product = items.find(row => String(row.id) === itemId)
-    if (!product || product.price_inr == null || product.price_inr < 0) { setError('This product needs a known price before it can be billed.'); return }
-    setError(''); setLines(current => [...current, { item_id: itemId, qty: quantity }]); setQty('1')
+  const product = (id: RecordId) => items.find(item => String(item.id) === String(id))
+  const results = items.filter(item => `${item.id} ${item.label}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8)
+  const priced = lines.map(line => ({ line, item: product(line.item_id), qty: Number(line.qty) }))
+  const total = priced.reduce((sum, row) => sum + (row.item?.price_inr ?? 0) * (Number.isInteger(row.qty) && row.qty > 0 ? row.qty : 0), 0)
+  const unitCount = priced.reduce((sum, row) => sum + (Number.isInteger(row.qty) && row.qty > 0 ? row.qty : 0), 0)
+
+  function add(item: StockItem) {
+    setError(''); setQuery(''); setSearching(false)
+    setLines(current => current.some(line => String(line.item_id) === String(item.id)) ? current.map(line => String(line.item_id) === String(item.id) ? { ...line, qty: String(Number(line.qty) + 1) } : line) : [...current, { item_id: item.id, qty: '1' }])
   }
-  async function saveDraft() {
-    if (!lines.length) { setError('Add at least one product to the bill.'); return }
+  async function review() {
+    const clean = priced.map(row => ({ item_id: row.line.item_id, qty: row.qty }))
+    if (!clean.length) { setError('Add at least one product to the bill.'); return }
+    if (clean.some(row => !Number.isInteger(row.qty) || row.qty < 1)) { setError('Enter a whole quantity above zero for every line.'); return }
     setBusy(true); setError('')
     try {
-      const signature = JSON.stringify({ customerId, lines })
+      const signature = JSON.stringify({ customerId, clean })
       if (!draftKey.current || draftKey.current.signature !== signature) draftKey.current = { signature, key: crypto.randomUUID() }
-      const saved = await createBill({ idempotency_key: draftKey.current.key, customer_id: customerId || null, lines })
-      setDraft(saved); setSelected(null); draftKey.current = null
+      setDraft(await createBill({ idempotency_key: draftKey.current.key, customer_id: customerId || null, lines: clean }))
+      draftKey.current = null
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save the bill draft.') }
     finally { setBusy(false) }
   }
-  async function finishBill() {
+  async function backToEdit() {
+    if (!draft) return
+    setBusy(true); setError('')
+    try { await cancelBill(draft.id); setDraft(null) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not cancel the saved draft.'); setDraft(null) }
+    finally { setBusy(false) }
+  }
+  async function complete() {
     if (!draft) return
     setBusy(true); setError('')
     try {
       const completed = await completeBill(draft.id)
       if (completed.status !== 'completed') throw new Error('Munshi has not confirmed bill completion yet.')
-      setDraft(null); setLines([]); setCustomerId(''); setSelected(completed)
-      const [bills, products] = await Promise.all([getBills(), getItems()])
-      setHistory(bills); setItems(products)
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not complete this bill.'); try { setItems(await getItems()) } catch { /* Preserve the billing error when stock refresh also fails. */ } }
+      setDraft(null); setReceipt(completed)
+      await onCompleted()
+    } catch (reason) { setDraft(null); setError(reason instanceof Error ? reason.message : 'Could not complete this bill.') }
     finally { setBusy(false) }
   }
 
-  async function discardDraftForEdit() {
-    if (!draft || !window.confirm('Cancel this saved draft and return to editing?')) return
+  return <>
+    <button onClick={onBack} className={`${textLink} mb-2 border-0 bg-transparent p-0`}><Icon name="arrow" size={16} className="rotate-180" /> Bill history</button>
+    <div className="mb-5"><h1 className="m-0 text-[30px] leading-tight font-bold tracking-[-.8px]">New Bill</h1><p className="mt-1.5 mb-0 text-sm text-muted">Choose the customer, then add products to the sale.</p></div>
+    <section className={`${card} mb-5`}><CardHeader title="Customer" icon="users" /><div className="grid gap-4 px-5 py-4 lg:grid-cols-[1.25fr_2fr] lg:items-end">
+      <label className="grid gap-1.5 text-sm font-semibold">Customer<select className={`${input} w-full`} value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Walk-in customer</option>{customers.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+      {customerId && <div className="grid grid-cols-2 gap-3 rounded-lg bg-canvas px-3.5 py-2.5 text-sm sm:grid-cols-3"><div><div className="text-muted">Current outstanding</div><div className="mt-1 font-semibold">{credit ? money(credit.outstanding) : 'Unavailable'}</div></div><div><div className="text-muted">Credit policy</div><div className="mt-1 font-semibold">{!credit ? 'Unavailable' : !credit.policy || credit.policy.policy_type === 'none' ? 'Not set' : `${credit.policy.policy_type === 'weekly' ? 'Weekly' : 'Monthly'} · ${money(credit.policy.limit_amount)}`}</div></div><div><div className="text-muted">Outstanding after sale</div><div className="mt-1 font-semibold">{credit ? money(credit.outstanding + total) : 'Unavailable'}</div></div></div>}
+    </div></section>
+    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2.2fr)_minmax(290px,1fr)]">
+      <section className={card}><CardHeader title="Bill items" icon="box" action={<Badge>{lines.length} {lines.length === 1 ? 'line' : 'lines'}</Badge>} />
+        <div className="relative px-5 py-4" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setSearching(false) }}>
+          <label className="relative block"><Icon name="search" size={17} className="pointer-events-none absolute top-3.5 left-3 text-muted" /><input type="search" aria-label="Search products" placeholder="Search products to add…" className={`${input} w-full pl-9`} value={query} onFocus={() => setSearching(true)} onChange={e => { setQuery(e.target.value); setSearching(true) }} onKeyDown={e => { if (e.key === 'Escape') setSearching(false) }} /></label>
+          {searching && <ul aria-label="Matching products" className="absolute inset-x-5 top-[62px] z-20 m-0 max-h-64 list-none divide-y divide-line overflow-auto rounded-lg border border-line bg-white p-0 shadow-lg">{results.length ? results.map(item => {
+            const blocked = item.price_inr == null ? 'Price unknown' : item.showcase < 1 ? 'None in showcase' : ''
+            return <li key={item.id}><button disabled={!!blocked} onClick={() => add(item)} className="flex min-h-11 w-full flex-wrap items-center justify-between gap-1 border-0 bg-white px-3 py-2 text-left text-sm hover:bg-mint disabled:opacity-60"><span className="font-semibold">{item.label}</span><span className="text-muted">{blocked || `${item.showcase} in showcase · ${money(item.price_inr!)}`}</span></button></li>
+          }) : <li className="p-3 text-sm text-muted">No products found.</li>}</ul>}
+        </div>
+        {!lines.length && <div className="mx-5 mb-5 grid justify-items-center rounded-xl border border-dashed border-line bg-canvas px-4 py-10 text-center"><span className="mb-3 grid size-10 place-items-center rounded-lg bg-mint text-pine"><Icon name="box" /></span><p className="m-0 font-semibold">No products added yet</p><p className="mt-1 mb-0 text-sm text-muted">Search above to add your first bill line.</p></div>}
+        {!!lines.length && <div className="divide-y divide-line border-t border-line">{priced.map(({ line, item, qty }) => <div className="px-5 py-4" key={String(line.item_id)}>
+          <div className="mb-2 flex items-center justify-between gap-2"><div className="min-w-0"><p className="m-0 text-sm font-bold">{item?.label ?? `Item ${line.item_id}`}</p><p className="mt-1 mb-0 text-sm text-muted">{item ? `${item.showcase} in showcase · ${item.price_inr == null ? 'Price unknown' : `${money(item.price_inr)} each`}` : 'Not in catalogue'}</p></div><button aria-label={`Remove ${item?.label ?? line.item_id}`} onClick={() => { setLines(current => current.filter(row => row !== line)); setError('') }} className="grid size-11 shrink-0 place-items-center rounded-lg border border-line bg-white text-muted hover:bg-canvas"><Icon name="trash" size={16} /></button></div>
+          <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+            <label className="grid min-w-0 gap-1 text-sm font-medium">Quantity<input aria-label={`Quantity for ${item?.label ?? line.item_id}`} type="number" min="1" step="1" className={input} value={line.qty} onChange={e => { setLines(current => current.map(row => row === line ? { ...row, qty: e.target.value } : row)); setError('') }} /></label>
+            <div className="grid gap-1 text-sm font-medium">Line total<span className="flex min-h-11 items-center font-bold">{item?.price_inr != null && Number.isInteger(qty) && qty > 0 ? money(item.price_inr * qty) : '—'}</span></div>
+          </div>
+        </div>)}</div>}
+      </section>
+      <section className={card}><CardHeader title="Bill summary" icon="receipt" /><div className="px-5 py-4">
+        <dl className="m-0 space-y-3 text-sm">
+          <div className="flex justify-between gap-3"><dt className="text-muted">Items</dt><dd className="m-0 font-semibold">{unitCount}</dd></div>
+          <div className="flex justify-between gap-3 border-t border-line pt-3 text-base font-bold"><dt>Grand total</dt><dd className="m-0">{money(total)}</dd></div>
+        </dl>
+        <p className="mt-4 mb-0 rounded-lg bg-mint p-3 text-sm text-pine">Stock changes only when you complete the bill. Completion uses showcase stock.</p>
+        {error && <p role="alert" className="mt-3 mb-0 rounded-lg bg-[#fbf0df] p-2.5 text-sm font-medium text-[#724616]">{error}</p>}
+        <button className={`${primary} mt-4 w-full`} disabled={busy || !lines.length} onClick={() => void review()}><Icon name="check" size={17} />{busy && !draft ? 'Saving draft…' : 'Review bill'}</button>
+      </div></section>
+    </div>
+    {draft && <Modal title={`Review bill #${billNo(draft.id)}`} onClose={() => void backToEdit()}>
+      <BillDetails bill={draft} />
+      <p className="m-0 border-t border-line px-5 py-3 text-sm text-pine">Draft #{billNo(draft.id)} is saved. Stock changes only after you complete it.</p>
+      <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-4"><button className={button} disabled={busy} onClick={() => void backToEdit()}>Back to edit</button><button className={primary} disabled={busy} onClick={() => void complete()}>{busy ? 'Completing…' : 'Complete bill'}</button></div>
+    </Modal>}
+    {receipt && <Modal title={`Bill #${billNo(receipt.id)} completed`} onClose={onBack}><BillDetails bill={receipt} /><div className="flex justify-end border-t border-line px-5 py-4"><button className={primary} onClick={onBack}>View bill history</button></div></Modal>}
+  </>
+}
+
+export default function Billing() {
+  const [items, setItems] = useState<StockItem[]>([])
+  const [customers, setCustomers] = useState<CustomerProfile[]>([])
+  const [bills, setBills] = useState<Bill[]>([])
+  const [mode, setMode] = useState<'history' | 'new'>('history')
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState('')
+
+  async function load() {
     setBusy(true); setError('')
-    try { await cancelBill(draft.id); setDraft(null) }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not cancel the saved draft.') }
+    try {
+      const [products, people, history] = await Promise.all([getItems(), getCustomers(), getBills()])
+      setItems(products); setCustomers(people); setBills(history)
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load billing data.') }
     finally { setBusy(false) }
   }
+  useEffect(() => { void load() }, [])
 
-  const visibleBill = draft ?? selected
-  const historyPageSize = 10
-  const currentHistoryPage = Math.min(historyPage, Math.max(1, Math.ceil(history.length / historyPageSize)))
-  const visibleHistory = history.slice((currentHistoryPage - 1) * historyPageSize, currentHistoryPage * historyPageSize)
-  return <section className="data-screen billing-screen"><div className="screen-heading"><div><span className="eyebrow">SHOP COUNTER</span><h2>Billing</h2></div><button className="refresh" disabled={busy} onClick={() => { setBusy(true); setError(''); void refreshHistory().catch(reason => setError(reason instanceof Error ? reason.message : 'Could not refresh bills.')).finally(() => setBusy(false)) }}>Refresh</button></div>
-    {error && <p className="error-card" role="alert">{error}</p>}
-    {!draft && <section className="data-section"><h3>New bill</h3><label className="field-label">Customer (optional)<select value={customerId} onChange={event => setCustomerId(event.target.value)}><option value="">Walk-in customer</option>{customers.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
-      <div className="bill-add-line"><label className="field-label">Find product<input aria-label="Search products" value={productQuery} onChange={event => setProductQuery(event.target.value)} placeholder="Name or item ID" /></label><label className="field-label">Product<select value={itemId} onChange={event => setItemId(event.target.value)}><option value="">Choose a product</option>{items.filter(product => `${product.id} ${product.label}`.toLowerCase().includes(productQuery.toLowerCase())).map(product => <option key={product.id} value={product.id}>{product.label} · {product.price_inr == null ? 'Price unknown' : `₹${product.price_inr}`}</option>)}</select></label><label className="field-label">Qty<input type="number" min="1" step="1" value={qty} onChange={event => setQty(event.target.value)} /></label><button onClick={addLine}>Add line</button></div>
-      {lines.map((line, index) => { const product = items.find(row => String(row.id) === String(line.item_id)); return <article className="data-row bill-line" key={`${line.item_id}-${index}`}><strong>{product?.label ?? `Item ${line.item_id}`}</strong><label>Qty<input aria-label={`Quantity for ${product?.label ?? `item ${line.item_id}`}`} type="number" min="1" step="1" value={line.qty} onChange={event => { const value = Number(event.target.value); if (Number.isInteger(value) && value > 0) setLines(current => current.map((entry, i) => i === index ? { ...entry, qty: value } : entry)) }} /></label><span>{product?.price_inr == null ? 'Price unknown' : `${line.qty} × ₹${product.price_inr} = ₹${line.qty * product.price_inr}`}</span><button className="inline-action" onClick={() => setLines(current => current.filter((_, i) => i !== index))}>Remove</button></article>})}
-      <button className="primary-action" disabled={busy || lines.length === 0} onClick={() => void saveDraft()}>{busy ? 'Saving draft…' : 'Review bill'}</button>
-    </section>}
-    {draft && <section className="data-section bill-waiting"><h3>New bill</h3><p className="empty-note">Draft #{draft.id} is ready. Check it, then complete the bill or go back to edit it.</p></section>}
-    {visibleBill && <article className={`data-card bill-review ${visibleBill.status}`}><div className="card-top"><strong>{visibleBill.status === 'draft' ? `Review saved draft #${visibleBill.id}` : `Completed bill #${visibleBill.id}`}</strong>{visibleBill.customer && <span>{visibleBill.customer}</span>}</div><div className="bill-lines">{visibleBill.lines.map(line => <div className="data-row" key={line.id}><strong>{line.label}</strong><span>{line.qty} × ₹{line.unit_price_inr} · ₹{line.amount_inr}</span></div>)}</div><p className="bill-total">Total ₹{visibleBill.total_inr.toLocaleString('en-IN')}</p>{draft && <><p>Stock changes only after you complete this bill. Completion uses showcase stock.</p><button className="primary-action" disabled={busy} onClick={() => void finishBill()}>{busy ? 'Completing…' : 'Complete bill'}</button><button className="small-action bill-edit" disabled={busy} onClick={() => void discardDraftForEdit()}>Cancel draft and edit</button></>}</article>}
-    <section className="data-section"><h3>Completed bill history</h3>{!history.length ? <p className="empty-note">No completed bills yet.</p> : <>
-      <div className="bill-history-table-wrap"><table className="bill-history-table" aria-label="Completed bill history"><thead><tr><th>Bill</th><th>Customer</th><th>Completed</th><th>Items</th><th>Total</th><th></th></tr></thead><tbody>{visibleHistory.map(bill => <tr key={bill.id}><th scope="row">#{bill.id}</th><td>{bill.customer || 'Walk-in'}</td><td>{bill.completed_at ? parseApiDate(bill.completed_at).toLocaleString('en-IN') : '—'}</td><td>{bill.lines.reduce((total, line) => total + line.qty, 0)}</td><td>₹{bill.total_inr.toLocaleString('en-IN')}</td><td><button className="small-action" onClick={() => { setSelected(bill); setDraft(null) }}>View bill</button></td></tr>)}</tbody></table></div>
-      <div className="bill-history-cards">{visibleHistory.map(bill => <button className="data-row bill-history" key={bill.id} onClick={() => { setSelected(bill); setDraft(null) }}><strong>Bill #{bill.id} · {bill.customer || 'Walk-in'}</strong><span>₹{bill.total_inr.toLocaleString('en-IN')} · {bill.completed_at ? parseApiDate(bill.completed_at).toLocaleString('en-IN') : ''}</span></button>)}</div><Pagination total={history.length} page={currentHistoryPage} pageSize={historyPageSize} onPageChange={setHistoryPage} />
-    </>}</section>
+  return <section className={screen}>
+    {error && <p className="mb-5 rounded-lg bg-[#fbf0df] p-3 text-sm font-medium text-[#724616]" role="alert">{error}</p>}
+    {busy && !bills.length && !items.length && !error && <p className={`${card} mb-5 p-5 text-sm text-muted`}>Loading bills…</p>}
+    {mode === 'history'
+      ? <BillHistory bills={bills} busy={busy} onRefresh={() => void load()} onNew={() => setMode('new')} />
+      : <NewBill items={items} customers={customers} onBack={() => setMode('history')} onCompleted={load} />}
   </section>
 }

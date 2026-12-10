@@ -35,7 +35,7 @@ describe('main navigation', () => {
 
   it('opens Home first and exposes each requested destination', async () => {
     render(<App />)
-    expect(await screen.findByRole('heading', { name: 'Home' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })).toBeTruthy()
     for (const destination of ['Talk', 'Billing', 'Stock', 'Requests']) expect(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: destination })).toBeTruthy()
     const workspace = screen.getByRole('navigation', { name: 'Workspace navigation' })
     for (const destination of ['Customers', 'Suppliers', 'Intelligence', 'Transactions', 'Catalogue', 'Product information', 'Purchasing', 'Inventory', 'Payments & credit', 'Import & export', 'Reminders', 'Audit Logs', 'Settings']) expect(within(workspace).getByRole('button', { name: destination })).toBeTruthy()
@@ -58,18 +58,18 @@ describe('main navigation', () => {
 
   it('opens with the full Home screen and keeps Talk available from navigation', async () => {
     render(<App />)
-    await screen.findByRole('heading', { name: 'Home' })
+    await screen.findByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })
     expect(screen.queryByRole('dialog', { name: 'Talk to Munshi' })).toBeNull()
     expect(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: 'Talk with Munshi' })).toBeTruthy()
   })
 
   it('keeps one responsive layout and does not expose unrequested appearance toggles', async () => {
     render(<App />)
-    await screen.findByRole('heading', { name: 'Home' })
+    await screen.findByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })
     expect(screen.queryByRole('button', { name: 'Browser' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Mobile' })).toBeNull()
     expect(screen.queryByRole('button', { name: /dark mode|light mode/i })).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })).toBeTruthy()
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Stock' }))
     expect(await screen.findByRole('heading', { name: 'Stock' })).toBeTruthy()
     expect(screen.queryByRole('dialog', { name: 'Talk to Munshi' })).toBeNull()
@@ -77,18 +77,18 @@ describe('main navigation', () => {
 
   it('opens Talk as an overlay without navigating away from Home', async () => {
     render(<App />)
-    await screen.findByRole('heading', { name: 'Home' })
+    await screen.findByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: 'Talk with Munshi' }))
     expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Close Talk' }))
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })).toBeTruthy()
   })
 
   it('opens Talk and starts the microphone with Shift+Space', async () => {
     render(<App />)
-    await screen.findByRole('heading', { name: 'Home' })
+    await screen.findByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })
     fireEvent.keyDown(window, { key: ' ', code: 'Space', shiftKey: true })
     expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
     expect(await screen.findByRole('alert')).toBeTruthy()
@@ -97,7 +97,7 @@ describe('main navigation', () => {
 
   it('shows Ctrl+Space as the cancel shortcut and ignores Alt+Space', async () => {
     render(<App />)
-    await screen.findByRole('heading', { name: 'Home' })
+    await screen.findByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: 'Talk with Munshi' }))
     expect(screen.getByText('Shift + Space start/stop · Ctrl + Space cancel')).toBeTruthy()
     fireEvent.keyDown(window, { key: ' ', code: 'Space', altKey: true })
@@ -106,7 +106,7 @@ describe('main navigation', () => {
 
   it('does not capture Shift+Space while typing', async () => {
     render(<App />)
-    await screen.findByRole('heading', { name: 'Home' })
+    await screen.findByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: 'Talk with Munshi' }))
     fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
     const input = screen.getByLabelText('Type what happened')
@@ -117,10 +117,10 @@ describe('main navigation', () => {
 
   it('opens Talk from the navigation as a split panel without replacing the current page', async () => {
     render(<App />)
-    await screen.findByRole('heading', { name: 'Home' })
+    await screen.findByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Talk' }))
     expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })).toBeTruthy()
     expect(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Talk' }).getAttribute('aria-current')).toBe('page')
   })
 

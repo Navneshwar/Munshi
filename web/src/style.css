@@ -827,7 +827,7 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 .balance-tile.receivable strong { color:var(--color-accent); }
 .balance-tile.payable strong { color:#8a4b12; }
 .kpi-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin:12px 0; }
-.perf-bands { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; }
+.perf-bands { display:grid; grid-template-columns:repeat(auto-fit,minmax(360px,1fr)); gap:12px; }
 @media (max-width:520px) { .dot-row { grid-template-columns:minmax(0,1fr) auto; } .dot-track { grid-column:1 / -1; grid-row:2; } }
 .product-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:14px; margin:12px 0 0; }
 .product-facts dt { color:var(--color-muted); font-size:14px; }

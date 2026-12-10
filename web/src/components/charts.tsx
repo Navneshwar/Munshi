@@ -67,8 +67,14 @@ export type Period = typeof periods[number]
 const key = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const shift = (d: Date, days: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days)
 
-// Turns a period choice into an inclusive start/end date pair (shop dates).
+// Turns a period choice into an inclusive start/end date pair (shop dates); never later than today.
 export function periodRange(period: Period, reference: string, year: number, custom: [string, string]): [string, string] {
+  const [start, end] = rawRange(period, reference, year, custom)
+  const today = key(new Date())
+  return [start, end > today ? today : end]
+}
+
+function rawRange(period: Period, reference: string, year: number, custom: [string, string]): [string, string] {
   const today = new Date()
   const anchor = reference ? day(reference) : today
   if (period === 'Today') return [key(today), key(today)]

@@ -57,7 +57,9 @@ describe('Business section', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Annual' }))
     const year = new Date().getFullYear()
     await screen.findAllByText('₹480')
-    expect(mocks.getSalesRange).toHaveBeenLastCalledWith(`${year}-01-01`, `${year}-12-31`)
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    expect(mocks.getSalesRange).toHaveBeenLastCalledWith(`${year}-01-01`, today) // the year so far, never future days
   })
 
   it('shows receivables and payables with the contacts', async () => {

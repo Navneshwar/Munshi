@@ -1884,7 +1884,7 @@ def get_briefing(db: Session = Depends(get_db)):
         "callbacks": callbacks,
         "reorder": _reorder_groups(db), "sales_today_inr": total_today,
         "sales_yesterday_inr": yesterday,
-        "sales_change_percent": ((total_today-yesterday)*100/yesterday if yesterday else None),
+        "sales_change_percent": (round((total_today-yesterday)*100/yesterday, 1) if yesterday else None),
         "sales_last_7_days": [{"date": (today-timedelta(days=i)).isoformat(),
                                 "sales_inr": by_date.get((today-timedelta(days=i)).isoformat(),0)} for i in reversed(range(7))],
         "recent_bills": recent, "recent_activity": activity}

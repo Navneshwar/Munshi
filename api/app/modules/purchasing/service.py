@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 import uuid
 from contextlib import nullcontext
 from uuid import UUID
@@ -11,6 +11,17 @@ from ...actions import Conflict, NotFound
 from ...models import Inventory, Item, StockMovement, Supplier
 from ..inventory import service as inventory_service
 from .models import PurchaseBill, PurchaseBillLine
+
+
+def percent_tax(source: dict, taxable: Decimal, tax: Decimal) -> Decimal:
+    """A line may give tax as a percent of (gross - discount) instead of a rupee amount."""
+    percent = source.get("tax_percent")
+    if percent is None:
+        return tax
+    percent = Decimal(percent)
+    if percent < 0 or percent > 100:
+        raise ValueError("tax percent must be between 0 and 100")
+    return (taxable * percent / 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _view(db: Session, bill: PurchaseBill) -> dict:
@@ -45,6 +56,7 @@ def create(db: Session, data: dict, *, transactional: bool = True) -> dict:
         qty, cost = Decimal(source["quantity"]), Decimal(source["unit_cost"])
         discount, tax = Decimal(source.get("discount", 0)), Decimal(source.get("tax", 0))
         gross = (qty * cost).quantize(Decimal("0.01"))
+        tax = percent_tax(source, gross - discount, tax)
         total = gross - discount + tax
         if discount > gross or total < 0:
             raise ValueError("line discount cannot exceed line subtotal")
@@ -168,6 +180,7 @@ def _create_postgres_in_transaction(db: Session, shop: UUID, data: dict) -> UUID
         quantity, cost = Decimal(source["quantity"]), Decimal(source["unit_cost"])
         discount, tax = Decimal(source.get("discount", 0)), Decimal(source.get("tax", 0))
         gross = (quantity * cost).quantize(Decimal("0.01"))
+        tax = percent_tax(source, gross - discount, tax)
         total = gross - discount + tax
         if discount > gross or total < 0:
             raise ValueError("line discount cannot exceed line subtotal")

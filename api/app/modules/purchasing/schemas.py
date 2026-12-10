@@ -13,6 +13,7 @@ class PurchaseLineIn(BaseModel):
     description: str | None = Field(default=None, max_length=500)
     discount: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
     tax: Decimal = Field(default=Decimal("0"), ge=0, max_digits=14, decimal_places=2)
+    tax_percent: Decimal | None = Field(default=None, ge=0, le=100)
 
 
 class PurchaseCreateIn(BaseModel):

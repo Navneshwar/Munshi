@@ -211,3 +211,27 @@ def bill_payment_history(db: Session, bill_id: UUID) -> list[dict]:
         WHERE a.shop_id=:shop AND a.sales_bill_id=:bill ORDER BY a.allocated_at,a.id"""),
         {"shop": shop, "bill": bill_id}).mappings().all()
     return [dict(row) for row in rows]
+
+
+def balances_summary(db: Session) -> dict:
+    """Shop-wide receivables (customers owe us) and payables (we owe suppliers): posted bills minus allocations."""
+    shop = _shop(db)
+    customers = db.execute(text("""SELECT c.id,c.name,sum(b.grand_total-COALESCE(a.paid,0)) AS outstanding,
+            count(*) FILTER (WHERE b.grand_total-COALESCE(a.paid,0) > 0) AS open_bills
+        FROM sales_bills b JOIN customers c ON c.shop_id=b.shop_id AND c.id=b.customer_id
+        LEFT JOIN (SELECT sales_bill_id,sum(allocated_amount) AS paid FROM payment_allocations
+                   WHERE shop_id=:shop AND sales_bill_id IS NOT NULL GROUP BY sales_bill_id) a ON a.sales_bill_id=b.id
+        WHERE b.shop_id=:shop AND b.bill_status='posted'
+        GROUP BY c.id,c.name HAVING sum(b.grand_total-COALESCE(a.paid,0)) > 0
+        ORDER BY outstanding DESC,c.name"""), {"shop": shop}).mappings().all()
+    suppliers = db.execute(text("""SELECT s.id,s.name,sum(b.grand_total-COALESCE(a.paid,0)) AS outstanding,
+            count(*) FILTER (WHERE b.grand_total-COALESCE(a.paid,0) > 0) AS open_bills
+        FROM purchase_bills b JOIN suppliers s ON s.shop_id=b.shop_id AND s.id=b.supplier_id
+        LEFT JOIN (SELECT purchase_bill_id,sum(allocated_amount) AS paid FROM payment_allocations
+                   WHERE shop_id=:shop AND purchase_bill_id IS NOT NULL GROUP BY purchase_bill_id) a ON a.purchase_bill_id=b.id
+        WHERE b.shop_id=:shop AND b.status='posted'
+        GROUP BY s.id,s.name HAVING sum(b.grand_total-COALESCE(a.paid,0)) > 0
+        ORDER BY outstanding DESC,s.name"""), {"shop": shop}).mappings().all()
+    return {"total_receivable_inr": sum((Decimal(r["outstanding"]) for r in customers), Decimal(0)),
+            "total_payable_inr": sum((Decimal(r["outstanding"]) for r in suppliers), Decimal(0)),
+            "customers": [dict(r) for r in customers], "suppliers": [dict(r) for r in suppliers]}

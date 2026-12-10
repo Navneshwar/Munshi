@@ -7,71 +7,102 @@ from sqlalchemy.orm import Session
 from ...actions import Conflict
 
 
-def sales_insights(db: Session, days: int = 7) -> dict:
+def shop_today(db: Session, shop) -> date:
+    return db.execute(text("SELECT (now() AT TIME ZONE timezone)::date FROM shops WHERE id=:shop"),
+                      {"shop": shop}).scalar_one()
+
+
+def resolve_period(db: Session, shop, days: int, start: date | None, end: date | None) -> tuple[date, date]:
+    """Either an explicit start/end (inclusive, shop dates) or the last `days` days ending today."""
+    today = shop_today(db, shop)
+    if start or end:
+        start, end = start or end, end or start
+        if start > end:
+            raise ValueError("start date must be on or before end date")
+        if (end - start).days > 366 * 3:
+            raise ValueError("choose a range of three years or less")
+        return start, end
+    return today - timedelta(days=days - 1), today
+
+
+def buckets(start: date, end: date, rows: dict, value_keys: tuple[str, ...]) -> tuple[str, list[dict]]:
+    """Daily points for ranges up to 62 days, monthly points for longer ranges. Missing days are zero."""
+    monthly = (end - start).days > 62
+    points, current = [], start.replace(day=1) if monthly else start
+    while current <= end:
+        if monthly:
+            following = date(current.year + (current.month == 12), current.month % 12 + 1, 1)
+            keys = [k for k in rows if current <= k < following]
+        else:
+            following = current + timedelta(days=1)
+            keys = [current] if current in rows else []
+        point = {"date": current.isoformat()}
+        for key in value_keys:
+            point[key] = sum((Decimal(rows[k][key]) for k in keys), Decimal(0))
+        points.append(point)
+        current = following
+    return ("month" if monthly else "day"), points
+
+
+def sales_insights(db: Session, days: int = 7, start: date | None = None, end: date | None = None) -> dict:
     shop = db.info.get("shop_id")
     if shop is None:
         raise Conflict("shop context is required")
+    start, end = resolve_period(db, shop, days, start, end)
+    params = {"shop": shop, "start": start, "end": end}
+    in_range = """b.shop_id=:shop AND b.bill_status='posted'
+          AND (b.bill_date AT TIME ZONE s.timezone)::date BETWEEN :start AND :end"""
 
-    daily = db.execute(text("""WITH today AS (
-            SELECT (now() AT TIME ZONE timezone)::date AS day FROM shops WHERE id=:shop
-        )
-        SELECT (b.bill_date AT TIME ZONE s.timezone)::date AS day,
-            count(*) AS bills, sum(b.grand_total) AS sales
-        FROM sales_bills b JOIN shops s ON s.id=b.shop_id CROSS JOIN today t
-        WHERE b.shop_id=:shop AND b.bill_status='posted'
-          AND (b.bill_date AT TIME ZONE s.timezone)::date BETWEEN t.day-(:days-1) AND t.day
-        GROUP BY (b.bill_date AT TIME ZONE s.timezone)::date ORDER BY day"""),
-        {"shop": shop, "days": days}).mappings().all()
-    today = db.execute(text("SELECT (now() AT TIME ZONE timezone)::date FROM shops WHERE id=:shop"),
-                       {"shop": shop}).scalar_one()
-    start = today - timedelta(days=days - 1)
-    by_day = {row["day"]: row for row in daily}
+    daily = db.execute(text(f"""SELECT (b.bill_date AT TIME ZONE s.timezone)::date AS day,
+            count(*) AS bills, sum(b.grand_total) AS sales_inr
+        FROM sales_bills b JOIN shops s ON s.id=b.shop_id WHERE {in_range} GROUP BY 1"""), params).mappings().all()
+    by_day = {row["day"]: {"sales_inr": row["sales_inr"], "completed_bill_count": row["bills"]} for row in daily}
+    granularity, series = buckets(start, end, by_day, ("sales_inr", "completed_bill_count"))
 
-    products = db.execute(text("""WITH today AS (
-            SELECT (now() AT TIME ZONE timezone)::date AS day FROM shops WHERE id=:shop
-        )
-        SELECT l.product_id,l.product_name_snapshot AS product_name,
-            sum(l.quantity) AS units_sold,sum(l.line_total) AS sales_inr
-        FROM sales_bill_lines l JOIN sales_bills b ON b.shop_id=l.shop_id AND b.id=l.sales_bill_id
-        JOIN shops s ON s.id=b.shop_id CROSS JOIN today t
-        WHERE l.shop_id=:shop AND b.bill_status='posted'
-          AND (b.bill_date AT TIME ZONE s.timezone)::date BETWEEN t.day-(:days-1) AND t.day
-        GROUP BY l.product_id,l.product_name_snapshot
-        ORDER BY units_sold DESC,sales_inr DESC,product_name LIMIT 5"""),
-        {"shop": shop, "days": days}).mappings().all()
+    # Every active product, so the screen can rank best / mid / low performers (unsold ones included).
+    products = db.execute(text(f"""SELECT p.id AS product_id,p.name AS product_name,p.base_unit AS unit,
+            COALESCE(t.units_sold,0) AS units_sold,COALESCE(t.sales_inr,0) AS sales_inr,
+            COALESCE(ib.quantity,0) AS stock
+        FROM products p
+        LEFT JOIN (SELECT l.product_id,sum(l.quantity) AS units_sold,sum(l.line_total-l.tax) AS sales_inr
+            FROM sales_bill_lines l JOIN sales_bills b ON b.shop_id=l.shop_id AND b.id=l.sales_bill_id
+            JOIN shops s ON s.id=b.shop_id WHERE {in_range} GROUP BY l.product_id) t ON t.product_id=p.id
+        LEFT JOIN (SELECT product_id,sum(quantity) AS quantity FROM inventory_balances WHERE shop_id=:shop
+            GROUP BY product_id) ib ON ib.product_id=p.id
+        WHERE p.shop_id=:shop AND p.status='active'
+        ORDER BY sales_inr DESC,units_sold DESC,p.name"""), params).mappings().all()
 
-    categories = db.execute(text("""WITH today AS (
-            SELECT (now() AT TIME ZONE timezone)::date AS day FROM shops WHERE id=:shop
-        )
-        SELECT c.id AS category_id,COALESCE(c.name,'Uncategorised') AS category_name,
-            count(DISTINCT b.id) AS completed_bill_count,sum(l.quantity) AS units_sold,
-            sum(l.line_total) AS sales_inr
+    categories = db.execute(text(f"""SELECT c.id AS category_id,COALESCE(c.name,'Uncategorised') AS category_name,
+            count(DISTINCT b.id) AS completed_bill_count,sum(l.quantity) AS units_sold,sum(l.line_total) AS sales_inr
         FROM sales_bill_lines l JOIN sales_bills b ON b.shop_id=l.shop_id AND b.id=l.sales_bill_id
         JOIN shops s ON s.id=b.shop_id LEFT JOIN products p ON p.shop_id=l.shop_id AND p.id=l.product_id
-        LEFT JOIN categories c ON c.shop_id=p.shop_id AND c.id=p.category_id CROSS JOIN today t
-        WHERE l.shop_id=:shop AND b.bill_status='posted'
-          AND (b.bill_date AT TIME ZONE s.timezone)::date BETWEEN t.day-(:days-1) AND t.day
-        GROUP BY c.id,c.name ORDER BY sales_inr DESC,category_name"""),
-        {"shop": shop, "days": days}).mappings().all()
+        LEFT JOIN categories c ON c.shop_id=p.shop_id AND c.id=p.category_id
+        WHERE l.shop_id=:shop AND {in_range.replace("b.shop_id=:shop AND ", "")}
+        GROUP BY c.id,c.name ORDER BY sales_inr DESC,category_name"""), params).mappings().all()
 
-    sales = sum((Decimal(row["sales"]) for row in daily), Decimal(0))
+    bills = db.execute(text(f"""SELECT b.id,b.bill_number,b.bill_date,b.bill_type,b.payment_status,b.grand_total,
+            b.tax_total,c.name AS customer
+        FROM sales_bills b JOIN shops s ON s.id=b.shop_id
+        LEFT JOIN customers c ON c.shop_id=b.shop_id AND c.id=b.customer_id
+        WHERE {in_range} ORDER BY b.bill_date DESC,b.id DESC"""), params).mappings().all()
+
+    sales = sum((Decimal(row["sales_inr"]) for row in daily), Decimal(0))
     bill_count = sum(row["bills"] for row in daily)
-    sales_by_day = []
-    for offset in range(days):
-        current = start + timedelta(days=offset)
-        row = by_day.get(current)
-        sales_by_day.append({"date": current.isoformat(),
-            "sales_inr": Decimal(row["sales"]) if row else Decimal(0),
-            "completed_bill_count": row["bills"] if row else 0})
-
+    by_type = {kind: sum((Decimal(b["grand_total"]) for b in bills if b["bill_type"] == kind), Decimal(0))
+               for kind in ("cash", "credit")}
     return {
-        "period_days": days,
+        "period_days": (end - start).days + 1,
+        "start": start.isoformat(), "end": end.isoformat(), "granularity": granularity,
         "total_sales_inr": sales,
         "completed_bill_count": bill_count,
         "average_bill_inr": sales / bill_count if bill_count else Decimal(0),
-        "sales_by_day": sales_by_day,
-        "best_selling": [dict(row) for row in products],
+        "tax_total_inr": sum((Decimal(b["tax_total"]) for b in bills), Decimal(0)),
+        "cash_sales_inr": by_type["cash"], "credit_sales_inr": by_type["credit"],
+        "sales_by_day": series,
+        "best_selling": [dict(row) for row in products if row["units_sold"]][:5],
+        "product_performance": [dict(row) for row in products],
         "sales_by_category": [dict(row) for row in categories],
+        "bills": [dict(row) for row in bills],
     }
 
 

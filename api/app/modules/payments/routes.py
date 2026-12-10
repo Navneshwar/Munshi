@@ -65,6 +65,11 @@ def allocate_payment(payment_id: UUID, body: AllocationsIn,
                                     idempotency_key)
 
 
+@router.get("/summary")
+def balances_summary(db: Session = Depends(get_db)):
+    return service.balances_summary(db)
+
+
 @router.get("/customers/{customer_id}/outstanding")
 def outstanding(customer_id: UUID, db: Session = Depends(get_db)):
     return service.customer_outstanding(db, customer_id)

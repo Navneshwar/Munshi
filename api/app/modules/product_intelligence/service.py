@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
@@ -6,9 +6,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ...actions import Conflict, NotFound
+from ..analytics.service import buckets, resolve_period
 
 
-def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
+def product_information(db: Session, product_id: UUID, days: int = 30, start: date | None = None,
+                        end: date | None = None) -> dict:
     shop = db.info.get("shop_id")
     if shop is None:
         raise Conflict("shop context is required")
@@ -20,6 +22,8 @@ def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
         {"shop": shop, "product": product_id}).mappings().first()
     if not product:
         raise NotFound("product not found")
+    start, end = resolve_period(db, shop, days, start, end)
+    days = (end - start).days + 1
 
     aliases = db.execute(text("SELECT alias,language,source FROM product_aliases WHERE shop_id=:shop AND product_id=:product ORDER BY alias"),
                          {"shop": shop, "product": product_id}).mappings().all()
@@ -58,8 +62,9 @@ def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
     sales = db.execute(text("""WITH lines AS (
             SELECT l.id,l.quantity,l.line_total FROM sales_bill_lines l
             JOIN sales_bills b ON b.shop_id=l.shop_id AND b.id=l.sales_bill_id
+            JOIN shops s ON s.id=b.shop_id
             WHERE l.shop_id=:shop AND l.product_id=:product AND b.bill_status='posted'
-              AND b.bill_date >= now() - (:days * interval '1 day')
+              AND (b.bill_date AT TIME ZONE s.timezone)::date BETWEEN :start AND :end
         ), allocations AS (
             SELECT a.sales_bill_line_id,
                 sum(a.quantity) FILTER (WHERE a.unit_cost_snapshot IS NOT NULL) AS known_quantity,
@@ -74,7 +79,7 @@ def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
             COALESCE(sum(l.line_total*COALESCE(a.known_quantity,0)/NULLIF(l.quantity,0)),0) AS known_cost_revenue,
             COALESCE(sum(l.line_total*(l.quantity-COALESCE(a.known_quantity,0))/NULLIF(l.quantity,0)),0) AS unknown_cost_revenue
         FROM lines l LEFT JOIN allocations a ON a.sales_bill_line_id=l.id"""),
-        {"shop": shop, "product": product_id, "days": days}).mappings().one()
+        {"shop": shop, "product": product_id, "start": start, "end": end}).mappings().one()
     movement_rows = db.execute(text("""SELECT m.id,m.movement_type,m.quantity,m.unit,m.reason,m.created_at,
         src.name AS from_location,dst.name AS to_location FROM stock_movements m
         LEFT JOIN stock_locations src ON src.shop_id=m.shop_id AND src.id=m.from_location_id
@@ -82,22 +87,25 @@ def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
         WHERE m.shop_id=:shop AND m.product_id=:product ORDER BY m.created_at DESC,m.id DESC LIMIT 50"""),
         {"shop": shop, "product": product_id}).mappings().all()
 
-    daily = db.execute(text("""SELECT (b.bill_date AT TIME ZONE s.timezone)::date AS day,
-            sum(l.quantity) AS units,sum(l.line_total) AS revenue
+    history = db.execute(text("""SELECT b.id AS bill_id,b.bill_number,b.bill_date,b.bill_type,c.name AS customer,
+            l.quantity,l.unit,l.selling_price_snapshot AS unit_price,l.tax,l.line_total,
+            (b.bill_date AT TIME ZONE s.timezone)::date AS day
         FROM sales_bill_lines l JOIN sales_bills b ON b.shop_id=l.shop_id AND b.id=l.sales_bill_id
-        JOIN shops s ON s.id=b.shop_id
+        JOIN shops s ON s.id=b.shop_id LEFT JOIN customers c ON c.shop_id=b.shop_id AND c.id=b.customer_id
         WHERE l.shop_id=:shop AND l.product_id=:product AND b.bill_status='posted'
-          AND b.bill_date >= now() - (:days * interval '1 day') GROUP BY 1"""),
-        {"shop": shop, "product": product_id, "days": days}).mappings().all()
-    by_day = {row["day"]: row for row in daily}
-    today = db.execute(text("SELECT (now() AT TIME ZONE timezone)::date FROM shops WHERE id=:shop"),
-                       {"shop": shop}).scalar_one()
-    sales_by_day = []
-    for offset in range(days - 1, -1, -1):
-        day = today - timedelta(days=offset)
-        row = by_day.get(day)
-        sales_by_day.append({"date": day.isoformat(), "units": row["units"] if row else Decimal(0),
-                             "revenue_inr": row["revenue"] if row else Decimal(0)})
+          AND (b.bill_date AT TIME ZONE s.timezone)::date BETWEEN :start AND :end
+        ORDER BY b.bill_date DESC,b.id DESC"""),
+        {"shop": shop, "product": product_id, "start": start, "end": end}).mappings().all()
+    by_day: dict = {}
+    for row in history:
+        day = by_day.setdefault(row["day"], {"units": Decimal(0), "revenue_inr": Decimal(0)})
+        day["units"] += Decimal(row["quantity"])
+        day["revenue_inr"] += Decimal(row["line_total"])
+    granularity, sales_by_day = buckets(start, end, by_day, ("units", "revenue_inr"))
+    on_hand = db.execute(text("""SELECT sum(remaining_quantity) AS qty,sum(remaining_quantity*unit_cost_snapshot) AS cost
+        FROM stock_batches WHERE shop_id=:shop AND product_id=:product AND status='active'
+          AND remaining_quantity > 0 AND unit_cost_snapshot IS NOT NULL"""),
+        {"shop": shop, "product": product_id}).mappings().one()
 
     stock = sum((Decimal(row["quantity"]) for row in locations), Decimal(0))
     velocity = Decimal(sales["units_sold"]) / Decimal(days)
@@ -106,7 +114,10 @@ def product_information(db: Session, product_id: UUID, days: int = 30) -> dict:
         aliases=[dict(row) for row in aliases], price_history=[dict(row) for row in prices],
         locations=[dict(row) for row in locations], batches=[dict(row) for row in batches],
         suppliers=[dict(row) for row in suppliers], purchase_history=[dict(row) for row in purchases],
-        movements=[dict(row) for row in movement_rows], sales_by_day=sales_by_day,
+        movements=[dict(row) for row in movement_rows], sales_by_day=sales_by_day, granularity=granularity,
+        start=start.isoformat(), end=end.isoformat(),
+        sales_history=[{k: v for k, v in dict(row).items() if k != "day"} for row in history],
+        avg_purchase_cost=(Decimal(on_hand["cost"]) / Decimal(on_hand["qty"])) if on_hand["qty"] else None,
         sales={**dict(sales), "period_days": days, "velocity_per_day": velocity,
                "days_of_stock": stock/velocity if velocity else None,
                "classification": ("selling" if sales["units_sold"] else

@@ -91,14 +91,15 @@ def create_bill_draft(db: Session, *, customer_id: uuid.UUID | None, lines: list
         taxes = Decimal(0)
         prepared = []
         for line in lines:
-            qty, discount, tax = Decimal(line["quantity"]), Decimal(line.get("discount", 0)), Decimal(line.get("tax", 0))
-            if qty <= 0 or discount < 0 or tax < 0:
+            qty, discount = Decimal(line["quantity"]), Decimal(line.get("discount", 0))
+            tax = Decimal(line["tax"]) if line.get("tax") is not None else None
+            if qty <= 0 or discount < 0 or (tax is not None and tax < 0):
                 raise ValueError("quantity must be positive; discount and tax cannot be negative")
             if qty != qty.quantize(Decimal("0.001")) or any(
-                amount != amount.quantize(CENT) for amount in (discount, tax)
+                amount != amount.quantize(CENT) for amount in (discount, tax or Decimal(0))
             ):
                 raise ValueError("quantity supports 3 decimal places and bill amounts support 2")
-            product = db.execute(text("""SELECT id,name,product_code,base_unit,current_selling_price
+            product = db.execute(text("""SELECT id,name,product_code,base_unit,current_selling_price,tax_rate
                 FROM products WHERE shop_id=:shop AND id=:id AND status='active' FOR SHARE"""),
                 {"shop": shop, "id": line["product_id"]}).mappings().first()
             if not product:
@@ -108,6 +109,9 @@ def create_bill_draft(db: Session, *, customer_id: uuid.UUID | None, lines: list
             gross = (qty * Decimal(product["current_selling_price"])).quantize(CENT, rounding=ROUND_HALF_UP)
             if discount > gross:
                 raise ValueError("line discount cannot exceed its subtotal")
+            if tax is None:  # GST from the product's rate; an unknown rate adds no tax.
+                rate = product["tax_rate"]
+                tax = ((gross - discount) * Decimal(rate) / 100).quantize(CENT, rounding=ROUND_HALF_UP) if rate else Decimal(0)
             total = gross - discount + tax
             subtotal += gross
             discounts += discount

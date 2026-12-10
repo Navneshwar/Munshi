@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -20,6 +21,7 @@ class BillLineIn(BaseModel):
 
 class BillDraftIn(BaseModel):
     customer_id: UUID | None = None
+    bill_type: Literal["cash", "credit"] | None = None
     lines: list[BillLineIn] = Field(min_length=1, max_length=100)
 
 
@@ -33,7 +35,7 @@ def create_draft(body: BillDraftIn, idempotency_key: str = Header(min_length=1, 
                  db: Session = Depends(get_db)):
     lines = [line.model_dump() for line in body.lines]
     return service.create_bill_draft(db, customer_id=body.customer_id, lines=lines,
-                                     idempotency_key=idempotency_key)
+                                     idempotency_key=idempotency_key, bill_type=body.bill_type)
 
 
 @router.get("/{bill_id}")

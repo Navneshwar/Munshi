@@ -13,7 +13,7 @@ import os
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from .db import DEFAULT_SHOP_ID, get_db
 from .modules.billing import service as billing_service
+from .sample_history import add_history as add_sample_history
 from .modules.inventory import service as inventory_service
 from .modules.purchasing import service as purchasing_service
 
@@ -156,6 +157,7 @@ class BillLineIn(BaseModel):
 class BillIn(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=200)
     customer_id: uuid.UUID | None = None
+    bill_type: Literal["cash", "credit"] | None = None
     lines: list[BillLineIn] = Field(min_length=1, max_length=100)
 
 
@@ -1574,7 +1576,7 @@ def _create_bill(body: BillIn, db: Session, *, transactional: bool = True):
     saved = billing_service.create_bill_draft(
         db, customer_id=body.customer_id,
         lines=[{"product_id": line.product_id, "quantity": line.quantity} for line in body.lines],
-        idempotency_key=body.idempotency_key, transactional=transactional,
+        idempotency_key=body.idempotency_key, transactional=transactional, bill_type=body.bill_type,
     )
     return _sales_bill(db, saved["id"])
 
@@ -1767,6 +1769,7 @@ def load_sample_store(db: Session = Depends(get_db)):
             customers_by_name[name] = _one(db, "INSERT INTO customers(shop_id,name,phone,customer_type) VALUES(:shop,:name,:phone,'retail') RETURNING id",
                 shop=shop, name=name, phone=f"+91978000000{i}")["id"]
         locations = _locations(db)
+        history_products = []
         attention = {"PVC Pipe", "Fan Belt A42", "GI Clamp", "Truck Air Filter"}
         for i, name in enumerate(product_names):
             price = Decimal(80 + (i * 37) % 920)
@@ -1779,6 +1782,7 @@ def load_sample_store(db: Session = Depends(get_db)):
             db.execute(text("INSERT INTO product_aliases(shop_id,product_id,alias,normalized_alias,language) VALUES(:shop,:product,:alias,:normalized,'en')"),
                        {"shop": shop, "product": product["id"], "alias": alias, "normalized": " ".join(alias.split())})
             supplier_id = suppliers_by_name[supplier_names[i % len(supplier_names)]]
+            history_products.append({"id": product["id"], "name": name, "price": price, "supplier": supplier_id})
             db.execute(text("""INSERT INTO supplier_products(shop_id,supplier_id,product_id,supplier_product_name,
                 quoted_price,currency_code) VALUES(:shop,:supplier,:product,:name,:price,'INR')"""),
                 {"shop": shop, "supplier": supplier_id, "product": product["id"], "name": name,
@@ -1803,12 +1807,14 @@ def load_sample_store(db: Session = Depends(get_db)):
                 SELECT :shop,:customer,p.name,p.id,:qty,p.base_unit,'waiting' FROM products p
                 WHERE p.shop_id=:shop AND p.name=:name RETURNING id""", shop=shop,
                 customer=customers_by_name[customer_name], qty=Decimal(qty), name=product_names[product_index])
+        history = add_sample_history(db, shop, history_products, customers_by_name, suppliers_by_name, locations)
         actual = _one(db, """SELECT
             (SELECT count(*) FROM products WHERE shop_id=:shop) AS items,
             (SELECT count(*) FROM product_aliases WHERE shop_id=:shop) AS aliases,
             (SELECT count(*) FROM customers WHERE shop_id=:shop) AS customers,
             (SELECT count(*) FROM suppliers WHERE shop_id=:shop) AS suppliers,
             (SELECT count(*) FROM customer_requests WHERE shop_id=:shop) AS requests""", shop=shop)
+        actual.update(history)
         metadata = {"counts": actual, "products": actual["items"], "customers": actual["customers"],
                     "suppliers": actual["suppliers"], "requests": actual["requests"],
                     "showcase_and_godown_stock": True}

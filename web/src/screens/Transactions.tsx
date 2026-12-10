@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getBills, getCustomers, getPayments, getPurchases, getSuppliers, type Bill, type CustomerProfile, type Payment, type PurchaseBill, type RecordId, type SupplierProfile } from '../api'
+import DataButtons from '../components/DataButtons'
 import Pagination from '../components/Pagination'
 
 type Filter = 'all' | 'sales' | 'purchases' | 'payments'
@@ -34,6 +35,7 @@ export default function Transactions() {
   const pageRows = visibleRows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
   return <section className="data-screen transaction-screen">
     <div className="screen-heading"><div><span className="eyebrow">SHOP ACTIVITY</span><h2>Transactions</h2><p>Sales, purchases and recorded payments.</p></div><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div>
+    <DataButtons exports={[{ module: 'sales', label: 'sales' }, { module: 'purchases', label: 'purchases' }, { module: 'payments', label: 'payments' }]} />
     <div className="section-tabs transaction-tabs" aria-label="Transaction type">{filters.map(option => <button key={option.id} aria-pressed={filter === option.id} onClick={() => { setFilter(option.id); setPage(1) }}>{option.label}{option.id === 'all' ? ` (${rows.length})` : ` (${rows.filter(row => row.group === option.id).length})`}</button>)}</div>
     {busy && rows.length === 0 && <p className="status-card">Loading transactions…</p>}
     {error && <div className="error-card" role="alert">{error} <button onClick={() => void refresh()}>Try again</button></div>}

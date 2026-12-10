@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   getAuditEvents: vi.fn(), getProductInformation: vi.fn(),
 }))
 vi.mock('../api', async importOriginal => ({
-  ...await importOriginal<typeof import('../api')>(),
+  ...await importOriginal<typeof import('../api')>(), getBalances: vi.fn().mockResolvedValue({ total_receivable_inr: 1200, total_payable_inr: 800, customers: [{ id: 1, name: 'Murugan', outstanding: 1200, open_bills: 2 }], suppliers: [{ id: 3, name: 'Kumar', outstanding: 800, open_bills: 1 }] }),
   ...mocks,
 }))
 
@@ -35,7 +35,8 @@ describe('Catalogue, purchasing, and data tools', () => {
       category_id: null, category_name: 'Pipes', size_value: null, size_unit: null, base_unit: 'pcs', reorder_level: 2,
       description: null, current_selling_price: 30, status: 'active', aliases: [], locations: [{ id: 'showcase', name: 'Showcase', quantity: 8 }],
       batches: [], suppliers: [], purchase_history: [], price_history: [], movements: [],
-      sales_by_day: [{ date: '2026-12-09', units: 2, revenue_inr: 60 }],
+      sales_by_day: [{ date: '2026-12-08', units: 0, revenue_inr: 0 }, { date: '2026-12-09', units: 2, revenue_inr: 60 }], granularity: 'day', start: '2026-12-01', end: '2026-12-31', avg_purchase_cost: 10, tax_rate: 18,
+      sales_history: [{ bill_id: 'b1', bill_number: 'S-00001', bill_date: '2026-12-09T10:00:00+05:30', bill_type: 'cash', customer: null, quantity: 2, unit: 'pcs', unit_price: 30, tax: 10.8, line_total: 70.8 }],
       sales: { units_sold: 2, revenue: 60, known_cost_units: 2, unknown_cost_units: 0, known_cogs: 20, known_cost_revenue: 60, unknown_cost_revenue: 0, period_days: 30, velocity_per_day: 0.0667, days_of_stock: 120, classification: 'selling', gross_profit_on_known_cost: 40 },
       stock_investment: { known_cost_inr: 80, unknown_cost_quantity: 0 },
     })
@@ -117,11 +118,14 @@ describe('Catalogue, purchasing, and data tools', () => {
     mocks.getCatalogue.mockResolvedValue([{ id: 'product-1', name: 'PVC pipe', brand: null, manufacturer_name: null, variant: null, product_code: null, category_id: null, size_value: null, size_unit: null, base_unit: 'pcs', reorder_level: 2, description: null, current_selling_price: 30, status: 'active' }])
     render(<Modules />)
     fireEvent.click(screen.getByRole('button', { name: 'Product information' }))
-    expect(await screen.findByText('Sales by day, last 30 days')).toBeTruthy()
-    expect(screen.getByRole('img', { name: 'Units sold per day for PVC pipe' })).toBeTruthy()
-    expect(screen.getByText('Stock value (known cost)')).toBeTruthy()
-    expect(screen.getByText(/gross profit on known-cost units ₹40/)).toBeTruthy()
-    expect(mocks.getProductInformation).toHaveBeenCalledWith('product-1')
+    expect(await screen.findByText('Sales of this product')).toBeTruthy()
+    expect(screen.getByText('Avg. purchase cost')).toBeTruthy()
+    expect(screen.getByText('+ GST 18%')).toBeTruthy()
+    expect(screen.getByRole('figure', { name: 'Units of PVC pipe sold' })).toBeTruthy()
+    expect(screen.getByText('Quantity (pcs)', { selector: '.line-chart-ytitle' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'Sales History' }))
+    expect(await screen.findByText('S-00001')).toBeTruthy()
+    expect(mocks.getProductInformation).toHaveBeenCalledWith('product-1', expect.objectContaining({ start: expect.any(String), end: expect.any(String) }))
   })
 })
 

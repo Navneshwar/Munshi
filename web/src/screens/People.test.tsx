@@ -4,7 +4,7 @@ import People from './People'
 
 const mocks = vi.hoisted(() => ({ getCustomers: vi.fn(), getSuppliers: vi.fn(), createCustomer: vi.fn(), createSupplier: vi.fn(), updateCustomer: vi.fn(), updateSupplier: vi.fn(), deleteCustomer: vi.fn(), deleteSupplier: vi.fn() }))
 vi.mock('../api', async importOriginal => ({
-  ...await importOriginal<typeof import('../api')>(),
+  ...await importOriginal<typeof import('../api')>(), getBalances: vi.fn().mockResolvedValue({ total_receivable_inr: 1200, total_payable_inr: 800, customers: [{ id: 1, name: 'Murugan', outstanding: 1200, open_bills: 2 }], suppliers: [{ id: 3, name: 'Kumar', outstanding: 800, open_bills: 1 }] }),
   getCustomers: mocks.getCustomers, getSuppliers: mocks.getSuppliers,
   createCustomer: mocks.createCustomer, createSupplier: mocks.createSupplier,
   updateCustomer: mocks.updateCustomer, updateSupplier: mocks.updateSupplier,

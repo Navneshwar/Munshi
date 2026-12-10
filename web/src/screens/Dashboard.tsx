@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import SupplierOrders from './SupplierOrders'
 import { getBriefing, getInventoryAttention, getPurchases, getReminders, getSalesInsights, getSettings, parseApiDate, type AttentionItem, type Briefing, type Reminder, type RequestItem } from '../api'
 import { Badge, CardHeader, Icon, card, money, screen, textLink } from '../components/ui'
+import { LineChart } from '../components/charts'
+import Balance from '../components/BalanceTiles'
 
 type Page = 'Billing' | 'Stock' | 'Requests' | 'Customers' | 'Business' | 'Transactions' | 'Reminders' | 'Purchases' | 'Catalogue'
 type Insight = 'stock' | 'waiting' | 'callbacks'
@@ -9,8 +11,6 @@ type Row = { key: string; title: string; detail: string }
 type Day = { date: string; sales_inr: number }
 
 const dateKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-const shortDate = (key: string) => new Date(`${key}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
-const compact = (value: number) => value >= 100000 ? `${+(value / 100000).toFixed(2)}L` : value >= 1000 ? `${+(value / 1000).toFixed(1)}k` : `${value}`
 const greeting = () => { const hour = new Date().getHours(); return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening' }
 
 // Fill every day of the period so days without sales show as ₹0 instead of disappearing.
@@ -26,42 +26,20 @@ function SalesGraph({ week }: { week: Day[] }) {
   const [period, setPeriod] = useState<'Weekly' | 'Monthly'>('Weekly')
   const [month, setMonth] = useState<Day[] | null>(null)
   const [monthError, setMonthError] = useState('')
-  const [active, setActive] = useState<number | null>(null)
   useEffect(() => {
     if (period !== 'Monthly' || month) return
     getSalesInsights(30).then(data => setMonth(lastDays(30, data.sales_by_day))).catch(reason => setMonthError(reason instanceof Error ? reason.message : 'Monthly sales are unavailable.'))
   }, [period, month])
   const days = period === 'Weekly' ? lastDays(7, week) : month
   const total = days?.reduce((sum, day) => sum + day.sales_inr, 0) ?? 0
-  const step = Math.max(500, Math.ceil(Math.max(0, ...(days ?? []).map(d => d.sales_inr)) / 2000) * 500)
-  const x = (i: number) => days && days.length > 1 ? 3 + 94 * i / (days.length - 1) : 50
-  const y = (amount: number) => 100 - amount / (4 * step) * 100
-  const points = (days ?? []).map((day, i) => `${x(i)},${y(day.sales_inr)}`)
-  const activeDay = active === null || !days ? null : days[active]
-  const labels = days ? (period === 'Weekly' ? days.map((_, i) => i) : [0, 5, 10, 15, 20, 25, days.length - 1]) : []
   return <section className={`${card} px-5 pt-5 pb-4 sm:px-6`}>
     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
       <div><h2 className="m-0 text-[17px] font-bold tracking-[-.3px]">Sales overview</h2><p className="mt-1 mb-0 text-sm text-muted">Completed sales for the {period === 'Weekly' ? 'last 7 days' : 'last 30 days'}</p></div>
-      <div role="group" aria-label="Sales period" className="inline-flex gap-0.5 rounded-[9px] border border-line bg-[#f3f6f3] p-0.5">{(['Weekly', 'Monthly'] as const).map(option => <button key={option} type="button" aria-pressed={period === option} onClick={() => { setPeriod(option); setActive(null) }} className={`min-h-11 rounded-[7px] border-0 px-3.5 text-sm font-semibold ${option === period ? 'bg-white text-pine shadow-[0_1px_3px_#23442d26]' : 'bg-transparent text-muted hover:bg-mint'}`}>{option}</button>)}</div>
+      <div role="group" aria-label="Sales period" className="inline-flex gap-0.5 rounded-[9px] border border-line bg-[#f3f6f3] p-0.5">{(['Weekly', 'Monthly'] as const).map(option => <button key={option} type="button" aria-pressed={period === option} onClick={() => setPeriod(option)} className={`min-h-11 rounded-[7px] border-0 px-3.5 text-sm font-semibold ${option === period ? 'bg-white text-pine shadow-[0_1px_3px_#23442d26]' : 'bg-transparent text-muted hover:bg-mint'}`}>{option}</button>)}</div>
     </div>
     {!days ? <p className="mt-5 text-sm text-muted">{monthError || 'Loading monthly sales…'}</p> : <>
       <div className="mt-5"><div className="text-sm font-medium text-muted">{period === 'Weekly' ? 'Last 7 days total' : 'Last 30 days total'}</div><div className="mt-0.5 text-[30px] leading-tight font-bold tracking-[-1.1px] tabular-nums" aria-live="polite">{money(total)}</div></div>
-      {total === 0 && <p className="mt-2 mb-0 text-sm text-muted">No completed sales in this period yet.</p>}
-      <div className="mt-5 grid grid-cols-[47px_minmax(0,1fr)] text-xs text-muted">
-        <div className="relative h-[154px] sm:h-[169px]" aria-hidden="true">{[4, 3, 2, 1, 0].map(n => <span key={n} style={{ top: `${100 - n * 25}%` }} className="absolute right-2 -translate-y-1/2 whitespace-nowrap">₹{compact(n * step)}</span>)}</div>
-        <div>
-          <div className="relative h-[154px] sm:h-[169px]" onMouseLeave={() => setActive(null)}>
-            {[0, 25, 50, 75, 100].map(n => <div key={n} className="absolute inset-x-0 border-t border-[#e7ece8]" style={{ top: `${n}%` }} />)}
-            <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full overflow-visible">
-              <polygon points={`${x(0)},100 ${points.join(' ')} ${x(days.length - 1)},100`} fill="#edf5ef" fillOpacity=".8" />
-              <polyline points={points.join(' ')} vectorEffect="non-scaling-stroke" fill="none" stroke="#397750" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-            </svg>
-            {days.map((day, i) => <button key={day.date} type="button" aria-label={`${shortDate(day.date)}: ${money(day.sales_inr)}`} onFocus={() => setActive(i)} onBlur={() => setActive(null)} onMouseEnter={() => setActive(i)} onClick={() => setActive(i)} style={{ left: `${x(i)}%`, top: `${y(day.sales_inr)}%` }} className={`absolute grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-0 bg-transparent p-0 ${active === i ? 'z-10' : ''}`}><span className={`rounded-full border-2 border-white bg-[#397750] ${active === i ? 'size-3.5 ring-2 ring-[#bcd8c4]' : period === 'Weekly' ? 'size-2.5' : 'size-2'}`} /></button>)}
-            {activeDay && <div role="status" className="pointer-events-none absolute z-20 min-w-[95px] rounded-lg border border-line bg-white px-2.5 py-1.5 text-left shadow-md" style={{ left: `clamp(48px, ${x(active!)}%, calc(100% - 48px))`, top: `${y(activeDay.sales_inr)}%`, transform: y(activeDay.sales_inr) > 36 ? 'translate(-50%, calc(-100% - 12px))' : 'translate(-50%, 14px)' }}><div>{shortDate(activeDay.date)}</div><div className="mt-0.5 font-bold text-ink">{money(activeDay.sales_inr)}</div></div>}
-          </div>
-          <div className="relative mt-3 h-5" aria-hidden="true">{labels.map((i, index) => <span key={i} style={{ left: `${x(i)}%` }} className={`absolute -translate-x-1/2 whitespace-nowrap ${period === 'Monthly' && index % 2 === 1 ? 'hidden sm:inline' : ''}`}>{period === 'Weekly' ? new Date(`${days[i].date}T12:00:00`).toLocaleDateString('en-IN', { weekday: 'short' }) : new Date(`${days[i].date}T12:00:00`).getDate()}</span>)}</div>
-        </div>
-      </div>
+      {total === 0 ? <p className="mt-2 mb-0 text-sm text-muted">No completed sales in this period yet.</p> : <LineChart title="Completed sales in rupees" unit={{ kind: 'inr' }} points={days.map(day => ({ date: day.date, value: day.sales_inr }))} />}
     </>}
   </section>
 }
@@ -127,6 +105,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (page: Page) => 
     {busy && !briefing && <p className={`${card} p-5 text-sm text-muted`}>Loading your shop overview…</p>}
     {error && <div className="mb-5 rounded-lg bg-[#fbf0df] p-3 text-sm font-medium text-[#724616]" role="alert">{error} <button className={`${textLink} border-0 bg-transparent p-0`} onClick={() => void refresh()}>Try again</button></div>}
     {briefing && <>
+      <Balance />
       <div className="mb-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-3.5" aria-label="Shop overview metrics">
         {metrics.map(([title, value, note, icon]) => <section key={title} className={`${card} px-4 py-3.5`}>
           <div className="flex min-h-9 items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name={icon} size={17} /></span><h2 className="m-0 text-sm leading-tight font-semibold">{title}</h2></div>

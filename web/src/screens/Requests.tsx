@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { createRequest, getCustomers, getItems, getRequest, getRequests, markCalled, parseApiDate, undoRequest, updateRequestStatus, type CustomerProfile, type RecordId, type RequestItem, type StockItem } from '../api'
+import DataButtons from '../components/DataButtons'
 import Pagination from '../components/Pagination'
 
 type Filter = '' | 'waiting' | 'arrived' | 'called'
@@ -48,6 +49,7 @@ export default function Requests() {
   const pageItems = items.slice((currentPage - 1) * pageSize, currentPage * pageSize)
 
   return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">CUSTOMER FOLLOW-UP</span><h2>Requests</h2></div><div className="row-actions"><button className="refresh" onClick={() => void refresh()} disabled={busy}>Refresh</button><button className="primary-action" onClick={() => setAdding(value => !value)}>Add request</button></div></div>
+    <DataButtons exports={[{ module: 'requests', label: 'requests' }]} />
     <form className="stock-search" onSubmit={event => { event.preventDefault(); void refresh() }}><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search customer or item" aria-label="Search requests"/><select aria-label="Filter requests" value={filter} onChange={event => { setFilter(event.target.value as Filter) }}><option value="">Active requests</option><option value="waiting">Waiting</option><option value="arrived">Arrived</option><option value="called">Called</option></select><button disabled={busy}>Search</button></form>
     {adding && <form className="receive-form contact-form" onSubmit={event => void add(event)}><h3>Record customer request</h3><label>Customer<select value={customerId} onChange={event => setCustomerId(event.target.value)}><option value="">Unknown customer</option>{customers.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label><label>Known product<select value={itemId} onChange={event => setItemId(event.target.value)}><option value="">Enter product name below</option>{products.map(product => <option key={product.id} value={product.id}>{product.label}</option>)}</select></label>{!itemId && <label>Product name<input required value={itemText} onChange={event => setItemText(event.target.value)} /></label>}<label>Quantity<input required min="1" step="1" type="number" value={count} onChange={event => setCount(event.target.value)} /></label><div className="row-actions"><button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save request'}</button><button type="button" className="refresh" onClick={() => setAdding(false)}>Cancel</button></div></form>}
     {busy && !items.length && <p className="status-card">Loading requests…</p>}{error && <p className="error-card" role="alert">{error}</p>}{!busy && !error && !items.length && <p className="empty-card">No customer requests found.</p>}

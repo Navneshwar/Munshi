@@ -64,6 +64,16 @@ describe('Billing workflow', () => {
     expect(mocks.completeBill).not.toHaveBeenCalled()
   })
 
+  it('keeps Credit bill clickable and asks for a customer instead of hanging', async () => {
+    render(<Billing />)
+    fireEvent.click(await screen.findByRole('button', { name: /New Bill/ }))
+    const credit = screen.getByRole('button', { name: 'Credit bill' })
+    expect((credit as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(credit)
+    expect(credit.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText(/a credit bill needs someone to owe the amount/)).toBeTruthy()
+  })
+
   it('does not let an item with an unknown price be added', async () => {
     render(<Billing />)
     fireEvent.click(await screen.findByRole('button', { name: /New Bill/ }))

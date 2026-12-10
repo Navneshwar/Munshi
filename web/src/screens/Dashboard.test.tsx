@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Dashboard from './Dashboard'
 
 const mocks = vi.hoisted(() => ({ getBriefing: vi.fn(), getInventoryAttention: vi.fn(), getReminders: vi.fn(), getPurchases: vi.fn(), getSettings: vi.fn(), getSalesInsights: vi.fn(), onNavigate: vi.fn() }))
-vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof import('../api')>(), getBriefing: mocks.getBriefing, getInventoryAttention: mocks.getInventoryAttention, getReminders: mocks.getReminders, getPurchases: mocks.getPurchases, getSettings: mocks.getSettings, getSalesInsights: mocks.getSalesInsights }))
+vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof import('../api')>(), getBalances: vi.fn().mockResolvedValue({ total_receivable_inr: 1200, total_payable_inr: 800, customers: [{ id: 1, name: 'Murugan', outstanding: 1200, open_bills: 2 }], suppliers: [{ id: 3, name: 'Kumar', outstanding: 800, open_bills: 1 }] }), getBriefing: mocks.getBriefing, getInventoryAttention: mocks.getInventoryAttention, getReminders: mocks.getReminders, getPurchases: mocks.getPurchases, getSettings: mocks.getSettings, getSalesInsights: mocks.getSalesInsights }))
 
 describe('Home dashboard', () => {
   beforeEach(() => {

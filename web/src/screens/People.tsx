@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { createCustomer, createSupplier, deleteCustomer, deleteSupplier, getCustomers, getSuppliers, updateCustomer, updateSupplier, type CustomerProfile, type RecordId, type SupplierProfile } from '../api'
+import DataButtons from '../components/DataButtons'
+import Balance from '../components/BalanceTiles'
 import Pagination from '../components/Pagination'
 
 type Kind = 'customers' | 'suppliers'
@@ -73,6 +75,8 @@ export default function People({ initialKind = 'customers', onKindChange }: { in
   }
 
   return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">SHOP DIRECTORY</span><h2>{kind === 'customers' ? 'Customers' : 'Suppliers'}</h2><p>Manage {kind}, contact details and purchase history.</p></div><div className="row-actions"><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button>{!adding && !editing && <button className="primary-action" onClick={() => { setAdding(true); setName(''); setContact('') }}>＋ Add {kind === 'customers' ? 'customer' : 'supplier'}</button>}</div></div>
+    <Balance />
+    <DataButtons key={kind} exports={[{ module: kind, label: kind }]} importModule={kind} onImported={() => void refresh()} />
     <div className="section-tabs" aria-label="People type"><button aria-pressed={kind === 'customers'} onClick={() => { setKind('customers'); onKindChange?.('customers'); setQuery(''); setPage(1); setAdding(false); setEditing(null); setNotice('') }}>Customers</button><button aria-pressed={kind === 'suppliers'} onClick={() => { setKind('suppliers'); onKindChange?.('suppliers'); setQuery(''); setPage(1); setAdding(false); setEditing(null); setNotice('') }}>Suppliers</button></div>
     <form className="stock-search" onSubmit={event => { event.preventDefault(); setPage(1); void refresh() }}><input value={query} onChange={event => setQuery(event.target.value)} placeholder={`Search ${kind}`} aria-label={`Search ${kind}`} /><button disabled={busy}>Search</button></form>
     {(adding || editing) && <form className="receive-form contact-form" onSubmit={event => void save(event)}><h3>{editing ? 'Edit' : 'Add'} {kind === 'customers' ? 'customer' : 'supplier'}</h3><label>Name<input required value={name} onChange={event => setName(event.target.value)} /></label><label>{kind === 'customers' ? 'Phone' : 'WhatsApp'}<input value={contact} onChange={event => setContact(event.target.value)} /></label><div className="row-actions"><button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button><button type="button" className="refresh" onClick={() => { setAdding(false); setEditing(null); setError('') }}>Cancel</button></div></form>}

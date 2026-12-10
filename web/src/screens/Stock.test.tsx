@@ -46,7 +46,7 @@ describe('Stock receiving', () => {
     fireEvent.change(screen.getAllByLabelText('Quantity')[0], { target: { value: '4' } })
     fireEvent.click(screen.getByRole('button', { name: 'Receive stock' }))
 
-    await waitFor(() => expect(mocks.receiveStock).toHaveBeenCalledWith('11', 4, 'godown', expect.any(String)))
+    await waitFor(() => expect(mocks.receiveStock).toHaveBeenCalledWith('11', 4, 'godown', expect.any(String), { lot_number: null, unit_cost: null, expiry_date: null }))
     expect(await screen.findByText(/Customers to call/)).toBeTruthy()
     expect(screen.getByText(/The requested filter has arrived\. Please call\./)).toBeTruthy()
   })

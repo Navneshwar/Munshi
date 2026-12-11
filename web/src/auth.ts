@@ -35,3 +35,24 @@ export async function signInWithGoogle() {
   if (error) throw new Error(error.message)
 }
 export const signOut = async () => { await client?.auth.signOut() }
+
+export async function signInPassword(email: string, password: string) {
+  const { error } = await client!.auth.signInWithPassword({ email, password })
+  if (error) throw new Error(error.message)
+}
+export async function signUpPassword(email: string, password: string) {
+  const { error } = await client!.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin } })
+  if (error) throw new Error(error.message)
+}
+export async function resendConfirmation(email: string) {
+  const { error } = await client!.auth.resend({ type: 'signup', email, options: { emailRedirectTo: window.location.origin } })
+  if (error) throw new Error(error.message)
+}
+export async function sendReset(email: string) {
+  const { error } = await client!.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
+  if (error) throw new Error(error.message)
+}
+export async function updatePassword(password: string) {
+  const { error } = await client!.auth.updateUser({ password })
+  if (error) throw new Error(error.message)
+}

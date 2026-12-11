@@ -131,3 +131,31 @@ def test_demo_button_fills_only_the_callers_empty_shop_and_never_overwrites():
     before = len(client.get("/api/products", headers=a).json())
     client.post("/api/sample-data", headers=a)  # pressing again never duplicates
     assert len(client.get("/api/products", headers=a).json()) == before
+
+
+def _import(owner, csv_text):
+    r = client.post("/api/data/imports/products/preview?file_name=items.csv", content=csv_text.encode(), headers=owner)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_csv_import_can_set_opening_stock():
+    owner = hdr("stock@x.com")
+    csv_text = ("name,brand,base_unit,opening_stock\n"
+                "PVC pipe,Supreme,pcs,12\nElbow,Supreme,pcs,\nTape,Anchor,pcs,0\n").replace("\n", "\n")
+    preview = _import(owner, csv_text)
+    assert preview["status"] == "ready"
+    assert client.post(f"/api/data/imports/{preview['id']}/commit", headers=owner).status_code == 200
+    client.post(f"/api/data/imports/{preview['id']}/commit", headers=owner)  # a repeat must not double the stock
+    stock = {i["name"]: (i["showcase"], i["godown"]) for i in client.get("/api/items", headers=owner).json()}
+    assert stock["PVC pipe"] == (12, 0) and stock["Elbow"] == (0, 0) and stock["Tape"] == (0, 0)
+    assert "opening_stock" not in client.get("/api/items", headers=hdr("other@x.com")).text  # other shops untouched
+
+
+def test_csv_import_rejects_a_bad_opening_stock_and_saves_nothing():
+    owner = hdr("stock2@x.com")
+    for bad in ("abc", "-5"):
+        preview = _import(owner, f"name,brand,base_unit,opening_stock\nPipe,Supreme,pcs,{bad}\n")
+        assert preview["status"] == "invalid" and "opening_stock" in preview["rows"][0]["errors"][0]
+        assert client.post(f"/api/data/imports/{preview['id']}/commit", headers=owner).status_code == 409
+    assert client.get("/api/items", headers=owner).json() == []

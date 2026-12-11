@@ -35,7 +35,7 @@ def main() -> None:
     customer = expect(client.post("/api/customers", json={"name": "Smoke Customer", "phone": "919800000000"}), 201)
     category = expect(client.post("/api/catalogue/categories", json={"name": "Smoke Hardware"}), 201)
     catalogue_product = expect(client.post("/api/catalogue/products", json={
-        "name": "Smoke Catalogue Bolt", "base_unit": "pcs", "category_id": category["id"],
+        "name": "Smoke Catalogue Bolt", "brand": "SmokeBrand", "base_unit": "pcs", "category_id": category["id"],
         "current_selling_price": 3.25, "aliases": ["smoke bolt"],
     }), 201)
     assert catalogue_product["category_id"] == category["id"]
@@ -43,7 +43,7 @@ def main() -> None:
     assert len(expect(client.get(f"/api/catalogue/products/{catalogue_product['id']}/price-history"))) == 2
     assert expect(client.get("/api/catalogue/products/resolve?q=smoke%20bolt"))["status"] == "matched"
     product = expect(client.post("/api/items", json={
-        "name": "Smoke PVC Pipe", "size": "3/4 inch", "unit": "length", "price_inr": 10,
+        "name": "Smoke PVC Pipe", "brand": "SmokeBrand", "size": "3/4 inch", "unit": "length", "price_inr": 10,
         "reorder_level": 2, "supplier_id": supplier["id"], "aliases": ["smoke pipe"], "godown": 3,
     }), 201)
     assert product["size"] == "0.75 inch" and product["supplier_id"] == supplier["id"]
@@ -56,7 +56,7 @@ def main() -> None:
         "customer_id": customer["id"], "item_id": product["id"], "count": 2,
     }), 201)
     assert requested["value_inr"] == 20 and requested["status"] == "waiting"
-    empty = expect(client.post("/api/items", json={"name": "Smoke Empty Filter", "price_inr": 5}), 201)
+    empty = expect(client.post("/api/items", json={"name": "Smoke Empty Filter", "brand": "SmokeBrand", "price_inr": 5}), 201)
     waiting = expect(client.post("/api/requests", json={
         "customer_id": customer["id"], "item_id": empty["id"], "count": 3,
     }), 201)
@@ -131,7 +131,7 @@ def main() -> None:
     after_voice_sale = next(item for item in expect(client.get("/api/inventory")) if item["id"] == product["id"])
     assert after_voice_sale["showcase"] == 2 and after_voice_sale["godown"] == 2
 
-    purchase_product = expect(client.post("/api/items", json={"name": "Smoke Purchase Product"}), 201)
+    purchase_product = expect(client.post("/api/items", json={"name": "Smoke Purchase Product", "brand": "SmokeBrand"}), 201)
     purchase = expect(client.post("/api/purchases", json={"supplier_id": supplier["id"], "bill_date": date.today().isoformat(),
         "lines": [{"product_id": purchase_product["id"], "quantity": 5, "unit": "pcs", "unit_cost": 2.5}]}), 201)
     posted_purchase = expect(client.post(f"/api/purchases/{purchase['id']}/post"))
@@ -164,7 +164,7 @@ def main() -> None:
     assert insights["called_back_count"] >= 1 and insights["called_back_value_inr"] >= 20
 
     preview = expect(client.post("/api/data/imports/products/preview?file_name=smoke.csv",
-        content=b"name,base_unit,current_selling_price\r\nSmoke Imported,pcs,7\r\n",
+        content=b"name,brand,base_unit,current_selling_price\r\nSmoke Imported,SmokeBrand,pcs,7\r\n",
         headers={"Content-Type": "text/csv"}))
     assert preview["status"] == "ready" and preview["counts"]["valid"] == 1
     expect(client.post(f"/api/data/imports/{preview['id']}/commit"))

@@ -1021,6 +1021,16 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
                   "reply_en": f"Bill completed. Total ₹{bill_result['total_inr']}."}
     elif payload.get("type") == "purchase":
         purchase = purchasing_service.post(db, uuid.UUID(payload["purchase_id"]), transactional=False)
+        # This proposal represents goods explicitly reported as physically
+        # delivered. Posting the purchase alone records only the payable.
+        for line in purchase["lines"]:
+            remaining = Decimal(line["quantity"]) - Decimal(line["received_quantity"])
+            if remaining > 0:
+                _receive_stock(uuid.UUID(str(line["product_id"])), remaining, "godown", db,
+                    commit=False, supplier_id=uuid.UUID(str(purchase["supplier_id"])),
+                    purchase_bill_line_id=uuid.UUID(str(line["id"])), unit_cost=Decimal(line["unit_cost"]),
+                    idempotency_key=f"voice-receipt:{proposal_id}:{line['id']}")
+        purchase = purchasing_service.get_bill(db, uuid.UUID(payload["purchase_id"]))
         result = {"ok": True, "intent": "receive_stock", "purchase": purchase,
                   "reply_ta": "Stock receive panni Godown-la add pannitten.",
                   "reply_en": f"Purchase received into Godown. Total ₹{purchase['grand_total']}."}

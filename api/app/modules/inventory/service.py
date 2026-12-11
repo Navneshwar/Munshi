@@ -137,7 +137,7 @@ def receive_stock(db: Session, *, product_id: UUID, location_id: UUID, quantity:
                "supplier_id": supplier_id, "purchase_bill_line_id": purchase_bill_line_id,
                "lot_number": lot_number, "expiry_date": expiry_date, "unit_cost": unit_cost}
     # Purchasing can compose several receipts into the same bill transaction.
-    with (db.begin() if transactional else nullcontext()):
+    with ((db.begin_nested() if db.in_transaction() else db.begin()) if transactional else nullcontext()):
         replay = _idempotency(db, shop, idempotency_key, "inventory.receive", payload)
         if replay:
             return {"batch_id": replay, "replayed": True}

@@ -326,6 +326,11 @@ def test_voice_purchase_receipt_requires_confirmation_and_posts_to_godown(shop_d
         assert confirmed.json()["purchase"]["status"] == "posted"
         quantities = {row["id"]: row["quantity"] for row in inventory.product_stock(db, product_id)["locations"]}
         assert quantities == {godown: Decimal("12.000"), showcase: Decimal("0.000")}
+        assert Decimal(str(confirmed.json()["purchase"]["lines"][0]["received_quantity"])) == Decimal("12")
+        replay = client.post("/api/confirm", json={"proposal_id": proposal["id"], "idempotency_key": "voice-receive-confirm"})
+        assert replay.status_code == 200
+        again = {row["id"]: row["quantity"] for row in inventory.product_stock(db, product_id)["locations"]}
+        assert again == quantities
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous)

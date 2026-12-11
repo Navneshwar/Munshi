@@ -23,6 +23,7 @@ class ReceiveStockIn(BaseModel):
     supplier_lot_number: str | None = Field(default=None, max_length=200)
     expiry_date: date | None = None
     unit_cost_snapshot: Decimal | None = Field(default=None, ge=0)
+    owner_approved: bool
 
 
 class TransferStockIn(BaseModel):
@@ -65,9 +66,12 @@ def reconciliation(db: Session = Depends(get_db)):
     return service.reconcile_inventory(db)
 
 
-@router.post("/receipts")
+@router.post("/receipts", dependencies=[Depends(require_owner)])
 def receive_stock(body: ReceiveStockIn, idempotency_key: str = Header(min_length=1, max_length=100),
                   db: Session = Depends(get_db)):
+    if not body.owner_approved:
+        from ...actions import Conflict
+        raise Conflict("owner approval is required before receiving stock")
     return service.receive_stock(
         db, product_id=body.product_id, location_id=body.location_id, quantity=body.quantity,
         unit=body.unit, idempotency_key=idempotency_key, supplier_id=body.supplier_id,

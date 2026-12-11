@@ -1,5 +1,5 @@
 import { Component, Fragment, useEffect, useRef, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react'
-import { allocatePayment, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
+import { allocatePayment, cancelPurchase, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getBalances, getBillPayments, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchaseBillPayments, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type Balances, type BillPayment, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
 import { cancelReminder, completeReminder, createReminder, getReminderHistory, getReminders, snoozeReminder, updateReminder, type Reminder, type ReminderHistory } from '../api'
 import { getAuditEvents, receiveStock, type AuditEvent } from '../api'
 import Pagination from '../components/Pagination'
@@ -10,12 +10,12 @@ import { useDialogs } from '../components/DialogProvider'
 import { Icon } from '../components/ui'
 
 export type ModuleArea = 'catalogue' | 'product-info' | 'purchases' | 'payments' | 'data' | 'reminders' | 'logs'
-const areaTitles: Record<ModuleArea, string> = { catalogue: 'Catalogue', 'product-info': 'Product information', purchases: 'Purchases', payments: 'Payments & credit', data: 'Import & export', reminders: 'Reminders', logs: 'Audit logs' }
-export default function Modules({ initialArea = 'catalogue', standalone = false, initialProductId = null }: { initialArea?: ModuleArea; standalone?: boolean; initialProductId?: RecordId | null }) {
+const areaTitles: Record<ModuleArea, string> = { catalogue: 'Catalogue', 'product-info': 'Product information', purchases: 'Purchases', payments: 'Credit & payments', data: 'Import & export', reminders: 'Reminders', logs: 'Audit logs' }
+export default function Modules({ initialArea = 'catalogue', standalone = false, initialProductId = null, initialCreditTarget = null, onNavigate }: { initialArea?: ModuleArea; standalone?: boolean; initialProductId?: RecordId | null; initialCreditTarget?: { kind: 'customer' | 'supplier'; id?: RecordId } | null; onNavigate?: (page: 'Customers' | 'Suppliers' | 'Product information' | 'Purchases') => void }) {
   const [area, setArea] = useState<ModuleArea>(initialArea)
   return <section className="data-screen">{standalone ? <div className="screen-heading"><div><span className="eyebrow">SHOP OPERATIONS</span><h2>{areaTitles[area]}</h2></div></div> : <div className="screen-heading"><div><span className="eyebrow">CATALOGUE · PURCHASING · DATA</span><h2>Shop operations</h2></div></div>}
-    {!standalone && <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'product-info'} onClick={() => setArea('product-info')}>Product information</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Payments &amp; credit</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button><button aria-pressed={area === 'reminders'} onClick={() => setArea('reminders')}>Reminders</button><button aria-pressed={area === 'logs'} onClick={() => setArea('logs')}>Logs</button></div>}
-    {area === 'catalogue' ? <Catalogue /> : area === 'product-info' ? <ProductInfo /> : area === 'purchases' ? <PurchaseScreenBoundary><Purchases initialProductId={initialProductId} /></PurchaseScreenBoundary> : area === 'payments' ? <PaymentsCredit /> : area === 'data' ? <DataTools /> : area === 'reminders' ? <Reminders /> : <AuditLogs />}
+    {!standalone && <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'product-info'} onClick={() => setArea('product-info')}>Product information</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Credit &amp; payments</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button><button aria-pressed={area === 'reminders'} onClick={() => setArea('reminders')}>Reminders</button><button aria-pressed={area === 'logs'} onClick={() => setArea('logs')}>Logs</button></div>}
+    {area === 'catalogue' ? <Catalogue /> : area === 'product-info' ? <ProductInfo /> : area === 'purchases' ? <PurchaseScreenBoundary><Purchases initialProductId={initialProductId} /></PurchaseScreenBoundary> : area === 'payments' ? <PaymentsCredit initialTarget={initialCreditTarget} /> : area === 'data' ? <DataTools /> : area === 'reminders' ? <Reminders onNavigate={onNavigate} /> : <AuditLogs />}
   </section>
 }
 
@@ -95,6 +95,7 @@ class PurchaseScreenBoundary extends Component<{ children: ReactNode }, { hasErr
 }
 
 function Purchases({ initialProductId }: { initialProductId?: RecordId | null }) {
+  const { confirm, notify } = useDialogs()
   const [suppliers, setSuppliers] = useState<SupplierProfile[]>([])
   const [products, setProducts] = useState<StockItem[]>([])
   const [bills, setBills] = useState<PurchaseBill[]>([])
@@ -104,6 +105,8 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(initialProductId != null)
   const [whatsappOpened, setWhatsappOpened] = useState(false)
+  const [purchasePayments, setPurchasePayments] = useState<BillPayment[]>([])
+  const [purchasePaymentMethod, setPurchasePaymentMethod] = useState('Cash')
   const [filter, setFilter] = useState<'all' | PurchaseBill['status']>('all')
   const [page, setPage] = useState(1)
   const selectedProductId = initialProductId == null ? '' : String(initialProductId)
@@ -149,6 +152,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
         bill_number: String(form.get('number') || '') || undefined,
         bill_date: String(form.get('date')),
         due_date: String(form.get('due') || '') || null,
+        payment_terms_snapshot: String(form.get('terms')) as 'cash' | 'credit',
         lines: lines as NonNullable<typeof lines[number]>[],
       })
       const safeSaved = { ...saved, lines: Array.isArray(saved.lines) ? saved.lines : [] }
@@ -171,6 +175,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
     try {
       const selectedBill = await getPurchase(id)
       setBill({ ...selectedBill, lines: Array.isArray(selectedBill.lines) ? selectedBill.lines : [] })
+      setPurchasePayments(await getPurchaseBillPayments(selectedBill.id))
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load purchase bill.')
     }
@@ -182,7 +187,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
     setError('')
     setSuccess('')
     try {
-      const posted = await postPurchase(bill.id)
+      const posted = await postPurchase(bill.id, bill.payment_terms_snapshot === 'cash' ? purchasePaymentMethod : undefined)
       // Keep the already-loaded lines if the post response omits them. Do not
       // replace the open bill with an incomplete response or trigger a second
       // full-screen refresh after the stock receipt succeeds.
@@ -193,6 +198,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
         lines: Array.isArray(posted.lines) && posted.lines.length ? posted.lines : bill.lines,
       }
       setBill(postedBill)
+      setPurchasePayments(await getPurchaseBillPayments(postedBill.id))
       setBills(current => current.map(row => String(row.id) === String(postedBill.id) ? postedBill : row))
       setSuccess('Order confirmed. Record each physical delivery below to update stock and create its lot.')
     } catch (e) {
@@ -200,6 +206,21 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
     } finally {
       setBusy(false)
     }
+  }
+
+  async function cancelDraft() {
+    if (!bill || busy || bill.status !== 'draft') return
+    const approved = await confirm({ title: 'Cancel this purchase draft?', message: 'This draft has not been posted, so cancelling it will not change stock or supplier balances.', confirmLabel: 'Cancel draft', destructive: true })
+    if (!approved) return
+    setBusy(true); setError('')
+    try {
+      const cancelled = await cancelPurchase(bill.id)
+      const updated = { ...bill, ...cancelled, status: 'cancelled' as const }
+      setBill(updated); setBills(current => current.map(row => String(row.id) === String(updated.id) ? updated : row))
+      setSuccess('Purchase draft cancelled. Stock and supplier balances were unchanged.')
+      notify('Purchase draft cancelled.')
+    } catch (e) { const message = e instanceof Error ? e.message : 'Could not cancel this purchase draft.'; setError(message); notify(message, 'error') }
+    finally { setBusy(false) }
   }
 
   const filteredBills = bills.filter(row => filter === 'all' || row.status === filter)
@@ -232,6 +253,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
       <label>Supplier bill number<input name="number"/></label>
       <label>Bill date<input required name="date" type="date" defaultValue={new Date().toISOString().slice(0,10)}/></label>
       <label>Due date<input name="due" type="date"/></label>
+      <label>Payment terms<select name="terms" defaultValue="credit"><option value="credit">Credit (pay later)</option><option value="cash">Cash (pay in full when confirming)</option></select></label>
       <h4>Products in this supplier order</h4>{Array.from({ length: purchaseLineCount }, (_, i) => <div className="data-card" key={i}><strong>Product {i + 1}</strong><label>Product<select required name="product" defaultValue={i === 0 ? selectedProductId : ''}><option value="">Choose product</option>{products.map(p => <option key={p.id} value={p.id}>{p.label} · {p.brand || 'Brand not set'}</option>)}</select></label><label>Quantity<input required name="qty" type="number" min="0.001" step="any" defaultValue="1"/></label><label>Unit cost (₹)<input required name="cost" type="number" min="0" step="0.0001"/></label><label>Discount (₹)<input name="discount" type="number" min="0" step="0.01" defaultValue="0"/></label><label>Tax value<span className="inline-fields"><input name="tax" type="number" min="0" step="0.01" defaultValue="0"/><select name="taxMode" aria-label={`Tax unit for product ${i + 1}`} defaultValue="percent"><option value="percent">Rate (%)</option><option value="amount">Amount (₹)</option></select></span></label><button type="button" className="small-action" disabled={purchaseLineCount === 1} onClick={() => setPurchaseLineCount(n => n - 1)}>Remove product</button></div>)}<button type="button" className="small-action" onClick={() => setPurchaseLineCount(n => n + 1)}>＋ Add another product</button>
       <button className="primary-action" disabled={busy || !suppliers.length}>Save purchase draft</button>
     </form>}
@@ -241,8 +263,8 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
         <strong>Purchase bill {bill.bill_number || `#${bill.id}`}</strong>
         <div className="purchase-bill-heading-actions"><span className={`status-chip ${receivedInFull(bill) ? 'received' : bill.status}`}>{receivedInFull(bill) ? 'received' : bill.status === 'posted' ? 'confirmed' : bill.status}</span><button type="button" className="bill-close" aria-label="Close bill details" title="Close bill details" onClick={closeBill}>×</button></div>
       </div>
-      <p>Bill date {bill.bill_date}{bill.due_date ? ` · Due ${bill.due_date}` : ''}</p>
-      {bill.status === 'draft' && <section className="data-card"><strong>Supplier order message</strong><p className="settings-description">Review this exact message. Send it in WhatsApp, return here, then confirm that you sent it.</p><pre className="whatsapp-message-preview">{supplierOrderMessage}</pre>{supplierWhatsApp ? <div className="row-actions"><a className="primary-action" href={supplierWhatsApp} target="_blank" rel="noreferrer" onClick={() => setWhatsappOpened(true)}>Send on WhatsApp</a><button type="button" className="small-action" disabled={busy || !whatsappOpened} onClick={() => void post()}>I sent it</button></div> : <p className="error-card">Add a WhatsApp number for this supplier before sending the order.</p>}</section>}
+      <p>Bill date {bill.bill_date}{bill.due_date ? ` · Due ${bill.due_date}` : ''} · {bill.payment_terms_snapshot === 'cash' ? 'Cash' : 'Credit'}</p>
+      {bill.status === 'draft' && <section className="data-card"><strong>Supplier order message</strong><p className="settings-description">Review this exact message. Send it in WhatsApp, return here, then confirm that you sent it.</p><pre className="whatsapp-message-preview">{supplierOrderMessage}</pre>{bill.payment_terms_snapshot === 'cash' && <label>Payment method<select value={purchasePaymentMethod} onChange={event => setPurchasePaymentMethod(event.target.value)}><option>Cash</option><option>UPI</option><option>Bank transfer</option><option>Card</option><option>Cheque</option></select></label>}{supplierWhatsApp ? <div className="row-actions"><a className="primary-action" href={supplierWhatsApp} target="_blank" rel="noreferrer" onClick={() => setWhatsappOpened(true)}>Send on WhatsApp</a><button type="button" className="small-action" disabled={busy || !whatsappOpened} onClick={() => void post()}>I sent it</button></div> : <p className="error-card">Add a WhatsApp number for this supplier before sending the order.</p>}</section>}
       {(Array.isArray(bill.lines) ? bill.lines : []).map(line => <div className="data-row" key={line.id}>
         <strong>{line.product_name_snapshot || line.description_snapshot}{line.brand_snapshot ? ` · ${line.brand_snapshot}` : ''}</strong>
         <span>{line.quantity} {line.unit} · received {line.received_quantity} {line.unit} · pending {Math.max(0, Number(line.quantity) - Number(line.received_quantity))} {line.unit} · ₹{line.unit_cost} each</span>
@@ -250,8 +272,10 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
       </div>)}
       <p>Subtotal ₹{bill.subtotal} · Discount ₹{bill.discount_total} · Tax ₹{bill.tax_total}</p>
       <strong>Grand total ₹{bill.grand_total}</strong>
+      {bill.status === 'posted' && <section className="data-card"><strong>Supplier payments</strong><p>Paid ₹{purchasePayments.reduce((sum, payment) => sum + Number(payment.allocated_amount), 0).toLocaleString('en-IN')} · Outstanding ₹{Math.max(0, Number(bill.grand_total) - purchasePayments.reduce((sum, payment) => sum + Number(payment.allocated_amount), 0)).toLocaleString('en-IN')}</p>{purchasePayments.length ? purchasePayments.map(payment => <div className="data-row" key={`${payment.id}-${payment.allocated_at}`}><span>{payment.paid_at.slice(0, 10)} · {payment.method}{payment.reference ? ` · ${payment.reference}` : ''}</span><strong>₹{payment.allocated_amount}</strong></div>) : <p className="settings-description">No payments allocated to this bill yet.</p>}</section>}
       <div className="row-actions">
-        {bill.status === 'draft' && <span className="settings-description">Save this bill as a draft, then send the WhatsApp message and confirm it above.</span>}
+        {bill.status === 'draft' && <><span className="settings-description">Save this bill as a draft, then send the WhatsApp message and confirm it above.</span><button type="button" className="secondary" disabled={busy} onClick={() => void cancelDraft()}>Cancel draft</button></>}
+        {bill.status === 'posted' && <span className="settings-description">Posted bills cannot be cancelled here because receipts and supplier payments may already be linked. Corrections for posted bills are not supported yet.</span>}
         <button type="button" className="refresh" disabled={busy} onClick={closeBill}>Back to purchases</button>
       </div>
     </article>}
@@ -310,12 +334,13 @@ function PurchaseLineReceipt({ bill, line, disabled, onReceived }: { bill: Purch
   </form>
 }
 
-function PaymentsCredit() {
+function PaymentsCredit({ initialTarget }: { initialTarget: { kind: 'customer' | 'supplier'; id?: RecordId } | null }) {
   const { confirm, notify } = useDialogs()
-  const [kind, setKind] = useState<'customer' | 'supplier'>('customer')
+  const [kind, setKind] = useState<'customer' | 'supplier'>(initialTarget?.kind ?? 'customer')
   const [customers, setCustomers] = useState<Awaited<ReturnType<typeof getCustomers>>>([])
   const [suppliers, setSuppliers] = useState<SupplierProfile[]>([])
-  const [partyId, setPartyId] = useState('')
+  const [partyId, setPartyId] = useState(initialTarget?.id == null ? '' : String(initialTarget.id))
+  const [balances, setBalances] = useState<Balances | null>(null)
   const [payments, setPayments] = useState<Payment[]>([])
   const [credit, setCredit] = useState<CreditOutstanding | null>(null)
   const [payables, setPayables] = useState<SupplierOutstanding | null>(null)
@@ -324,11 +349,14 @@ function PaymentsCredit() {
   const [busy, setBusy] = useState(false)
   const [creditType, setCreditType] = useState<'none' | 'weekly' | 'monthly'>('none')
   const [creditLimit, setCreditLimit] = useState('0')
+  const [billHistory, setBillHistory] = useState<{ billId: RecordId; rows: BillPayment[] } | null>(null)
+  const [paymentForBill, setPaymentForBill] = useState<Record<string, string>>({})
   const parties = kind === 'customer' ? customers : suppliers
 
   async function refresh() {
     setBusy(true); setError('')
     try {
+      setBalances(await getBalances())
       const rows = await getPayments(kind, partyId || undefined)
       setPayments(rows)
       if (kind === 'customer' && partyId) {
@@ -388,6 +416,16 @@ function PaymentsCredit() {
     finally { setBusy(false) }
   }
 
+  async function showBillHistory(billId: RecordId) {
+    if (String(billHistory?.billId) === String(billId)) { setBillHistory(null); return }
+    setBusy(true); setError('')
+    try {
+      const rows = kind === 'customer' ? await getBillPayments(billId) : await getPurchaseBillPayments(billId)
+      setBillHistory({ billId, rows })
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not load bill payment history.') }
+    finally { setBusy(false) }
+  }
+
   async function savePolicy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!partyId || kind !== 'customer') return
@@ -408,8 +446,11 @@ function PaymentsCredit() {
   }
 
   const localNow = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16) }
-  return <section className="data-section"><div className="card-top"><h3>Payments and customer credit</h3><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div><Balance /><DataButtons exports={[{ module: 'payments', label: 'payments' }]} />
-    <div className="section-tabs" aria-label="Payment counterparty"><button aria-pressed={kind === 'customer'} onClick={() => setKind('customer')}>Customer receipts</button><button aria-pressed={kind === 'supplier'} onClick={() => setKind('supplier')}>Supplier payments</button></div>
+  const openPayments = payments.filter(payment => payment.unallocated_amount > 0)
+  const accountRows = kind === 'customer' ? balances?.customers ?? [] : balances?.suppliers ?? []
+  return <section className="data-section"><div className="card-top"><div><h3>Credit &amp; payments</h3><p className="settings-description">Review who owes you, what you owe suppliers, and every bill and payment on their account.</p></div><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div><Balance onOpen={nextKind => { setKind(nextKind); setPartyId(''); setBillHistory(null) }} /><DataButtons exports={[{ module: 'payments', label: 'payments' }]} />
+    <div className="section-tabs" aria-label="Payment counterparty"><button aria-pressed={kind === 'customer'} onClick={() => { setKind('customer'); setPartyId(''); setBillHistory(null) }}>Customer credit</button><button aria-pressed={kind === 'supplier'} onClick={() => { setKind('supplier'); setPartyId(''); setBillHistory(null) }}>Supplier payables</button></div>
+    {balances && <article className="data-card account-balance-list"><h4>{kind === 'customer' ? 'Customers who owe you' : 'Suppliers you owe'}</h4>{accountRows.length ? accountRows.map(row => <button type="button" className="data-row account-balance-row" key={row.id} onClick={() => { setPartyId(String(row.id)); setBillHistory(null) }}><span><strong>{row.name}</strong><small>{row.open_bills} open bill{row.open_bills === 1 ? '' : 's'}</small></span><strong>₹{row.outstanding.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></button>) : <p className="empty-note">No outstanding {kind === 'customer' ? 'customer balances' : 'supplier balances'}.</p>}</article>}
     <label className="field-label">{kind === 'customer' ? 'Customer' : 'Supplier'}<select value={partyId} onChange={e => setPartyId(e.target.value)}><option value="">Choose {kind}</option>{parties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     {error && <p className="error-card" role="alert">{error}</p>}{notice && <p className="success-card" role="status">{notice}</p>}
     {(credit || payables) && <><article className="stat-grid"><div className="stat-tile"><span>Invoiced</span><b>₹{(credit ?? payables)!.invoiced.toFixed(2)}</b></div><div className="stat-tile"><span>Paid</span><b>₹{(credit ?? payables)!.paid.toFixed(2)}</b></div><div className="stat-tile"><span>{kind === 'customer' ? 'Outstanding' : 'Payable'}</span><b>₹{(credit ?? payables)!.outstanding.toFixed(2)}</b></div></article>
@@ -417,15 +458,16 @@ function PaymentsCredit() {
       <form className="receive-form" onSubmit={e => void savePolicy(e)}><h4>Credit policy</h4><label>Period<select value={creditType} onChange={e => setCreditType(e.target.value as typeof creditType)}><option value="none">No credit</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label><label>Limit (₹)<input type="number" min="0" step="0.01" value={creditLimit} onChange={e => setCreditLimit(e.target.value)}/></label><button className="primary-action" disabled={busy}>Save credit policy</button></form>
       <h4>Posted sales bills</h4></>}
       {kind === 'supplier' && <h4>Posted purchase bills</h4>}
-      {(credit ?? payables)!.bills.some(b => b.outstanding > 0) ? <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Bill</th><th>Date</th><th>Total</th><th>Paid</th><th>Outstanding</th></tr></thead><tbody>{(credit ?? payables)!.bills.filter(b => b.outstanding > 0).map(bill => <tr key={bill.bill_id}><td>{bill.bill_number}</td><td>{new Date(bill.bill_date).toLocaleDateString('en-IN')}</td><td>₹{bill.total.toFixed(2)}</td><td>₹{bill.paid.toFixed(2)}</td><td><strong>₹{bill.outstanding.toFixed(2)}</strong></td></tr>)}</tbody></table></div> : <p className="empty-note">Nothing outstanding.</p>}
+      {(credit ?? payables)!.bills.length ? <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Bill</th><th>Date</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>History / allocation</th></tr></thead><tbody>{(credit ?? payables)!.bills.map(bill => {
+        const allocatable = openPayments.filter(payment => payment.direction === (kind === 'customer' ? 'in' : 'out'))
+        const selectedId = paymentForBill[String(bill.bill_id)] || String(allocatable[0]?.id ?? '')
+        const payment = allocatable.find(row => String(row.id) === selectedId)
+        const allocationAmount = payment ? Math.min(payment.unallocated_amount, bill.outstanding) : 0
+        return <Fragment key={bill.bill_id}><tr><td>{bill.bill_number || `#${String(bill.bill_id).slice(0, 8)}`}</td><td>{new Date(bill.bill_date).toLocaleDateString('en-IN')}</td><td>₹{bill.total.toFixed(2)}</td><td>₹{bill.paid.toFixed(2)}</td><td><strong>₹{bill.outstanding.toFixed(2)}</strong></td><td><div className="row-actions"><button className="small-action" disabled={busy} onClick={() => void showBillHistory(bill.bill_id)}>{String(billHistory?.billId) === String(bill.bill_id) ? 'Hide history' : 'Payment history'}</button>{bill.outstanding > 0 && allocatable.length > 0 && <><select aria-label={`Payment to allocate to bill ${bill.bill_number}`} value={selectedId} onChange={event => setPaymentForBill(current => ({ ...current, [String(bill.bill_id)]: event.target.value }))}>{allocatable.map(row => <option key={row.id} value={row.id}>{new Date(row.paid_at).toLocaleDateString('en-IN')} · ₹{row.unallocated_amount.toFixed(2)} unallocated · {row.method}</option>)}</select><button className="primary-action" disabled={busy || !payment || allocationAmount <= 0} onClick={() => payment && void allocate(payment, bill.bill_id, allocationAmount)}>Allocate ₹{allocationAmount.toFixed(2)}</button></>}</div></td></tr>{billHistory?.rows && String(billHistory.billId) === String(bill.bill_id) && <tr><td colSpan={6}><strong>Bill payment history</strong>{billHistory.rows.length ? billHistory.rows.map(row => <p key={`${row.id}-${row.allocated_at}`}>{new Date(row.paid_at).toLocaleString('en-IN')} · {row.method}{row.reference ? ` · ${row.reference}` : ''} · ₹{row.allocated_amount.toFixed(2)} allocated</p>) : <p className="empty-note">No payments allocated to this bill yet.</p>}</td></tr>}</Fragment>
+      })}</tbody></table></div> : <p className="empty-note">No posted bills are recorded for this {kind} yet.</p>}
     </>}
     <form className="receive-form" onSubmit={e => void savePayment(e)}><h4>{kind === 'customer' ? 'Record customer payment' : 'Record supplier payment'}</h4><label>Amount (₹)<input name="amount" type="number" min="0.01" step="0.01" required/></label><label>Method<input name="method" required maxLength={40} placeholder="Cash, UPI, bank transfer"/></label><label>Paid at<input name="paid_at" type="datetime-local" required defaultValue={localNow()}/></label><label>Reference<input name="reference" maxLength={200}/></label><button className="primary-action" disabled={busy || !partyId}>Record payment</button></form>
-    <h4>Recent payments</h4>{!busy && !payments.length && <p className="empty-note">No payments recorded for this contact.</p>}{payments.length > 0 && <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Date</th><th>{kind === 'customer' ? 'Received' : 'Paid'}</th><th>Method</th><th>Reference</th><th>Allocated</th><th>Unallocated</th><th>Action</th></tr></thead><tbody>{payments.map(payment => {
-      const availableBills = (credit ?? payables)?.bills.filter(b => b.outstanding > 0) ?? []
-      const bill = availableBills[0]
-      const available = Math.max(0, payment.amount - payment.allocated_amount)
-      return <tr key={payment.id}><td>{new Date(payment.paid_at).toLocaleString('en-IN')}</td><td><strong>₹{payment.amount.toFixed(2)}</strong></td><td>{payment.method}</td><td>{payment.reference || '—'}</td><td>₹{payment.allocated_amount.toFixed(2)}</td><td>₹{payment.unallocated_amount.toFixed(2)}</td><td>{bill && available > 0 ? <button className="small-action" disabled={busy} onClick={() => void allocate(payment, bill.bill_id, Math.min(available, bill.outstanding))}>Allocate to {bill.bill_number}</button> : '—'}</td></tr>
-    })}</tbody></table></div>}
+    <h4>{kind === 'customer' ? 'Customer receipts and credit history' : 'Supplier payment history'}</h4>{!busy && !payments.length && <p className="empty-note">No payments recorded for this {kind}.</p>}{payments.length > 0 && <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Date</th><th>{kind === 'customer' ? 'Received' : 'Paid'}</th><th>Method</th><th>Reference</th><th>Allocated to bills</th><th>Unallocated</th></tr></thead><tbody>{payments.map(payment => <tr key={payment.id}><td>{new Date(payment.paid_at).toLocaleString('en-IN')}</td><td><strong>₹{payment.amount.toFixed(2)}</strong></td><td>{payment.method}</td><td>{payment.reference || '—'}</td><td>₹{payment.allocated_amount.toFixed(2)}</td><td>₹{payment.unallocated_amount.toFixed(2)}</td></tr>)}</tbody></table></div>}
   </section>
 }
 
@@ -437,13 +479,25 @@ function DataTools() {
   return <section className="data-section"><h3>Import or export records</h3><p className="settings-description">Imports are validated before changes are committed. Fix every invalid row before committing. Exports download the selected shop data.</p><label className="field-label">Data type<select value={module} onChange={e => { setModule(e.target.value as typeof module); setPreview(null); setFile(null) }}><option value="products">Products</option><option value="customers">Customers</option><option value="suppliers">Suppliers</option></select></label><div className="row-actions data-tool-icons"><button type="button" className="small-action data-icon-button" aria-label="Download CSV" title="Download CSV" disabled={busy} onClick={() => void exportFile('csv')}><Icon name="download" /></button><button type="button" className="small-action data-icon-button" aria-label="Download Excel file" title="Download Excel file" disabled={busy} onClick={() => void exportFile('xlsx')}><Icon name="file-spreadsheet" /></button></div><label className="field-label">Import file<input type="file" accept=".csv,.xlsx,.xlsm" onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null) }}/></label><button className="primary-action" disabled={busy || !file} onClick={() => void inspect()}>{busy ? 'Working…' : 'Preview import'}</button>{error && <p className="error-card" role="alert">{error}</p>}{message && <p className="success-card" role="status">{message}</p>}{preview && <article className="data-card"><div className="card-top"><strong>Import preview · {preview.status}</strong><span>{preview.counts.valid} valid · {preview.counts.invalid} invalid</span></div>{preview.rows.slice(0, 20).map(row => <p key={row.row_number}>Row {row.row_number}: {String(row.data.name ?? '')} · {row.status}{row.errors.length ? ` · ${row.errors.join('; ')}` : ''}</p>)}{preview.rows.length > 20 && <p>Showing first 20 of {preview.rows.length} rows.</p>}<button className="primary-action" disabled={busy || preview.status !== 'ready'} onClick={() => void commit()}>Commit valid import</button></article>}</section>
 }
 
-function Reminders() {
+function Reminders({ onNavigate }: { onNavigate?: (page: 'Customers' | 'Suppliers' | 'Product information' | 'Purchases') => void }) {
   const [rows, setRows] = useState<Reminder[]>([])
+  const [linkable, setLinkable] = useState<{ type: string; id: RecordId; label: string }[]>([])
   const [status, setStatus] = useState<'active' | 'due' | 'upcoming' | 'completed' | 'cancelled' | 'all'>('active')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<{ id: RecordId; reason: string; dueAt: string } | null>(null)
   const [history, setHistory] = useState<{ id: RecordId; rows: ReminderHistory[] } | null>(null)
+
+  useEffect(() => {
+    Promise.all([getItems(), getCustomers(), getSuppliers(), getPurchases()]).then(([products, customers, suppliers, purchases]) => {
+      setLinkable([
+        ...products.map(row => ({ type: 'product', id: row.id, label: `Product · ${row.label}` })),
+        ...customers.map(row => ({ type: 'customer', id: row.id, label: `Customer · ${row.name}` })),
+        ...suppliers.map(row => ({ type: 'supplier', id: row.id, label: `Supplier · ${row.name}` })),
+        ...purchases.map(row => ({ type: 'purchase_bill', id: row.id, label: `Purchase · ${row.bill_number || row.id}` })),
+      ])
+    }).catch(() => { /* Reminder creation remains available when link targets cannot load. */ })
+  }, [])
 
   async function refresh() {
     setBusy(true); setError('')
@@ -460,8 +514,11 @@ function Reminders() {
     const reason = String(form.get('reason') || '').trim()
     const dueAt = new Date(String(form.get('due_at') || ''))
     if (!reason || Number.isNaN(dueAt.getTime())) { setError('Enter a reminder and a valid due time.'); return }
+    const linkValue = String(form.get('linked_entity') || '')
+    const [linked_entity_type, linkedId] = linkValue ? linkValue.split(':') : ['', '']
+    const linkedTarget = linkable.find(row => row.type === linked_entity_type && String(row.id) === linkedId)
     setBusy(true); setError('')
-    try { await createReminder({ reason, due_at: dueAt.toISOString() }); formElement.reset(); await refresh() }
+    try { await createReminder({ reason, due_at: dueAt.toISOString(), ...(linkedTarget ? { linked_entity_type, linked_entity_id: linkedTarget.id } : {}) }); formElement.reset(); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not create reminder.') }
     finally { setBusy(false) }
   }
@@ -503,13 +560,14 @@ function Reminders() {
     <form className="receive-form" onSubmit={event => void add(event)}>
       <label>Reminder<input name="reason" required maxLength={500} placeholder="e.g. Call Ravi about the delivery" /></label>
       <label>Due date and time<input name="due_at" type="datetime-local" required defaultValue={localDateTime(new Date(Date.now() + 24 * 60 * 60 * 1000))} /></label>
+      <label>Link to a record<select name="linked_entity" defaultValue=""><option value="">No linked record</option>{linkable.map(row => <option key={`${row.type}:${row.id}`} value={`${row.type}:${row.id}`}>{row.label}</option>)}</select></label>
       <button className="primary-action" disabled={busy}>Add reminder</button>
     </form>
     {error && <p className="error-card" role="alert">{error}</p>}
     <label className="field-label">Show reminders<select value={status} onChange={event => setStatus(event.target.value as typeof status)}><option value="active">Due and upcoming</option><option value="due">Due now</option><option value="upcoming">Upcoming</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option><option value="all">All</option></select></label>
     {!busy && rows.length === 0 && <p className="empty-card">No reminders in this view.</p>}
     {rows.length > 0 && <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Reminder</th><th>Due</th><th>Status</th><th>Actions</th></tr></thead><tbody>{rows.map(reminder => <Fragment key={reminder.id}><tr>
-      <td><strong>{reminder.reason}</strong>{reminder.linked_entity_type && <small>Linked {reminder.linked_entity_type}</small>}</td>
+      <td><strong>{reminder.reason}</strong>{reminder.linked_entity_type && <small>Linked {reminder.linked_entity_type} · {String(reminder.linked_entity_id)}</small>}{['customer', 'supplier', 'product', 'purchase_bill'].includes(reminder.linked_entity_type ?? '') && <button type="button" className="small-action" onClick={() => { const destination = reminder.linked_entity_type === 'customer' ? 'Customers' : reminder.linked_entity_type === 'supplier' ? 'Suppliers' : reminder.linked_entity_type === 'product' ? 'Product information' : 'Purchases'; onNavigate?.(destination) }}>Open linked area</button>}</td>
       <td>{new Date(reminder.snoozed_until ?? reminder.due_at).toLocaleString('en-IN')}</td>
       <td><span className={`status-chip ${reminder.status}`}>{reminder.is_due ? 'Due' : reminder.status}</span></td>
       <td><div className="row-actions">

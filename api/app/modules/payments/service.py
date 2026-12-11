@@ -72,20 +72,21 @@ def record_payment(db: Session, *, counterparty_type: str, customer_id: UUID | N
             {"id": payment_id, "shop": shop, "type": counterparty_type, "customer": customer_id,
              "supplier": supplier_id, "direction": direction, "amount": amount, "method": method.strip(),
              "paid_at": paid_at, "reference": reference})
-        db.execute(text("""INSERT INTO audit_events(id,shop_id,event_type,entity_type,entity_id,description)
-            VALUES (:id,:shop,'payment.recorded','payment',:entity,'Payment recorded')"""),
-            {"id": uuid.uuid4(), "shop": shop, "entity": payment_id})
+        db.execute(text("""INSERT INTO audit_events(id,shop_id,actor_id,event_type,entity_type,entity_id,description)
+            VALUES (:id,:shop,:actor,'payment.recorded','payment',:entity,'Payment recorded')"""),
+            {"id": uuid.uuid4(), "shop": shop, "actor": db.info.get("user_id"), "entity": payment_id})
         _finish(db, shop, idempotency_key, payment_id)
     return {"id": payment_id, "status": "posted", "allocated_amount": Decimal(0), "unallocated_amount": amount,
             "replayed": False}
 
 
-def allocate_payment(db: Session, payment_id: UUID, allocations: list[dict], idempotency_key: str) -> dict:
+def allocate_payment(db: Session, payment_id: UUID, allocations: list[dict], idempotency_key: str,
+                     *, transactional: bool = True) -> dict:
     if not allocations:
         raise ValueError("at least one bill allocation is required")
     shop = _shop(db)
     payload = {"payment_id": payment_id, "allocations": allocations}
-    with db.begin():
+    with (db.begin() if transactional else nullcontext()):
         replay = _claim(db, shop, idempotency_key, "payments.allocate", payload)
         if replay:
             return {"payment_id": replay, "replayed": True}
@@ -125,9 +126,9 @@ def allocate_payment(db: Session, payment_id: UUID, allocations: list[dict], ide
                 state = "paid" if amount + Decimal(allocated) == Decimal(bill["grand_total"]) else "partial"
                 db.execute(text("UPDATE sales_bills SET payment_status=:state WHERE shop_id=:shop AND id=:id"),
                            {"state": state, "shop": shop, "id": bill["id"]})
-        db.execute(text("""INSERT INTO audit_events(id,shop_id,event_type,entity_type,entity_id,description)
-            VALUES (:id,:shop,'payment.allocated','payment',:entity,'Payment allocated to bill(s)')"""),
-            {"id": uuid.uuid4(), "shop": shop, "entity": payment_id})
+        db.execute(text("""INSERT INTO audit_events(id,shop_id,actor_id,event_type,entity_type,entity_id,description)
+            VALUES (:id,:shop,:actor,'payment.allocated','payment',:entity,'Payment allocated to bill(s)')"""),
+            {"id": uuid.uuid4(), "shop": shop, "actor": db.info.get("user_id"), "entity": payment_id})
         _finish(db, shop, idempotency_key, payment_id)
     return {"payment_id": payment_id, "allocated_amount": requested_total,
             "unallocated_amount": remaining-requested_total, "replayed": False}
@@ -209,6 +210,18 @@ def bill_payment_history(db: Session, bill_id: UUID) -> list[dict]:
     rows = db.execute(text("""SELECT p.id,p.amount,p.method,p.paid_at,p.reference,a.allocated_amount,a.allocated_at
         FROM payment_allocations a JOIN payments p ON p.shop_id=a.shop_id AND p.id=a.payment_id
         WHERE a.shop_id=:shop AND a.sales_bill_id=:bill ORDER BY a.allocated_at,a.id"""),
+        {"shop": shop, "bill": bill_id}).mappings().all()
+    return [dict(row) for row in rows]
+
+
+def purchase_bill_payment_history(db: Session, bill_id: UUID) -> list[dict]:
+    shop = _shop(db)
+    if not db.execute(text("SELECT id FROM purchase_bills WHERE shop_id=:shop AND id=:id"),
+                      {"shop": shop, "id": bill_id}).scalar_one_or_none():
+        raise NotFound("purchase bill not found")
+    rows = db.execute(text("""SELECT p.id,p.amount,p.method,p.paid_at,p.reference,a.allocated_amount,a.allocated_at
+        FROM payment_allocations a JOIN payments p ON p.shop_id=a.shop_id AND p.id=a.payment_id
+        WHERE a.shop_id=:shop AND a.purchase_bill_id=:bill ORDER BY a.allocated_at,a.id"""),
         {"shop": shop, "bill": bill_id}).mappings().all()
     return [dict(row) for row in rows]
 

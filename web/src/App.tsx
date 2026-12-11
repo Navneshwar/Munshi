@@ -9,6 +9,7 @@ import Settings from './screens/Settings'
 import Modules, { type ModuleArea } from './screens/Modules'
 import Business from './screens/Business'
 import Transactions from './screens/Transactions'
+import Finance from './screens/Finance'
 import type { RecordId } from './api'
 
 type Page =
@@ -26,6 +27,7 @@ type Page =
   | 'Product information'
   | 'Purchases'
   | 'Payments & credit'
+  | 'Finance'
   | 'Import & export'
   | 'Reminders'
   | 'Audit logs'
@@ -50,6 +52,7 @@ const icons: Record<Page | 'Talk', React.ReactNode> = {
   'Product information': <><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></>,
   Purchases: <><path d="M3 4h2l2 12h11l3-8H6" /><circle cx="9" cy="20" r="1" /><circle cx="17" cy="20" r="1" /></>,
   'Payments & credit': <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18M7 15h4" /></>,
+  Finance: <><circle cx="12" cy="12" r="9" /><path d="M15.5 8.5c-.7-.7-1.8-1-3-1-1.8 0-3 .8-3 2s1.2 1.8 3 2 3 .8 3 2-1.2 2-3 2c-1.2 0-2.3-.3-3-1M12.5 6v12" /></>,
   'Import & export': <><path d="M12 3v12M7 8l5-5 5 5M5 14v6h14v-6" /></>,
   Reminders: <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></>,
   'Audit logs': <><path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5" /></>,
@@ -72,6 +75,7 @@ const pages: Page[] = [
   'Import & export',
   'Audit logs',
   'Payments & credit',
+  'Finance',
   'Settings',
 ]
 
@@ -90,8 +94,8 @@ const moduleAreas: Partial<Record<Page, ModuleArea>> = {
 const navGroups: { label: string; destinations: Destination[] }[] = [
   { label: 'Workspace', destinations: ['Home', 'Talk', 'Stock'] },
   { label: 'Records', destinations: ['Catalogue', 'Product information', 'Suppliers', 'Customers'] },
-  { label: 'Operations', destinations: ['Purchases', 'Billing', 'Transactions', 'Requests', 'Intelligence', 'Reminders'] },
-  { label: 'Manage', destinations: ['Payments & credit', 'Import & export', 'Audit logs', 'Settings'] },
+  { label: 'Operations', destinations: ['Purchases', 'Billing', 'Transactions', 'Requests', 'Payments & credit', 'Intelligence', 'Reminders'] },
+  { label: 'Manage', destinations: ['Finance', 'Import & export', 'Audit logs', 'Settings'] },
 ]
 
 const navLabels: Record<Destination, string> = {
@@ -109,7 +113,8 @@ const navLabels: Record<Destination, string> = {
   Catalogue: 'Catalogue',
   'Product information': 'Product information',
   Purchases: 'Purchasing',
-  'Payments & credit': 'Payments & credit',
+  'Payments & credit': 'Credit & payments',
+  Finance: 'Capital & P&L',
   'Import & export': 'Import & export',
   Reminders: 'Reminders',
   'Audit logs': 'Audit Logs',
@@ -131,6 +136,7 @@ export default function App() {
   const [voiceRevision, setVoiceRevision] = useState(0)
   const [talkRatio, setTalkRatio] = useState(0.5)
   const [purchaseProductId, setPurchaseProductId] = useState<RecordId | null>(null)
+  const [creditTarget, setCreditTarget] = useState<{ kind: 'customer' | 'supplier'; id?: RecordId } | null>(null)
 
   const workspaceRef = useRef<HTMLDivElement>(null)
 
@@ -190,9 +196,14 @@ export default function App() {
 
   }
 
+  function openCredit(kind: 'customer' | 'supplier', id?: RecordId) {
+    setCreditTarget({ kind, id })
+    navigate('Payments & credit')
+  }
+
   const page =
     active === 'Home'
-      ? <Dashboard onNavigate={navigate} />
+      ? <Dashboard onNavigate={navigate} onOpenBalance={kind => openCredit(kind)} />
       : active === 'Billing'
         ? <Billing />
         : active === 'Stock'
@@ -203,6 +214,7 @@ export default function App() {
               ? (
                 <People
                   initialKind={active === 'Suppliers' ? 'suppliers' : 'customers'}
+                  onOpenCredit={openCredit}
                   onKindChange={kind =>
                     navigate(kind === 'suppliers' ? 'Suppliers' : 'Customers')
                   }
@@ -212,9 +224,11 @@ export default function App() {
                 ? <Business />
                 : active === 'Transactions'
                   ? <Transactions />
+                  : active === 'Finance'
+                    ? <Finance />
                   : active === 'Settings'
                     ? <Settings onBack={() => navigate('Home')} />
-                    : <Modules standalone initialArea={moduleAreas[active]} initialProductId={active === 'Purchases' ? purchaseProductId : null} />
+                    : <Modules standalone initialArea={moduleAreas[active]} initialProductId={active === 'Purchases' ? purchaseProductId : null} initialCreditTarget={active === 'Payments & credit' ? creditTarget : null} onNavigate={navigate} />
 
   useEffect(() => {
     const syncPage = () => setActive(pageFromHash())

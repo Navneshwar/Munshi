@@ -42,7 +42,13 @@ Legacy shortage, briefing, balance and supplier-order drafts remain. Voice propo
 - Bounded history plus explicit IDs covers the implemented context retrieval. No additional embeddings or vector database was justified; ambiguous older references require clarification.
 - Authentication remains configurable. Demo mode with `AUTH_ENABLED` off is unauthenticated and must not be presented as production authorization.
 
-## Verification
+## Current merge integration verification
+
+The `app/workflow-fixes` merge preserves the shared business fixes and adds voice compatibility for explicit bill/receipt/purchase approval, cash purchase payment methods, draft purchase cancellation, capital opening/contribution/withdrawal/expense operations, finance enquiries, purchase payment history, inventory reconciliation, and mixed read/write batches. There are now 36 operation contracts. Read-only batches do not request mutation approval.
+
+Current lightweight checks: five focused voice mutation tests passed in Docker; Python compilation, runtime imports/contract construction, TypeScript compilation and whitespace/conflict checks passed. Full PostgreSQL regression, live providers and real-device acceptance were not rerun after this merge. Incoming migration `0012` is retained but has not been applied. Receipt amendment/reversal and posted-document/payment reversals still require supported business-service contracts. Draft purchase cancellation is now supported.
+
+## Earlier verification (before the current merge)
 
 - Docker backend unit suite: **515 passed**.
 - Disposable PostgreSQL suite: **71 passed**.

@@ -250,6 +250,17 @@ CREATE TABLE settlement_receipts (
   FOREIGN KEY(shop_id,payment_id) REFERENCES payments(shop_id,id), UNIQUE(shop_id,receipt_number)
 );
 
+CREATE TABLE capital_entries (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), shop_id uuid NOT NULL REFERENCES shops(id),
+  entry_type text NOT NULL CHECK(entry_type IN ('opening','contribution','withdrawal','expense')),
+  amount numeric(14,2) NOT NULL CHECK(amount >= 0 AND (entry_type='opening' OR amount>0)),
+  reason text NOT NULL, category text, occurred_at timestamptz NOT NULL DEFAULT now(),
+  actor_id uuid REFERENCES users(id), created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(shop_id,id)
+);
+CREATE UNIQUE INDEX uq_capital_entries_shop_opening ON capital_entries(shop_id) WHERE entry_type='opening';
+CREATE INDEX ix_capital_entries_shop_occurred ON capital_entries(shop_id,occurred_at);
+
 CREATE TABLE reminders (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), shop_id uuid NOT NULL REFERENCES shops(id),
   linked_entity_type text, linked_entity_id uuid, reason text NOT NULL, due_at timestamptz NOT NULL,

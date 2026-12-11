@@ -47,6 +47,9 @@ class ToolArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     query: str = Field(default="", max_length=200)
     section: Literal["overview", "price_history", "batches", "movements", "sales_history", "purchase_history", "suppliers"] = "overview"
+    year: int | None = Field(default=None, ge=2000, le=2100)
+    month: int | None = Field(default=None, ge=1, le=12)
+    all_time: bool = False
     brand: str | None = Field(default=None, max_length=200)
     record_id: UUID | None = None
     days: int = Field(default=30, ge=1, le=366)
@@ -55,6 +58,10 @@ class ToolArguments(BaseModel):
 
 
 TOOLS = {
+    "finance_summary": "Verified capital, operating profit/loss and cost-coverage summary for year/month or all_time. Distinguish capital from revenue and unknown costs from zero.",
+    "finance_ledger": "Recent opening capital, contributions, withdrawals and operating expenses.",
+    "purchase_bill_payments": "Payment allocation history for a supplier purchase bill. Requires purchase bill record_id.",
+    "inventory_reconciliation": "Read-only discrepancy check between stock balances and stock lots.",
     "settings": "Current shop settings; reads saved values only.",
     "import_jobs": "Recent validated file-import jobs and their status. Upload and preview a file in Imports first; owner approval is required to commit a ready job.",
     "operation_schema": "Get the exact parameter schema for one supported mutation action. Put the action name in query. Request this before preparing a mutation proposal.",
@@ -96,6 +103,8 @@ def execute_tool(db, name: str, raw: dict):
     from .modules.payments import service as payments
     from .modules.reminders import service as reminders
     from .modules.audit import service as audit
+    from .modules.finance import routes as finance_routes, service as finance
+    from .modules.inventory import service as inventory
     from .voice_mutations import operation_tool_schema
 
     if not db.info.get("shop_id"):
@@ -108,10 +117,14 @@ def execute_tool(db, name: str, raw: dict):
     args = ToolArguments.model_validate(raw)
     needs_id = {"product_information", "customer_details", "customer_balance", "supplier_details",
                 "supplier_balance", "bill_details", "purchase_details", "profit_estimate",
-                "bill_payments", "supplier_products", "supplier_quotes", "request_history", "reminder_history"}
+                "bill_payments", "supplier_products", "supplier_quotes", "request_history", "reminder_history", "purchase_bill_payments"}
     if name in needs_id and args.record_id is None:
         raise ValueError("record_id is required; search first and clarify ambiguous matches.")
     handlers = {
+        "finance_summary": lambda: finance_routes.finance_summary(year=args.year, month=args.month, all_time=args.all_time, db=db),
+        "finance_ledger": lambda: finance.ledger(db, 50),
+        "purchase_bill_payments": lambda: payments.purchase_bill_payment_history(db, args.record_id),
+        "inventory_reconciliation": lambda: inventory.reconcile_inventory(db),
         "settings": lambda: api.get_settings(db),
         "import_jobs": lambda: api._all(db, "SELECT id,module,file_name,status,row_counts,created_at FROM import_jobs WHERE shop_id=:shop ORDER BY created_at DESC LIMIT 20", shop=api._shop(db)),
         "operation_schema": lambda: operation_tool_schema()[1].get(args.query, {"error": "Unsupported action"}),
@@ -199,7 +212,7 @@ def _model(messages):
         raise ValueError("Groq is not configured.")
     from .voice_mutations import ProductChange, operation_tool_schema
     properties = ToolArguments.model_json_schema()["properties"]
-    needs_id = {"product_information", "customer_details", "customer_balance", "supplier_details", "supplier_balance", "bill_details", "purchase_details", "profit_estimate", "bill_payments", "supplier_products", "supplier_quotes", "request_history", "reminder_history"}
+    needs_id = {"product_information", "customer_details", "customer_balance", "supplier_details", "supplier_balance", "bill_details", "purchase_details", "profit_estimate", "bill_payments", "supplier_products", "supplier_quotes", "request_history", "reminder_history", "purchase_bill_payments"}
     definitions = []
     for name, description in TOOLS.items():
         fields = ["record_id"] if name in needs_id else ["query"]
@@ -207,6 +220,8 @@ def _model(messages):
             fields.append("days")
         if name == "product_information":
             fields.append("section")
+        if name == "finance_summary":
+            fields = ["year", "month", "all_time"]
         if name == "profit_estimate":
             fields.extend(["quantity", "selling_price"])
         if name == "search_products":

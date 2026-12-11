@@ -24,6 +24,17 @@ class CreditParameters(CreditPolicyIn):
     owner_approved: Literal[False] = False
 
 
+class PurchasePostParameters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_method: str | None = Field(default=None, min_length=1, max_length=40)
+
+
+class ReadParameters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(min_length=1, max_length=80)
+    arguments: dict = Field(default_factory=dict)
+
+
 class OperationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["product_update", "customer_update", "supplier_update", "customer_deactivate", "supplier_deactivate",
@@ -31,7 +42,8 @@ class OperationRequest(BaseModel):
         "request_update", "supplier_product_create", "supplier_quote_create", "product_create", "customer_create",
         "supplier_create", "bill_create", "bill_complete", "bill_cancel", "purchase_create", "purchase_post", "settings_update",
         "inventory_receive", "inventory_transfer", "request_create", "request_undo", "request_called",
-        "payment_record", "payment_allocate", "credit_update", "category_create", "import_commit"]
+        "payment_record", "payment_allocate", "credit_update", "category_create", "import_commit",
+        "purchase_cancel", "finance_opening", "finance_entry", "read"]
     record_id: UUID | None = None
     parameters: dict = Field(default_factory=dict)
     depends_on: list[int] = Field(default_factory=list, max_length=10)
@@ -51,9 +63,12 @@ def _contracts():
     from .modules.reminders import service, schemas
     from .modules.payments import service as payments
     from .modules.credit import service as credit
+    from .modules.finance import service as finance
+    from .modules.finance.routes import OpeningCapitalIn, CapitalEntryIn
     import uuid
     class VoiceReceipt(api.ReceiveBody):
         unit: str = Field(min_length=1, max_length=40)
+        owner_approved: Literal[False] = False
     class VoiceTransfer(api.TransferBody):
         unit: str = Field(min_length=1, max_length=40)
     # Service methods that normally commit use an isolated Session joined to
@@ -76,12 +91,13 @@ def _contracts():
         "supplier_product_create": (api.SupplierProductIn, "suppliers", lambda db, id, b: api.create_supplier_product(id, b, db)),
         "supplier_quote_create": (api.PriceIn, "supplier_products", lambda db, id, b: api.add_supplier_quote(id, b, db)),
         "bill_create": (api.BillIn, None, lambda db, id, b: api.create_bill(b, db)),
-        "bill_complete": (EmptyParameters, "sales_bills", lambda db, id, b: api.complete_sales_bill(id, db)),
+        "bill_complete": (EmptyParameters, "sales_bills", lambda db, id, b: api.complete_sales_bill(id, owner_approved=True, db=db)),
         "bill_cancel": (EmptyParameters, "sales_bills", lambda db, id, b: api.cancel_sales_bill(id, db)),
         "purchase_create": (api.PurchaseIn, None, lambda db, id, b: api.create_purchase_bill(b, db)),
-        "purchase_post": (EmptyParameters, "purchase_bills", lambda db, id, b: api.post_purchase_bill(id, db)),
+        "purchase_post": (PurchasePostParameters, "purchase_bills", lambda db, id, b: api.post_purchase_bill(id, owner_approved=True, payment_method=b.payment_method, db=db)),
+        "purchase_cancel": (EmptyParameters, "purchase_bills", lambda db, id, b: api.cancel_purchase_bill(id, owner_approved=True, db=db)),
         "settings_update": (api.SettingsBody, None, lambda db, id, b: api.update_settings(b, db)),
-        "inventory_receive": (VoiceReceipt, None, lambda db, id, b: api.legacy_receive(api.ReceiveBody(**b.model_dump(exclude={"unit"})), db)),
+        "inventory_receive": (VoiceReceipt, None, lambda db, id, b: api.legacy_receive(api.ReceiveBody(**b.model_dump(exclude={"unit", "owner_approved"}), owner_approved=True), db)),
         "inventory_transfer": (VoiceTransfer, None, _transfer),
         "request_create": (api.RequestIn, None, lambda db, id, b: api.create_request(b, db)),
         "request_undo": (EmptyParameters, "customer_requests", lambda db, id, b: api.undo_request(id, db)),
@@ -94,7 +110,28 @@ def _contracts():
             customer_id=id, **b.model_dump(exclude={"owner_approved"}), owner_approved=True, idempotency_key=str(uuid.uuid4()))),
         "category_create": (api.CategoryIn, None, lambda db, id, b: api.create_category(b, db)),
         "import_commit": (EmptyParameters, "import_jobs", lambda db, id, b: api.commit_import(id, db)),
+        "finance_opening": (OpeningCapitalIn, None, lambda db, id, b: finance.set_opening(db, **b.model_dump())),
+        "finance_entry": (CapitalEntryIn, None, lambda db, id, b: finance.add_entry(db, **b.model_dump())),
+        "read": (ReadParameters, None, _read_operation),
     }
+
+
+def _read_operation(db, record_id, body):
+    from .voice_conversation import execute_tool
+    return execute_tool(db, body.tool, body.arguments)
+
+
+def _read_text(value):
+    if isinstance(value, list):
+        lines = [_read_text(item) for item in value[:10]]
+        if len(value) > 10:
+            lines.append(f"Showing 10 of {len(value)} records.")
+        return "\n".join(lines) if lines else "No matching records."
+    if isinstance(value, dict):
+        preferred = [key for key in ("name", "brand", "showcase", "godown", "total", "price_inr", "outstanding", "amount", "status") if key in value]
+        keys = preferred or list(value)[:8]
+        return "; ".join(f"{key.replace('_', ' ')}: {_read_text(value[key])}" for key in keys)
+    return "unknown" if value is None else str(value)
 
 
 def _transfer(db, record_id, body):
@@ -124,6 +161,11 @@ def _validate_operation(db, operation, *, lock=False):
     if set(operation.parameters) - set(model.model_fields):
         raise ValueError(f"Unexpected fields for {operation.action}.")
     body = model.model_validate(operation.parameters)
+    if operation.action == "read":
+        from .voice_conversation import TOOLS, ToolArguments
+        if body.tool not in TOOLS or body.tool == "operation_schema":
+            raise ValueError("Choose an authorized business enquiry tool.")
+        ToolArguments.model_validate(body.arguments)
     if operation.action in {"inventory_receive", "inventory_transfer"}:
         from .voice_units import same_unit
         product = api.catalogue_product_detail(body.product_id, db)
@@ -152,14 +194,22 @@ def _validate_operation(db, operation, *, lock=False):
         raise ValueError("Specify the fields to change.")
     if operation.action in {"customer_update", "supplier_update"} and "name" not in operation.parameters:
         body = model.model_validate({"name": before["name"], **operation.parameters})
+    if operation.action == "purchase_post" and (before.get("payment_terms_snapshot") or "credit").lower() == "cash" and not body.payment_method:
+        raise ValueError("Which payment method should be used for this cash purchase?")
     return body, jsonable_encoder(before)
 
 
 def propose_operations(db, raw, *, commit=True):
     import uuid
     from . import postgres_api as api
-    auth.require_owner_role(db)
     batch = OperationBatch.model_validate(raw)
+    if all(operation.action == "read" for operation in batch.operations):
+        results = []
+        for operation in batch.operations:
+            body, _ = _validate_operation(db, operation)
+            results.append(_read_text(_read_operation(db, None, body)))
+        return {"reply_ta": "", "reply_en": "\n\n".join(results)}
+    auth.require_owner_role(db)
     snapshots, summaries = [], []
     for index, operation in enumerate(batch.operations):
         if operation.action == "bill_create" and "idempotency_key" not in operation.parameters:
@@ -222,7 +272,15 @@ def execute_operations(db, payload):
             outcomes.append({"action": operation.action, "status": "failed", "reason": str(getattr(error, "detail", error))[:300]})
         except SQLAlchemyError:
             outcomes.append({"action": operation.action, "status": "failed", "reason": "The business service could not complete this operation."})
-    summary = "\n".join(f"{i + 1}. {o['action'].replace('_', ' ')}: {o['status']}" + (f" — {o['reason']}" if "reason" in o else "") for i, o in enumerate(outcomes))
+    summary_lines = []
+    for i, outcome in enumerate(outcomes):
+        line = f"{i + 1}. {outcome['action'].replace('_', ' ')}: {outcome['status']}"
+        if "reason" in outcome:
+            line += f" — {outcome['reason']}"
+        if outcome["action"] == "read" and outcome["status"] == "completed":
+            line += "\n" + _read_text(outcome["result"])[:1500]
+        summary_lines.append(line)
+    summary = "\n".join(summary_lines)
     spoken = summary
     for old, new in ({"completed": "முடிந்தது", "failed": "தோல்வி", "skipped": "தவிர்க்கப்பட்டது"} if payload.get("language") == "ta" else {"completed": "mudinjiduchu", "failed": "seiya mudiyala", "skipped": "seiyala"}).items():
         spoken = spoken.replace(f": {old}", f": {new}")

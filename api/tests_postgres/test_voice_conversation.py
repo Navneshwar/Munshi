@@ -13,12 +13,13 @@ from app.postgres_api import AskBody, ask_munshi
 @pytest.fixture
 def conversation_db():
     db = SessionLocal()
-    shop, other, product = uuid4(), uuid4(), uuid4()
+    shop, other, product, actor = uuid4(), uuid4(), uuid4(), uuid4()
     with db.begin():
         db.execute(text("INSERT INTO shops(id,name) VALUES(:shop,'Conversation shop'),(:other,'Other shop')"), {"shop": shop, "other": other})
+        db.execute(text("INSERT INTO users(id,display_name,email) VALUES(:id,'Voice QA owner',:email)"), {"id": actor, "email": f"voice-{actor}@example.test"})
         db.execute(text("""INSERT INTO products(id,shop_id,name,base_unit,current_selling_price)
             VALUES(:product,:shop,'Fan Belt A38','pcs',320)"""), {"product": product, "shop": shop})
-    db.info.update(shop_id=shop, user_id=uuid4(), role="owner")
+    db.info.update(shop_id=shop, user_id=actor, role="owner")
     yield db, other, product
     db.close()
 

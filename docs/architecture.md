@@ -145,7 +145,7 @@ All application routes are under `/api`. Nginx proxies browser requests to the A
 
 ## 11. Current limitations to preserve in documentation
 
-- The application is a single-shop local prototype; there is no authentication or multi-tenant boundary.
+- Supabase authentication and owner/staff role checks are available when `AUTH_ENABLED=true`. With authentication disabled, the configured default shop remains available for local/demo compatibility; do not expose that mode as a public multi-tenant service.
 - `add_item` uses the shared proposal/confirmation path and creates the catalogue record only after confirmation.
 - The optional local-model setup is performed through Docker Compose; there is no in-app download popup/progress flow.
 - Turned-away request value is a separate estimate based on current catalogue prices; it is not sales revenue.

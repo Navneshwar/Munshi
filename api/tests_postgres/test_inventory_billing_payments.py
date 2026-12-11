@@ -270,6 +270,53 @@ def test_supplier_payment_allocation_and_customer_credit_policy(shop_db):
     assert payments.supplier_outstanding(db, supplier_id)["outstanding"] == Decimal("0.00")
 
 
+def test_cash_purchase_post_records_and_allocates_supplier_payment(shop_db):
+    db, product_id, _, _, _ = shop_db
+    supplier_id = uuid4()
+    db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES (:id,:shop,'Cash supplier')"),
+               {"id": supplier_id, "shop": db.info["shop_id"]})
+    db.commit()
+    bill = purchasing.create(db, {"supplier_id": supplier_id,
+        "bill_date": datetime.now(timezone.utc).date(), "payment_terms_snapshot": "cash",
+        "lines": [{"product_id": product_id, "quantity": Decimal("2"), "unit_cost": Decimal("4"), "unit": "pcs"}]})
+    db.commit()
+    posted = purchasing.post(db, bill["id"], payment_method="UPI")
+    assert posted["status"] == "posted"
+    history = payments.purchase_bill_payment_history(db, bill["id"])
+    assert len(history) == 1
+    assert history[0]["method"] == "UPI"
+    assert history[0]["allocated_amount"] == Decimal("8.00")
+    assert payments.supplier_outstanding(db, supplier_id)["outstanding"] == Decimal("0.00")
+    replay = purchasing.post(db, bill["id"], payment_method="UPI")
+    assert replay["status"] == "posted"
+    assert len(payments.purchase_bill_payment_history(db, bill["id"])) == 1
+
+
+def test_purchase_cancellation_is_limited_to_unposted_drafts(shop_db):
+    db, product_id, _, _, _ = shop_db
+    supplier_id = uuid4()
+    db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES (:id,:shop,'Cancellation supplier')"),
+               {"id": supplier_id, "shop": db.info["shop_id"]})
+    db.commit()
+    draft = purchasing.create(db, {"supplier_id": supplier_id,
+        "bill_date": datetime.now(timezone.utc).date(),
+        "lines": [{"product_id": product_id, "quantity": Decimal("1"), "unit_cost": Decimal("5"), "unit": "pcs"}]})
+    db.commit()
+    cancelled = purchasing.cancel_draft(db, draft["id"])
+    assert cancelled["status"] == "cancelled"
+    assert purchasing.cancel_draft(db, draft["id"])["status"] == "cancelled"
+    with pytest.raises(Conflict, match="only draft"):
+        purchasing.post(db, draft["id"])
+    posted = purchasing.create(db, {"supplier_id": supplier_id,
+        "bill_date": datetime.now(timezone.utc).date(),
+        "lines": [{"product_id": product_id, "quantity": Decimal("1"), "unit_cost": Decimal("5"), "unit": "pcs"}]})
+    db.commit()
+    purchasing.post(db, posted["id"])
+    db.commit()
+    with pytest.raises(Conflict, match="only draft"):
+        purchasing.cancel_draft(db, posted["id"])
+
+
 def test_voice_turn_retry_replays_the_same_customer_request(shop_db):
     db, product_id, _, _, _ = shop_db
 
@@ -332,6 +379,7 @@ def test_voice_purchase_receipt_requires_confirmation_and_posts_to_godown(shop_d
         confirmed = client.post("/api/confirm", json={"proposal_id": proposal["id"], "idempotency_key": "voice-receive-confirm"})
         assert confirmed.status_code == 200, confirmed.text
         assert confirmed.json()["purchase"]["status"] == "posted"
+        assert confirmed.json()["purchase"]["lines"][0]["received_quantity"] == Decimal("12.000")
         quantities = {row["id"]: row["quantity"] for row in inventory.product_stock(db, product_id)["locations"]}
         assert quantities == {godown: Decimal("12.000"), showcase: Decimal("0.000")}
         assert Decimal(str(confirmed.json()["purchase"]["lines"][0]["received_quantity"])) == Decimal("12")
@@ -339,6 +387,7 @@ def test_voice_purchase_receipt_requires_confirmation_and_posts_to_godown(shop_d
         assert replay.status_code == 200
         again = {row["id"]: row["quantity"] for row in inventory.product_stock(db, product_id)["locations"]}
         assert again == quantities
+        assert inventory.product_stock(db, product_id)["locations"][0]["quantity"] == Decimal("12.000")
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous)

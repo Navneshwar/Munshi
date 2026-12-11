@@ -33,3 +33,37 @@ def test_proposal_does_not_update_product(monkeypatch):
     result = propose_product_change(db, {"record_id": str(product), "current_selling_price": "320"})
     assert result["confirmation_required"] is True
     update.assert_not_called()
+
+
+def test_merged_route_approval_arguments_are_explicit(monkeypatch):
+    from app import postgres_api as api
+    from app.voice_mutations import _contracts
+    complete, post, receive = Mock(), Mock(), Mock()
+    monkeypatch.setattr(api, "complete_sales_bill", complete)
+    monkeypatch.setattr(api, "post_purchase_bill", post)
+    monkeypatch.setattr(api, "legacy_receive", receive)
+    contracts = _contracts()
+    record = uuid4()
+    contracts["bill_complete"][2]("session", record, None)
+    complete.assert_called_once_with(record, owner_approved=True, db="session")
+    contracts["purchase_post"][2]("session", record, SimpleNamespace(payment_method="cash"))
+    post.assert_called_once_with(record, owner_approved=True, payment_method="cash", db="session")
+    body = contracts["inventory_receive"][0](product_id=record, quantity=1, unit="pcs")
+    assert body.owner_approved is False
+    contracts["inventory_receive"][2]("session", None, body)
+    assert receive.call_args.args[0].owner_approved is True
+
+
+def test_read_only_batch_does_not_create_mutation_proposal(monkeypatch):
+    from app import postgres_api as api
+    from app import voice_mutations as mutations
+    save = Mock()
+    monkeypatch.setattr(api, "_save_proposal", save)
+    monkeypatch.setattr(mutations, "_read_operation", lambda *a: [{"name": "Belt", "total": 12}])
+    result = mutations.propose_operations(SimpleNamespace(info={}), {"operations": [
+        {"action": "read", "parameters": {"tool": "stock", "arguments": {"query": "Belt"}}},
+        {"action": "read", "parameters": {"tool": "stock", "arguments": {"query": "Bolt"}}},
+    ]})
+    assert "total: 12" in result["reply_en"]
+    assert "confirmation_required" not in result
+    save.assert_not_called()

@@ -261,9 +261,9 @@ def transfer_stock(db: Session, *, product_id: UUID, from_location_id: UUID,
             ON CONFLICT(shop_id,product_id,location_id) DO UPDATE
             SET quantity=inventory_balances.quantity+EXCLUDED.quantity,updated_at=now()"""),
             {"id": uuid.uuid4(), "shop": shop, "product": product_id, "location": to_location_id, "qty": quantity})
-        db.execute(text("""INSERT INTO audit_events(id,shop_id,event_type,entity_type,entity_id,description)
-            VALUES (:id,:shop,'inventory.transferred','stock_transfer',:entity,'Stock transferred between locations')"""),
-            {"id": uuid.uuid4(), "shop": shop, "entity": transfer_id})
+        db.execute(text("""INSERT INTO audit_events(id,shop_id,actor_id,event_type,entity_type,entity_id,description)
+            VALUES (:id,:shop,:actor,'inventory.transferred','stock_transfer',:entity,'Stock transferred between locations')"""),
+            {"id": uuid.uuid4(), "shop": shop, "actor": db.info.get("user_id"), "entity": transfer_id})
         _finish_idempotency(db, shop, idempotency_key, transfer_id)
     return {"transfer_id": transfer_id, "product_id": product_id, "quantity": quantity,
             "from_location_id": from_location_id, "to_location_id": to_location_id, "replayed": False}
@@ -290,9 +290,9 @@ def set_reorder_threshold(db: Session, *, product_id: UUID, minimum_quantity: De
             ON CONFLICT(shop_id,product_id) DO UPDATE SET minimum_quantity=EXCLUDED.minimum_quantity,
             updated_at=now()"""),
             {"id": uuid.uuid4(), "shop": shop, "product": product_id, "quantity": minimum_quantity})
-        db.execute(text("""INSERT INTO audit_events(id,shop_id,event_type,entity_type,entity_id,description)
-            VALUES (:id,:shop,'inventory.threshold_changed','product',:entity,'Inventory reorder threshold changed')"""),
-            {"id": uuid.uuid4(), "shop": shop, "entity": product_id})
+        db.execute(text("""INSERT INTO audit_events(id,shop_id,actor_id,event_type,entity_type,entity_id,description)
+            VALUES (:id,:shop,:actor,'inventory.threshold_changed','product',:entity,'Inventory reorder threshold changed')"""),
+            {"id": uuid.uuid4(), "shop": shop, "actor": db.info.get("user_id"), "entity": product_id})
         _finish_idempotency(db, shop, idempotency_key, product_id)
     return {"product_id": product_id, "minimum_quantity": minimum_quantity, "replayed": False}
 

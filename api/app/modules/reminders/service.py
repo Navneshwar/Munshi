@@ -155,9 +155,10 @@ def _get_locked(db: Session, shop: UUID, reminder_id: UUID) -> dict:
 def _record_change(db: Session, shop: UUID, reminder_id: UUID, action: str,
                    previous: dict | None, current: dict) -> None:
     db.execute(text("""INSERT INTO reminder_history
-        (id,shop_id,reminder_id,action,previous_state,new_state)
-        VALUES(:id,:shop,:reminder,:action,CAST(:previous AS jsonb),CAST(:current AS jsonb))"""),
+        (id,shop_id,reminder_id,action,previous_state,new_state,actor_id)
+        VALUES(:id,:shop,:reminder,:action,CAST(:previous AS jsonb),CAST(:current AS jsonb),:actor)"""),
         {"id": uuid.uuid4(), "shop": shop, "reminder": reminder_id, "action": action,
+         "actor": db.info.get("user_id"),
          "previous": json.dumps(previous, default=str) if previous is not None else None,
          "current": json.dumps(current, default=str)})
 
@@ -165,9 +166,10 @@ def _record_change(db: Session, shop: UUID, reminder_id: UUID, action: str,
 def _audit(db: Session, shop: UUID, reminder_id: UUID, event: str, description: str,
            before: dict | None = None, after: dict | None = None) -> None:
     db.execute(text("""INSERT INTO audit_events
-        (id,shop_id,event_type,entity_type,entity_id,description,before_state,after_state)
-        VALUES(:id,:shop,:event,'reminder',:entity,:description,CAST(:before AS jsonb),CAST(:after AS jsonb))"""),
+        (id,shop_id,actor_id,event_type,entity_type,entity_id,description,before_state,after_state)
+        VALUES(:id,:shop,:actor,:event,'reminder',:entity,:description,CAST(:before AS jsonb),CAST(:after AS jsonb))"""),
         {"id": uuid.uuid4(), "shop": shop, "event": event, "entity": reminder_id,
+         "actor": db.info.get("user_id"),
          "description": description,
          "before": json.dumps(before, default=str) if before is not None else None,
          "after": json.dumps(after, default=str) if after is not None else None})

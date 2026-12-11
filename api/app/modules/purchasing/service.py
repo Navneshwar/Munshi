@@ -155,9 +155,9 @@ def cancel_draft(db: Session, bill_id: int) -> dict:
             raise Conflict("only draft purchase bills can be cancelled")
         db.execute(text("UPDATE purchase_bills SET status='cancelled' WHERE shop_id=:shop AND id=:id"),
                    {"shop": shop, "id": UUID(str(bill_id))})
-        db.execute(text("""INSERT INTO audit_events(shop_id,event_type,entity_type,entity_id,description)
-            VALUES(:shop,'purchase_bill.cancelled','purchase_bill',:id,'Draft purchase bill cancelled')"""),
-            {"shop": shop, "id": UUID(str(bill_id))})
+        db.execute(text("""INSERT INTO audit_events(shop_id,actor_id,event_type,entity_type,entity_id,description)
+            VALUES(:shop,:actor,'purchase_bill.cancelled','purchase_bill',:id,'Draft purchase bill cancelled')"""),
+            {"shop": shop, "actor": db.info.get("user_id"), "id": UUID(str(bill_id))})
     return _get_postgres(db, shop, UUID(str(bill_id)))
 
 
@@ -274,8 +274,8 @@ def _post_postgres(db: Session, bill_id: UUID, *, transactional: bool = True,
                 transactional=False)
             allocate_payment(db, payment["id"], [{"bill_id": bill_id, "amount": Decimal(bill["grand_total"])}],
                 f"purchase-cash-allocation:{bill_id}", transactional=False)
-        db.execute(text("""INSERT INTO audit_events(shop_id,event_type,entity_type,entity_id,description)
-            VALUES(:shop,'purchase_bill.posted','purchase_bill',:id,
+        db.execute(text("""INSERT INTO audit_events(shop_id,actor_id,event_type,entity_type,entity_id,description)
+            VALUES(:shop,:actor,'purchase_bill.posted','purchase_bill',:id,
                    'Posted supplier purchase bill; stock awaits physical receipt')"""),
-            {"shop": shop, "id": bill_id})
+            {"shop": shop, "actor": db.info.get("user_id"), "id": bill_id})
     return _get_postgres(db, shop, bill_id)

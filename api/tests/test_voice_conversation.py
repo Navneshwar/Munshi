@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -159,3 +160,70 @@ def test_price_and_profit_questions_are_not_answered_as_stock(question, monkeypa
     result = voice.answer(Mock(), question, [])
     assert result["unavailable"] is True and "Showcase" not in result["reply_en"]
     assert "shorter" not in result["reply_en"]
+
+
+def _capture_groq(monkeypatch, responses):
+    """Fake Groq: records each request body; returns the given (status, headers) in order, then 200s."""
+    sent, queue = [], list(responses)
+    def post(url, **kwargs):
+        sent.append(kwargs["json"])
+        status, headers = queue.pop(0) if queue else (200, {})
+        request = httpx.Request("POST", url)
+        return httpx.Response(status, headers=headers, request=request,
+                              json={"choices": [{"message": {"content": "ok"}}]})
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setattr(voice.httpx, "post", post)
+    monkeypatch.setattr(voice.time, "sleep", lambda seconds: None)
+    return sent
+
+
+def _tool_names(body):
+    return {tool["function"]["name"] for tool in body["tools"]}
+
+
+@pytest.mark.parametrize("question", ["which customers owe me the most?", "நேத்து என்ன விற்பனை ஆச்சு?"])
+def test_read_question_sends_no_change_tools_and_stays_under_token_budget(question, monkeypatch):
+    sent = _capture_groq(monkeypatch, [])
+    voice._model([{"role": "system", "content": voice.SYSTEM}, {"role": "user", "content": question}])
+    names = _tool_names(sent[0])
+    assert not names & {"propose_operations", "propose_product_change", "prepare_export", *voice.WRITE_TOOLS}
+    assert {"search_products", "stock", "customer_balance", "finance_summary"} <= names
+    request_chars = len(json.dumps(sent[0]["tools"])) + len(voice.SYSTEM)
+    assert request_chars // 4 <= 3300  # free tier is ~8k tokens/minute; a 2-call question must fit
+
+
+@pytest.mark.parametrize("question", ["GI clamp price-a 50 aakku", "Kumar paid 500 cash", "export my customers"])
+def test_change_question_gets_change_tools(question, monkeypatch):
+    sent = _capture_groq(monkeypatch, [])
+    voice._model([{"role": "user", "content": question}])
+    assert {"propose_operations", "propose_product_change", "prepare_export", "operation_schema"} <= _tool_names(sent[0])
+
+
+def test_tool_schemas_drop_pydantic_noise_but_keep_required_fields(monkeypatch):
+    sent = _capture_groq(monkeypatch, [])
+    voice._model([{"role": "user", "content": "change GI clamp price"}])
+    text = json.dumps(sent[0]["tools"])
+    assert '"title"' not in text and '{"type": "null"}' not in text
+    change = next(t for t in sent[0]["tools"] if t["function"]["name"] == "propose_product_change")
+    assert change["function"]["parameters"]["required"] == ["record_id"]
+
+
+def test_short_retry_after_429_is_retried_once(monkeypatch):
+    sent = _capture_groq(monkeypatch, [(429, {"retry-after": "2"})])
+    assert voice._model([{"role": "user", "content": "sales?"}]) == {"content": "ok"}
+    assert len(sent) == 2
+
+
+def test_long_retry_after_fails_fast(monkeypatch):
+    sent = _capture_groq(monkeypatch, [(429, {"retry-after": "60"})])
+    with pytest.raises(httpx.HTTPStatusError):
+        voice._model([{"role": "user", "content": "sales?"}])
+    assert len(sent) == 1
+
+
+def test_change_rules_are_only_sent_for_change_questions(monkeypatch):
+    seen = []
+    monkeypatch.setattr(voice, "_model", lambda messages: seen.append(messages[0]["content"]) or {"content": "Which one?"})
+    voice.answer(Mock(), "which customers owe me the most?", [])
+    voice.answer(Mock(), "Kumar paid 500 cash", [])
+    assert "receipt_correct" not in seen[0] and "receipt_correct" in seen[1]

@@ -3,6 +3,7 @@ import json
 import os
 import logging
 import re
+import time
 from typing import Literal
 from decimal import Decimal
 from uuid import UUID
@@ -202,16 +203,46 @@ Use search before selecting a record; ask for clarification if multiple products
 Never guess IDs, stock, costs, dates, prices, package conversions or financial calculations.
 Use profit_estimate for hypothetical profits; say unknown if costs are incomplete. Distinguish revenue from profit.
 Read tools cannot mutate records. propose_product_change and propose_operations only prepare changes for explicit owner approval.
-Use propose_operations for supported mutations and ordered batches. Never claim proposals were executed.
-For corrections such as 'no, make it 15', first check recent_operations and clarify the intended prior entry.
-Never issue a fresh receipt/sale for the full corrected quantity after a committed operation.
-Use receipts to identify the exact original receipt, then receipt_correct with the intended total (zero reverses an untouched receipt) and an explicit reason. Never guess the receipt ID. Corrections cannot remove already consumed stock or amend transferred receipts. bill_void supports unpaid credit bills only. payment_reverse supports full unallocated payments only. Paid refunds, allocated/partial payment reversals and transferred receipt amendments remain unsupported; do not fabricate them.
 If arguments are missing, ask a specific question. Never invent a date, amount, unit cost or entity ID.
 Never claim a change was made or that an order was physically received. Never produce an approval.
 Keep answers concise, in plain sentences. Never use Markdown tables, pipes, bold markers or tool names in replies.
 For lists, put one item per line. Include the product name, brand, unit and stock location when relevant.
 Mention missing information and limited record windows. For weather or unrelated questions, explain that you can help with shop records.
 Return a natural answer only after retrieving relevant facts. If you cannot retrieve them, say so."""
+
+# Sent only when the question may change something (see WRITE_WORDS); read questions save these tokens.
+WRITE_RULES = """
+Use propose_operations for supported mutations and ordered batches. Never claim proposals were executed.
+For corrections such as 'no, make it 15', first check recent_operations and clarify the intended prior entry.
+Never issue a fresh receipt/sale for the full corrected quantity after a committed operation.
+Use receipts to identify the exact original receipt, then receipt_correct with the intended total (zero reverses an untouched receipt) and an explicit reason. Never guess the receipt ID. Corrections cannot remove already consumed stock or amend transferred receipts. bill_void supports unpaid credit bills only. payment_reverse supports full unallocated payments only. Paid refunds, allocated/partial payment reversals and transferred receipt amendments remain unsupported; do not fabricate them."""
+
+
+def _compact(node, field_names=False):
+    """Drop Pydantic's titles, null defaults and `anyOf [X, null]` wrappers: they repeat on every Groq call
+    and push a two-call question past the free tier's tokens-per-minute limit. Omitting a field still means null."""
+    if isinstance(node, list):
+        return [_compact(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    if field_names:  # keys of "properties"/"$defs" are names, not schema keywords
+        return {key: _compact(value) for key, value in node.items()}
+    out = {key: _compact(value, key in ("properties", "$defs")) for key, value in node.items()
+           if key != "title" and not (key == "default" and value is None)}
+    options = [option for option in out.get("anyOf", []) if option != {"type": "null"}]
+    if "anyOf" in out:
+        out.pop("anyOf")
+        out = {**options[0], **out} if len(options) == 1 else {"anyOf": options, **out}
+    return out
+
+
+# Words that can start a change, export or correction. Without one, the change-only tools are not sent:
+# they are ~1/3 of every request's tokens. A miss only means the owner rephrases; nothing is saved without confirm.
+WRITE_WORDS = re.compile(r"\b(add|create|new|change|update|set|make|edit|rename|record|receiv\w*|vandh\w*|sell|sold|bill|"
+    r"pay|paid|payment|cancel|void|revers\w*|refund|correct\w*|fix|delete|remove|deactivate|move|transfer|post|allocate|"
+    r"remind\w*|export|download|excel|csv|opening|capital|expense|withdraw\w*|contribut\w*|import|no|actually|instead|"
+    r"maathu\w*|podu|pottu|aakku|akku|serthu|sei|pannu\w*|kudu|vaangu\w*|thappu)\b|மாற்று|சேர்|போடு|ஆக்கு|பண்ணு", re.I)
+WRITE_TOOLS = {"operation_schema", "recent_operations", "receipts", "import_jobs"}
 
 
 def _model(messages):
@@ -221,8 +252,12 @@ def _model(messages):
     from .voice_mutations import ProductChange, operation_tool_schema
     properties = ToolArguments.model_json_schema()["properties"]
     needs_id = {"product_information", "customer_details", "customer_balance", "supplier_details", "supplier_balance", "bill_details", "purchase_details", "profit_estimate", "bill_payments", "supplier_products", "supplier_quotes", "request_history", "reminder_history", "purchase_bill_payments"}
+    question = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
+    writes = bool(WRITE_WORDS.search(question))
     definitions = []
     for name, description in TOOLS.items():
+        if name in WRITE_TOOLS and not writes:
+            continue
         fields = ["record_id"] if name in needs_id else ["query"]
         if name in {"product_information", "sales"}:
             fields.append("days")
@@ -237,6 +272,8 @@ def _model(messages):
         definitions.append({"type": "function", "function": {"name": name, "description": description,
             "parameters": {"type": "object", "properties": {key: properties[key] for key in fields},
                            "required": ["record_id"] if name in needs_id else [], "additionalProperties": False}}})
+    if not writes:
+        return _post(key, messages, definitions)
     definitions.append({"type": "function", "function": {"name": "propose_product_change",
         "description": "Propose an explicitly requested product name, price, reorder threshold or description change; search first and clarify ambiguity. Does not apply the change.",
         "parameters": ProductChange.model_json_schema()}})
@@ -247,12 +284,28 @@ def _model(messages):
     definitions.append({"type": "function", "function": {"name": "prepare_export",
         "description": "Offer an authenticated CSV or Excel download button for products, customers, suppliers, inventory, lots, sales, purchases, payments or requests. Export runs only when the owner clicks the button.",
         "parameters": ExportRequest.model_json_schema()}})
-    response = httpx.post("https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {key}"}, timeout=12,
-        json={"model": os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"), "temperature": 0,
-              "messages": messages, "tools": definitions, "tool_choice": "auto", "max_completion_tokens": 700})
+    return _post(key, messages, definitions)
+
+
+def _post(key, messages, definitions):
+    for attempt in range(2):
+        response = _send(key, messages, definitions)
+        wait = response.headers.get("retry-after", "")
+        # One retry on a short tokens-per-minute wait; a long wait means a daily quota, so fail fast and truthfully.
+        if response.status_code == 429 and attempt == 0 and wait.replace(".", "", 1).isdigit() and float(wait) <= 8:
+            log.info("Ask Munshi groq 429 retry_after=%s, retrying once", wait)
+            time.sleep(float(wait))
+            continue
+        break
     response.raise_for_status()
     return response.json()["choices"][0]["message"]
+
+
+def _send(key, messages, definitions):
+    return httpx.post("https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {key}"}, timeout=12,
+        json={"model": os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"), "temperature": 0,
+              "messages": messages, "tools": _compact(definitions), "tool_choice": "auto", "max_completion_tokens": 700})
 
 
 # The rule parser reads "X evlo irukku" as ask_stock but also over-matches price/profit/sales questions.
@@ -315,8 +368,10 @@ def answer(db, message: str, history: list[dict]):
         tamil = bool(re.search(r"[\u0b80-\u0bff]", message))
         tamil_lines = [f"{r['name']} ({r.get('brand') or 'பிராண்ட் குறிப்பிடப்படவில்லை'}): ஷோகேஸ் {r['showcase']}, குடோன் {r['godown']}; மொத்தம் {r['total']} {r['unit']}." for r in rows[:50]]
         return {"reply_ta": (f"உங்கள் இருப்புப் பட்டியலில் {len(rows)} பொருட்கள்.\n" + "\n".join(tamil_lines)) if tamil else "", "reply_en": note + "\n" + "\n".join(lines), "sources": ["stock"]}
-    context = [{"role": item["role"], "content": item["content"][:800]} for item in history[-6:]]
-    messages = [{"role": "system", "content": SYSTEM}, *context, {"role": "user", "content": message}]
+    # History is resent on every call, so keep it short: two exchanges are enough for follow-ups.
+    context = [{"role": item["role"], "content": item["content"][:500]} for item in history[-4:]]
+    system = SYSTEM + (WRITE_RULES if WRITE_WORDS.search(message) else "")
+    messages = [{"role": "system", "content": system}, *context, {"role": "user", "content": message}]
     sources = []
     call_count = model_calls = 0
     try:

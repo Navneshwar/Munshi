@@ -1,12 +1,13 @@
 # Munshi PostgreSQL API contract
 
-This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the `DB_HOST` settings in Docker Compose. All routes are mounted below `/api`. Business IDs are UUIDs; JSON serializes them as strings. Authentication is intentionally deferred: runtime requests currently use the configured default shop, so this API is for the single-shop demo/development deployment.
+This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the `DB_HOST` settings in Docker Compose. All routes are mounted below `/api`. Business IDs are UUIDs; JSON serializes them as strings. Supabase JWT authentication and owner/staff membership checks are opt-in with `AUTH_ENABLED=true`; when disabled, the runtime uses the configured default shop for local/demo compatibility.
 
 ## Common behavior
 
 - JSON uses UTF-8. Most writes return the updated record; create routes return `201`.
 - Invalid payloads return `422`, missing shop-scoped records return `404`, and duplicate/stale state or insufficient stock returns `409` with a `detail` message.
 - Every query is filtered by the configured shop ID. The default is `00000000-0000-4000-8000-000000000001`; override with `MUNSHI_SHOP_ID` after the shop exists.
+- With `AUTH_ENABLED=true`, send `Authorization: Bearer <Supabase access token>`. Sensitive payment, purchase-posting, cancellation, receipt, and credit-policy writes require the owner role. The API also requires the explicit `owner_approved` confirmation field/query on those actions.
 - Stock changing Talk actions return a proposal and do not mutate inventory until `/confirm`. Structured transfer preview also returns a proposal. Bill drafts do not reserve stock; completion rechecks stock.
 - Main records and audit events are committed together for transactional operations. Retryable operations require/reuse their idempotency key.
 
@@ -52,12 +53,14 @@ This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the
 | POST | `/bills/{bill_id}/cancel` | Cancel an unposted draft without changing stock. |
 | GET/POST | `/purchases` | List/create supplier purchase bill drafts. |
 | GET | `/purchases/{bill_id}` | Purchase bill and lines. |
-| POST | `/purchases/{bill_id}/post` | Post purchase and receive into Godown atomically; retry-safe once posted. |
+| POST | `/purchases/{bill_id}/post` | Confirm a purchase order; cash terms settle the supplier bill atomically, while physical receipts remain separate. |
+| POST | `/purchases/{bill_id}/cancel` | Cancel an unposted draft only; posted bills remain immutable. |
 | GET/POST | `/payments` | List or record an owner-approved customer receipt or supplier payment. Writes require an `Idempotency-Key` header. |
 | POST | `/payments/{payment_id}/allocations` | Allocate an owner-approved payment to posted bills for the same counterparty. Writes require an `Idempotency-Key` header. |
 | GET | `/payments/customers/{customer_id}/outstanding` | Return posted sales bills, paid totals and outstanding balance. |
 | GET | `/payments/suppliers/{supplier_id}/outstanding` | Return posted purchase bills, paid totals and outstanding payable. |
 | GET | `/payments/bills/{bill_id}` | Read customer payment allocations for a posted sales bill. |
+| GET | `/payments/purchase-bills/{bill_id}` | Read supplier payment allocations for a purchase bill. |
 | GET | `/credit/customers/{customer_id}` | Read the active policy and customer outstanding balance. |
 | PUT | `/credit/customers/{customer_id}/policy` | Change a customer credit policy after owner approval; requires an `Idempotency-Key` header. |
 | GET/PATCH | `/settings` | Read/update the shop name. Other profile preferences are not persisted by the current schema. |
@@ -89,7 +92,7 @@ Inventory transfer accepts `{product_id, quantity, source, destination}` where s
 
 Sale draft accepts `{idempotency_key, customer_id?, lines:[{product_id, quantity}]}`; legacy aliases `item_id` and `qty` are accepted for lines. Current prices, product/customer names, GST percentage (`tax_rate_snapshot`) and calculated line tax amount are snapshotted at draft time. The percentage is retained even if the catalogue rate changes later. `POST /bills/{id}/complete` rechecks active product and Showcase balance. It never consumes Godown stock. Cancel an abandoned draft with `POST /bills/{id}/cancel`; drafts are not included in completed bill history.
 
-Purchase draft accepts `{supplier_id, bill_number?, bill_date, due_date?, payment_terms_snapshot?, lines:[{product_id, quantity, unit, unit_cost, description?, discount?, tax?, tax_percent?}]}`. Posting receives line quantities into Godown and records stock batches, stock movements and audit events in one transaction.
+Purchase draft accepts `{supplier_id, bill_number?, bill_date, due_date?, payment_terms_snapshot?, lines:[{product_id, quantity, unit, unit_cost, description?, discount?, tax?, tax_percent?}]}`. `payment_terms_snapshot` is `cash` or `credit`. Posting confirms the supplier order; it does not count physical stock as received. Physical receipt is recorded separately through `/inventory/receive`, which writes Godown balances, batches and movements. Cash posting requires `payment_method` in the query and atomically records and allocates full payment to the purchase bill. Credit posting creates no payment. Drafts can be cancelled; posted purchase cancellation/adjustments are not supported because receipts and payment allocations may already exist.
 
 `GET /inventory` rows include `id`, `name`, `size`, `label`, `unit`, `price_inr`, `reorder_level`, `showcase`, `godown`, `total`, and product/supplier metadata. `GET /inventory/attention` distinguishes moving stock from Godown to Showcase from supplier reorder; either or both may apply.
 
@@ -98,10 +101,16 @@ Purchase draft accepts `{supplier_id, bill_number?, bill_date, due_date?, paymen
 - LLM/rule parsing only proposes intent. Backend validation and confirmation own every write.
 - `/confirm` locks the pending proposal, rechecks relevant stock, records its decision and idempotency result, and commits the operation in one DB transaction.
 - Sales deduct from the Showcase location only. Insufficient Showcase quantity returns `409`; no partial deduction is committed.
-- Purchase posting receives into Godown. Repeating a successful post does not receive twice.
+- Purchase posting confirms the order but does not receive physical stock. Repeating a successful post does not create a second supplier payment.
 - Sample Store returns actual status/counts and refuses to seed a shop with business data; it does not overwrite real shop records.
 - Import preview does not create business entities. Only a valid preview can be committed; duplicate conflicts abort the commit transaction.
 
+## Stock allocation
+
+Completed sales use `MUNSHI_STOCK_ALLOCATION_POLICY`, which accepts `fefo`, `fifo`, or `lifo` and
+defaults to `fefo`. Product Information uses the same setting when recommending a Showcase lot.
+Expired lots are excluded from both sale allocation and the recommendation.
+
 ## Deliberate scope limits
 
-The current single-shop runtime does not authenticate users or enforce RBAC. Payments and customer-credit policy APIs are implemented; automatic credit-ledger posting, purchase adjustments and multi-shop identity resolution are not implemented. Payment and credit changes use explicit approval and do not occur automatically when a sale is completed.
+Authentication and role enforcement are opt-in through `AUTH_ENABLED`; the unauthenticated default-shop mode is for local/demo use. Automatic credit-ledger posting, purchase returns/adjustments and multi-shop identity resolution are not implemented. Payment and credit changes use explicit approval and do not occur automatically when a sale is completed.

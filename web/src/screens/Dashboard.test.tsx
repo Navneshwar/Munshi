@@ -8,7 +8,7 @@ vi.mock('../api', async importOriginal => ({ ...await importOriginal<typeof impo
 describe('Home dashboard', () => {
   beforeEach(() => {
     mocks.getBriefing.mockReset().mockResolvedValue({
-      reply_ta: '', reply_en: '', low_stock: [], turned_away: [{ id: 2, customer: 'Murugan', customer_phone: null, item_id: 12, item: 'CPVC pipe', size: null, count: 1, value_inr: 160, status: 'waiting', created_at: '2026-11-30T10:00:00', arrived_at: null, called_at: null }], turned_away_value_inr: 0,
+      reply_ta: '', reply_en: '', low_stock: [{ id: 1, name: 'CPVC pipe', size: null, label: 'CPVC pipe', unit: 'pcs', price_inr: 160, reorder_level: 3, supplier: null, showcase: 1, godown: 0, total: 1, low: true }], turned_away: [{ id: 2, customer: 'Murugan', customer_phone: null, item_id: 12, item: 'CPVC pipe', size: null, count: 1, value_inr: 160, status: 'waiting', created_at: '2026-11-30T10:00:00', arrived_at: null, called_at: null }], turned_away_value_inr: 0,
       turned_away_unknown_count: 0, callbacks: [{ id: 3, customer: 'Ravi', customer_phone: '9876543210', item_id: 13, item: 'Teflon tape', size: null, count: 2, value_inr: 20, status: 'arrived', created_at: '2026-11-30T10:00:00', arrived_at: '2026-11-30T10:01:00', called_at: null, reply_ta: '', reply_en: '' }], reorder: [], sales_today_inr: 8450,
       sales_yesterday_inr: 7000, sales_change_percent: 21,
       sales_last_7_days: [{ date: '2026-11-30', sales_inr: 8450 }],
@@ -33,8 +33,8 @@ describe('Home dashboard', () => {
     const metrics = within(screen.getByLabelText('Shop overview metrics'))
     expect(metrics.getByText('Waiting customers')).toBeTruthy()
     expect(metrics.getByText('Callbacks ready')).toBeTruthy()
-    expect(metrics.getByText('Stock actions')).toBeTruthy()
-    expect(screen.getByText('Reorder 5 from supplier')).toBeTruthy()
+    expect(metrics.getByText('Low stock products')).toBeTruthy()
+    expect(screen.getByText('1 pcs in stock · reorder level 3 pcs')).toBeTruthy()
     expect(screen.getByText('Billed 2 × CPVC pipe')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'New sale' }))
     expect(mocks.onNavigate).toHaveBeenCalledWith('Billing')
@@ -59,9 +59,9 @@ describe('Home dashboard', () => {
 
   it('uses equal follow-up tabs and reveals longer lists on demand', async () => {
     render(<Dashboard onNavigate={mocks.onNavigate} />)
-    expect(await screen.findByRole('tab', { name: /Stock actions/ })).toBeTruthy()
+    expect(await screen.findByRole('tab', { name: /Low stock/ })).toBeTruthy()
     expect(screen.getAllByRole('tab')).toHaveLength(3)
-    expect(screen.getByText('Reorder 5 from supplier')).toBeTruthy()
+    expect(screen.getByText('1 pcs in stock · reorder level 3 pcs')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'View more (1)' }))
     expect(await screen.findByText('Billed 1 × Teflon tape')).toBeTruthy()
 

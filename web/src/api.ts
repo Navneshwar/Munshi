@@ -33,14 +33,14 @@ export type Balances = { total_receivable_inr: number; total_payable_inr: number
 export type ExportModule = 'products' | 'customers' | 'suppliers' | 'inventory' | 'lots' | 'sales' | 'purchases' | 'payments' | 'requests'
 export type MonthlyReport = { period_start: string; period_end_exclusive: string; posted_sales_inr: number; posted_bill_count: number; customer_request_count: number; fulfilled_request_count: number; estimated_request_value_inr: number; request_value_unknown_count: number; receipt_count: number; products_received: number; units_received: number; shortage_count: number; sales_recovered_from_requests_inr: number | null; reorders_in_time_count: number | null; request_value_basis: string }
 export type SupplierProfile = { id: RecordId; name: string; whatsapp: string | null; items: (StockItem & { quoted_price?: number | null })[] }
-export type BillLine = { id: RecordId; item_id: RecordId; item_name: string; item_size: string | null; label: string; unit: string; qty: number; unit_price_inr: number; amount_inr: number }
+export type BillLine = { id: RecordId; item_id: RecordId; item_name: string; brand_snapshot?: string | null; item_size: string | null; label: string; unit: string; qty: number; unit_price_inr: number; amount_inr: number; tax?: number; tax_rate_snapshot?: number | null }
 export type Bill = { id: RecordId; status: 'draft' | 'completed' | 'cancelled'; customer_id: RecordId | null; customer: string | null; total_inr: number; created_at: string; completed_at: string | null; bill_type?: 'cash' | 'credit'; payment_status?: string; tax_total?: number; bill_number?: string; lines: BillLine[] }
-export type ItemInput = { name: string; size?: string | null; unit?: string; brand?: string | null; price_inr?: number | null; reorder_level?: number; supplier_id?: RecordId | null; aliases?: string[]; showcase?: number; godown?: number }
+export type ItemInput = { name: string; brand: string; size?: string | null; unit?: string; price_inr?: number | null; reorder_level?: number; supplier_id?: RecordId | null; aliases?: string[]; showcase?: number; godown?: number }
 export type ContactInput = { name: string; phone?: string | null; whatsapp?: string }
 export type ShopSettings = { shop_name: string; phone: string | null; address: string | null; language: string; units: Record<string, string> }
-export type CatalogueProduct = { id: RecordId; name: string; brand: string | null; manufacturer_name: string | null; variant: string | null; product_code: string | null; category_id: RecordId | null; size_value: number | null; size_unit: string | null; base_unit: string; reorder_level: number; description: string | null; current_selling_price: number | null; tax_rate?: number | null; status: 'active' | 'inactive' | 'archived' }
+export type CatalogueProduct = { id: RecordId; name: string; brand: string | null; variant: string | null; product_code: string | null; category_id: RecordId | null; size_value: number | null; size_unit: string | null; base_unit: string; reorder_level: number; description: string | null; current_selling_price: number | null; tax_rate?: number | null; status: 'active' | 'inactive' | 'archived' }
 export type Category = { id: RecordId; name: string; parent_id: RecordId | null }
-export type PurchaseLine = { id: RecordId; product_id: RecordId; description_snapshot: string; quantity: number; unit: string; unit_cost: number; discount: number; tax: number; line_total: number; received_quantity: number }
+export type PurchaseLine = { id: RecordId; product_id: RecordId; product_name_snapshot?: string; brand_snapshot?: string | null; description_snapshot: string; quantity: number; unit: string; unit_cost: number; discount: number; tax: number; tax_rate_snapshot?: number | null; line_total: number; received_quantity: number }
 export type PurchaseBill = { id: RecordId; supplier_id: RecordId; bill_number: string | null; bill_date: string; due_date: string | null; status: 'draft' | 'posted' | 'cancelled'; subtotal: number; discount_total: number; tax_total: number; grand_total: number; lines: PurchaseLine[] }
 export type ImportPreview = { id: RecordId; module: string; contract_version: string; status: 'ready' | 'invalid'; counts: { total: number; valid: number; invalid: number }; rows: { row_number: number; data: Record<string, unknown>; status: 'valid' | 'invalid'; errors: string[] }[] }
 export type ReminderStatus = 'pending' | 'snoozed' | 'completed' | 'cancelled'
@@ -52,7 +52,8 @@ export type ProductInformation = CatalogueProduct & {
   category_name: string | null
   aliases: { alias: string; language: string | null; source: string }[]
   locations: { id: RecordId; name: string; quantity: number }[]
-  batches: { id: RecordId; supplier: string | null; supplier_lot_number: string | null; received_at: string; expiry_date: string | null; received_quantity: number; remaining_quantity: number; unit: string; unit_cost_snapshot: number | null; status: string; location: string }[]
+  batches: { id: RecordId; supplier: string | null; lot_number?: string | null; received_at: string; expiry_date: string | null; received_quantity: number; remaining_quantity: number; unit: string; unit_cost_snapshot: number | null; status: string; location: string }[]
+  lot_guidance: { stock_rotation: boolean; expiry: boolean; available_lot_count: number; recommendation_reason: 'expiry' | 'arrival_date' | null; recommended_lot: { id: RecordId; expiry_date: string | null; received_at: string; remaining_quantity: number; unit: string } | null }
   suppliers: { id: RecordId; name: string; supplier_product_name: string | null; quoted_price: number | null; currency_code: string; moq: number | null; lead_time_days: number | null; last_verified_at: string | null }[]
   purchase_history: { bill_id: RecordId; bill_number: string | null; bill_date: string; status: string; supplier_id: RecordId; supplier: string; quantity: number; unit: string; unit_cost: number; received_quantity: number }[]
   price_history: { old_price: number | null; new_price: number; effective_at: string; source: string | null }[]
@@ -111,7 +112,7 @@ export const getItems = (query = '') => request<StockItem[]>(`items?q=${encodeUR
 export const getInventory = (query = '') => request<StockItem[]>(`inventory?q=${encodeURIComponent(query)}`)
 export type AttentionItem = StockItem & { showcase_restock: boolean; supplier_reorder: boolean; showcase_restock_qty: number; supplier_reorder_qty: number; recommended_action: 'bring_from_godown' | 'reorder_from_supplier' | 'both' | 'none' }
 export const getInventoryAttention = () => request<AttentionItem[]>('inventory/attention')
-export type Movement = { id: RecordId; item_id: RecordId; item: string; from: string | null; to: string | null; qty: number; reason: string; created_at: string }
+export type Movement = { id: RecordId; item_id: RecordId; item: string; brand?: string | null; from: string | null; to: string | null; qty: number; reason: string; created_at: string }
 export const getMovements = (itemId?: RecordId) => request<Movement[]>(`inventory/movements${itemId ? `?item_id=${itemId}` : ''}`)
 export const transferStock = (itemId: RecordId, qty: number, from: 'showcase' | 'godown', to: 'showcase' | 'godown') => request<Reply>('inventory/transfers', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, from, to }) })
 export const createItem = (data: ItemInput) => request<StockItem>('items', { method: 'POST', body: JSON.stringify(data) })
@@ -137,7 +138,7 @@ export const cancelBill = (id: RecordId) => request<Bill>(`bills/${id}/cancel`, 
 export const getBriefing = () => request<Briefing>('briefing')
 export const getOrderDraft = (supplierId: RecordId) => request<OrderDraft>(`orders/${supplierId}/draft`)
 export const loadSampleData = () => request<{ status: 'loaded' | 'already_loaded' | 'failed'; loaded: boolean; counts?: { items: number; aliases: number; customers: number; suppliers: number; requests: number } }>('sample-data', { method: 'POST' })
-export const receiveStock = (itemId: RecordId, qty: number, location: 'showcase' | 'godown', idempotencyKey: string, lot?: { lot_number?: string | null; unit_cost?: number | null; expiry_date?: string | null }) =>
+export const receiveStock = (itemId: RecordId, qty: number, location: 'showcase' | 'godown', idempotencyKey: string, lot?: { lot_number?: string | null; unit_cost?: number | null; expiry_date?: string | null; purchase_bill_line_id?: RecordId | null; supplier_id?: RecordId | null }) =>
   request<ReceiveResult>('receive', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, location, idempotency_key: idempotencyKey, ...lot }) })
 export const getCatalogue = (query = '', status = 'active') => request<CatalogueProduct[]>(`catalogue/products?q=${encodeURIComponent(query)}&status=${status}`)
 export const getCategories = () => request<Category[]>('catalogue/categories')

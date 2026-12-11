@@ -82,6 +82,15 @@ describe('Billing workflow', () => {
     expect((await screen.findByRole('button', { name: /Teflon tape/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('shows the saved GST percentage and calculated amount on bill lines', async () => {
+    mocks.getBills.mockResolvedValueOnce([{ ...draft, status: 'completed', tax_total: 28.8, lines: [{ ...line, tax: 28.8, tax_rate_snapshot: 18 }] }])
+    render(<Billing />)
+    fireEvent.click(await screen.findByRole('button', { name: 'View bill 7' }))
+    expect(await screen.findByText('18%')).toBeTruthy()
+    expect(screen.getByText('GST amount')).toBeTruthy()
+    expect(screen.getAllByText('₹28.80').length).toBeGreaterThan(0)
+  })
+
   it('shows bills in a searchable table and opens a bill', async () => {
     mocks.getBills.mockResolvedValueOnce([{ ...draft, status: 'completed', completed_at: '2026-11-30T10:05:00Z' }])
     render(<Billing />)

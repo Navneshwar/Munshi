@@ -4,6 +4,8 @@ import Stock from './Stock'
 
 const mocks = vi.hoisted(() => ({ getItems: vi.fn(), getInventory: vi.fn(), getInventoryAttention: vi.fn(), getMovements: vi.fn(), getSuppliers: vi.fn(), receiveStock: vi.fn() }))
 
+vi.mock('../components/DialogProvider', () => ({ useDialogs: () => ({ confirm: vi.fn().mockResolvedValue(true), prompt: vi.fn(), notify: vi.fn() }) }))
+
 vi.mock('../api', () => ({
   getItems: mocks.getItems,
   getInventory: mocks.getInventory,
@@ -40,32 +42,32 @@ describe('Stock receiving', () => {
   })
 
   it('posts the selected item and shows returned callback information', async () => {
-    render(<Stock />)
-    await screen.findAllByRole('option', { name: 'Truck air filter' })
+    render(<Stock onPurchase={vi.fn()} />)
+    await screen.findAllByRole('option', { name: /Truck air filter/ })
     fireEvent.change(screen.getAllByLabelText('Item')[0], { target: { value: '11' } })
     fireEvent.change(screen.getAllByLabelText('Quantity')[0], { target: { value: '4' } })
     fireEvent.click(screen.getByRole('button', { name: 'Receive stock' }))
 
-    await waitFor(() => expect(mocks.receiveStock).toHaveBeenCalledWith('11', 4, 'godown', expect.any(String), { lot_number: null, unit_cost: null, expiry_date: null }))
+    await waitFor(() => expect(mocks.receiveStock).toHaveBeenCalledWith('11', 4, 'godown', expect.any(String), { unit_cost: null, expiry_date: null }))
     expect(await screen.findByText(/Customers to call/)).toBeTruthy()
     expect(screen.getByText(/The requested filter has arrived\. Please call\./)).toBeTruthy()
   })
 
   it('shows a receive error without losing inventory', async () => {
     mocks.receiveStock.mockRejectedValueOnce(new Error('Invalid quantity'))
-    render(<Stock />)
-    await screen.findAllByRole('option', { name: 'Truck air filter' })
+    render(<Stock onPurchase={vi.fn()} />)
+    await screen.findAllByRole('option', { name: /Truck air filter/ })
     fireEvent.change(screen.getAllByLabelText('Item')[0], { target: { value: '11' } })
     fireEvent.change(screen.getAllByLabelText('Quantity')[0], { target: { value: '4' } })
     fireEvent.click(screen.getByRole('button', { name: 'Receive stock' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain('Invalid quantity')
-    expect(screen.getAllByRole('option', { name: 'Truck air filter' }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('option', { name: /Truck air filter/ }).length).toBeGreaterThan(0)
   })
 
   it('explains both stock actions beside their aligned forms', async () => {
-    render(<Stock />)
-    expect(await screen.findByText(/Add arriving stock at a location/)).toBeTruthy()
+    render(<Stock onPurchase={vi.fn()} />)
+    expect(await screen.findByText(/Each recorded arrival gets its own internal lot/)).toBeTruthy()
     expect(screen.getByText('Move stock between the showcase and godown.')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Receive stock' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Move between locations' })).toBeTruthy()
@@ -75,7 +77,7 @@ describe('Stock receiving', () => {
 describe('Stock overview', () => {
   it('renders stock movement timestamps that already include a timezone offset', async () => {
     mocks.getMovements.mockResolvedValueOnce([{ id: 1, item_id: 11, item: 'Truck air filter', from: null, to: 'godown', qty: 4, reason: 'receive', created_at: '2026-12-09T10:00:00+00:00' }])
-    render(<Stock />)
+    render(<Stock onPurchase={vi.fn()} />)
     expect((await screen.findByText('receive')).closest('tr')?.textContent).toContain('Truck air filter')
     expect(screen.queryByText(/Invalid Date/)).toBeNull()
   })
@@ -92,17 +94,17 @@ describe('Stock overview', () => {
     ])
     mocks.getMovements.mockReset().mockResolvedValue([])
     mocks.getSuppliers.mockReset().mockResolvedValue([])
-    render(<Stock />)
+    render(<Stock onPurchase={vi.fn()} />)
 
     expect(await screen.findByRole('tab', { name: 'Replenishment (1)' })).toBeTruthy()
     expect(screen.getAllByText('Bring from godown').length).toBeGreaterThan(0)
     expect(screen.getAllByText('4 to showcase').length).toBeGreaterThan(0)
-    expect(screen.queryAllByText('Hinge 3 inch').filter(node => node.closest('table, .stock-mobile')).length).toBe(0)
+    expect(screen.queryAllByText('Hinge 3 inch', { exact: false }).filter(node => node.closest('table, .stock-mobile')).length).toBe(0)
 
     fireEvent.click(screen.getByRole('tab', { name: 'All inventory (2)' }))
-    expect(screen.getAllByText('Hinge 3 inch').filter(node => node.closest('table, .stock-mobile')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Hinge 3 inch', { exact: false }).filter(node => node.closest('table, .stock-mobile')).length).toBeGreaterThan(0)
     fireEvent.change(screen.getByLabelText('Search stock'), { target: { value: 'hinge' } })
-    expect(screen.queryAllByText('Wall plug 6 mm').filter(node => node.closest('table, .stock-mobile')).length).toBe(0)
+    expect(screen.queryAllByText('Wall plug 6 mm', { exact: false }).filter(node => node.closest('table, .stock-mobile')).length).toBe(0)
   })
 })
 
@@ -120,8 +122,8 @@ describe('Stock filters', () => {
     mocks.getInventoryAttention.mockReset().mockResolvedValue([att(rows[0], 'bring_from_godown'), att(rows[1], 'bring_from_godown'), att(rows[2], 'reorder_from_supplier')])
     mocks.getMovements.mockReset().mockResolvedValue([])
     mocks.getSuppliers.mockReset().mockResolvedValue([])
-    render(<Stock />)
-    const shown = (label: string) => screen.queryAllByText(label).some(node => node.closest('table'))
+    render(<Stock onPurchase={vi.fn()} />)
+    const shown = (label: string) => screen.queryAllByText(label, { exact: false }).some(node => node.closest('table'))
 
     await screen.findByRole('tab', { name: 'Replenishment (3)' })
     fireEvent.change(screen.getByLabelText('Filter by action'), { target: { value: 'reorder_from_supplier' } })

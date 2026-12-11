@@ -99,7 +99,7 @@ def create_bill_draft(db: Session, *, customer_id: uuid.UUID | None, lines: list
                 amount != amount.quantize(CENT) for amount in (discount, tax or Decimal(0))
             ):
                 raise ValueError("quantity supports 3 decimal places and bill amounts support 2")
-            product = db.execute(text("""SELECT id,name,product_code,base_unit,current_selling_price,tax_rate
+            product = db.execute(text("""SELECT id,name,brand,product_code,base_unit,current_selling_price,tax_rate
                 FROM products WHERE shop_id=:shop AND id=:id AND status='active' FOR SHARE"""),
                 {"shop": shop, "id": line["product_id"]}).mappings().first()
             if not product:
@@ -116,21 +116,21 @@ def create_bill_draft(db: Session, *, customer_id: uuid.UUID | None, lines: list
             subtotal += gross
             discounts += discount
             taxes += tax
-            prepared.append((line, product, qty, discount, tax, total))
+            prepared.append((line, product, qty, discount, tax, total, product["tax_rate"] if line.get("tax") is None else None))
         bill_number = f"M-{bill_id.hex[:12].upper()}"
         db.execute(text("""INSERT INTO sales_bills(id,shop_id,customer_id,bill_number,subtotal,discount_total,
             tax_total,grand_total,payment_status,bill_status,bill_type) VALUES (:id,:shop,:customer,:number,:subtotal,
             :discount,:tax,:total,'unpaid','draft',:bill_type)"""),
             {"id": bill_id, "shop": shop, "customer": customer_id, "number": bill_number, "bill_type": bill_type,
              "subtotal": subtotal, "discount": discounts, "tax": taxes, "total": subtotal-discounts+taxes})
-        for line, product, qty, discount, tax, total in prepared:
+        for line, product, qty, discount, tax, total, tax_rate in prepared:
             db.execute(text("""INSERT INTO sales_bill_lines(id,shop_id,sales_bill_id,product_id,
-                product_name_snapshot,product_code_snapshot,quantity,unit,selling_price_snapshot,discount,tax,line_total)
-                VALUES (:id,:shop,:bill,:product,:name,:code,:qty,:unit,:price,:discount,:tax,:total)"""),
+                product_name_snapshot,brand_snapshot,product_code_snapshot,quantity,unit,selling_price_snapshot,discount,tax,tax_rate_snapshot,line_total)
+                VALUES (:id,:shop,:bill,:product,:name,:brand,:code,:qty,:unit,:price,:discount,:tax,:tax_rate,:total)"""),
                 {"id": uuid.uuid4(), "shop": shop, "bill": bill_id, "product": product["id"],
-                 "name": product["name"], "code": product["product_code"], "qty": qty,
+                 "name": product["name"], "brand": product["brand"], "code": product["product_code"], "qty": qty,
                  "unit": product["base_unit"], "price": product["current_selling_price"],
-                 "discount": discount, "tax": tax, "total": total})
+                 "discount": discount, "tax": tax, "tax_rate": tax_rate, "total": total})
         _finish_key(db, shop, idempotency_key, bill_id)
     return _view(db, shop, bill_id)
 
@@ -168,11 +168,11 @@ def complete_bill(db: Session, bill_id: uuid.UUID, idempotency_key: str, *, tran
             raw_batches = db.execute(text("""SELECT id,remaining_quantity,received_at,expiry_date,status,unit_cost_snapshot
                 FROM stock_batches WHERE shop_id=:shop AND product_id=:product AND location_id=:location
                 AND status='active' AND remaining_quantity > 0 AND (expiry_date IS NULL OR expiry_date >= :today)
-                ORDER BY expiry_date NULLS LAST, received_at, id FOR UPDATE"""),
+                ORDER BY received_at DESC, id DESC FOR UPDATE"""),
                 {"shop": shop, "product": line["product_id"], "location": showcase, "today": today}).mappings().all()
             batches = [Batch(row["id"], Decimal(row["remaining_quantity"]), row["received_at"],
                              row["expiry_date"], row["status"]) for row in raw_batches]
-            allocation_policy = os.getenv("MUNSHI_STOCK_ALLOCATION_POLICY", "fifo").lower()
+            allocation_policy = os.getenv("MUNSHI_STOCK_ALLOCATION_POLICY", "lifo").lower()
             allocations = plan_sale_allocation(batches, Decimal(line["quantity"]), today, allocation_policy)
             costs = {row["id"]: row["unit_cost_snapshot"] for row in raw_batches}
             for batch_id, quantity in allocations:

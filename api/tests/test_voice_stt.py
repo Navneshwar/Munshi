@@ -35,13 +35,13 @@ class FakeClient:
 
 
 def test_health_reports_only_selected_server_stt_readiness(monkeypatch):
-    monkeypatch.setenv("VOICE_STT_PROVIDER", "groq")
-    monkeypatch.setenv("GROQ_API_KEY", "groq-test-not-real")
+    monkeypatch.setenv("VOICE_STT_PROVIDER", "sarvam")
     monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-not-real")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test-not-real")
 
     keys = main._keys()
 
-    assert keys["voice_stt_provider"] == "groq"
+    assert keys["voice_stt_provider"] == "sarvam"
     assert keys["voice_stt_ready"] is True
 
 
@@ -53,7 +53,8 @@ def request_with_audio():
                     "query_string": b"", "headers": [(b"content-type", b"audio/webm;codecs=opus")]}, receive)
 
 
-def test_groq_is_default_asr_and_receives_tamil_audio(monkeypatch):
+def test_sarvam_is_default_asr(monkeypatch):
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-not-real")
     monkeypatch.setenv("GROQ_API_KEY", "groq-test-not-real")
     monkeypatch.delenv("VOICE_STT_PROVIDER", raising=False)
     monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
@@ -61,9 +62,14 @@ def test_groq_is_default_asr_and_receives_tamil_audio(monkeypatch):
     result = asyncio.run(main.stt(request_with_audio()))
 
     assert result == {"text": "Anchor bolt"}
-    assert FakeClient.last["url"] == "https://api.groq.com/openai/v1/audio/transcriptions"
-    assert FakeClient.last["headers"] == {"Authorization": "Bearer groq-test-not-real"}
-    assert FakeClient.last["data"] == {"model": "whisper-large-v3-turbo", "language": "ta", "response_format": "json", "temperature": "0"}
+    assert FakeClient.last["url"] == "https://api.sarvam.ai/speech-to-text"
+    assert FakeClient.last["headers"] == {
+        "api-subscription-key": "sarvam-test-not-real"
+    }
+    assert FakeClient.last["data"] == {
+        "model": "saaras:v4",
+        "mode": "codemix",
+    }
     assert FakeClient.last["files"]["file"][0:1] == ("voice.webm",)
 
 

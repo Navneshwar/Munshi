@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import SupplierOrders from './SupplierOrders'
-import { getBriefing, getInventoryAttention, getPurchases, getReminders, getSalesInsights, getSettings, parseApiDate, type AttentionItem, type Briefing, type Reminder, type RequestItem } from '../api'
+import { getBriefing, getPurchases, getReminders, getSalesInsights, getSettings, parseApiDate, type Briefing, type Reminder, type RequestItem, type PurchaseBill } from '../api'
 import { Badge, CardHeader, Icon, card, money, screen, textLink } from '../components/ui'
 import { LineChart } from '../components/charts'
 import Balance from '../components/BalanceTiles'
@@ -21,7 +20,6 @@ function lastDays(days: number, rows: Day[]): Day[] {
     return { date, sales_inr: rows.find(row => row.date === date)?.sales_inr ?? 0 }
   })
 }
-
 function SalesGraph({ week }: { week: Day[] }) {
   const [period, setPeriod] = useState<'Weekly' | 'Monthly'>('Weekly')
   const [month, setMonth] = useState<Day[] | null>(null)
@@ -46,9 +44,9 @@ function SalesGraph({ week }: { week: Day[] }) {
 
 export default function Dashboard({ onNavigate }: { onNavigate: (page: Page) => void }) {
   const [briefing, setBriefing] = useState<Briefing | null>(null)
-  const [attention, setAttention] = useState<AttentionItem[]>([])
   const [reminders, setReminders] = useState<Reminder[]>([])
   const [purchasesToday, setPurchasesToday] = useState<number | null>(null)
+  const [upcomingShipments, setUpcomingShipments] = useState<PurchaseBill[]>([])
   const [shopName, setShopName] = useState('')
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
@@ -59,23 +57,23 @@ export default function Dashboard({ onNavigate }: { onNavigate: (page: Page) => 
   async function refresh() {
     setBusy(true); setError('')
     try {
-      const [summary, rows] = await Promise.all([getBriefing(), getInventoryAttention()])
-      setBriefing(summary); setAttention(rows)
+      const summary = await getBriefing()
+      setBriefing(summary)
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load the dashboard.') }
     finally { setBusy(false) }
     // Secondary cards: a failure here only marks that card unavailable.
     getReminders('active').then(setReminders).catch(() => setReminders([]))
-    getPurchases().then(bills => setPurchasesToday(bills.filter(bill => bill.status === 'posted' && bill.bill_date === dateKey(new Date())).reduce((sum, bill) => sum + bill.grand_total, 0))).catch(() => setPurchasesToday(null))
+    getPurchases().then(bills => { setPurchasesToday(bills.filter(bill => bill.status === 'posted' && bill.bill_date === dateKey(new Date())).reduce((sum, bill) => sum + bill.grand_total, 0)); setUpcomingShipments(bills.filter(bill => bill.status === 'posted' && bill.due_date && bill.lines.some(line => Number(line.received_quantity) < Number(line.quantity))).sort((a, b) => String(a.due_date).localeCompare(String(b.due_date))).slice(0, 4)) }).catch(() => { setPurchasesToday(null); setUpcomingShipments([]) })
   }
   useEffect(() => { void refresh() }, [])
   useEffect(() => { void getSettings().then(settings => setShopName(settings.shop_name)).catch(() => setShopName('')) }, [])
 
   const insights: Record<Insight, { label: string; count: number }> = {
-    stock: { label: 'Stock actions', count: attention.length },
+    stock: { label: 'Low stock', count: briefing?.low_stock.length ?? 0 },
     waiting: { label: 'Waiting customers', count: briefing?.turned_away.length ?? 0 },
     callbacks: { label: 'Callbacks', count: briefing?.callbacks.length ?? 0 },
   }
-  const rows = briefing ? insightRows(insight, briefing, attention) : []
+  const rows = briefing ? insightRows(insight, briefing) : []
   const visibleRows = showMore ? rows : rows.slice(0, 3)
   const activity = briefing?.recent_activity ?? []
   const turnedAwayValue = briefing ? `${money(briefing.turned_away_value_inr)} turned away${briefing.turned_away_unknown_count ? ` · ${briefing.turned_away_unknown_count} unpriced` : ''}` : ''
@@ -84,7 +82,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (page: Page) => 
     ['Today’s purchases', purchasesToday == null ? 'Unavailable' : money(purchasesToday), 'Posted purchase bills', 'bag'],
     ['Waiting customers', String(briefing.turned_away.length), turnedAwayValue, 'users'],
     ['Callbacks ready', String(briefing.callbacks.length), 'Stock has arrived', 'bell'],
-    ['Stock actions', String(attention.length), 'Restock or reorder', 'layers'],
+    ['Low stock products', String(briefing.low_stock.length), 'Products at or below reorder level', 'layers'],
   ] : []
   const actions = [
     { title: 'New sale', note: 'Create a bill for the counter', icon: 'plus', page: 'Billing' as const },
@@ -140,21 +138,17 @@ export default function Dashboard({ onNavigate }: { onNavigate: (page: Page) => 
             {rows.length > 3 && <button className={`${textLink} mx-5 border-0 bg-transparent p-0`} onClick={() => setShowMore(value => !value)}>{showMore ? 'View less' : `View more (${rows.length - 3})`}</button>}
           </div>
         </section>
-        <div className="lg:col-span-2"><SupplierOrders orders={briefing.reorder} /></div>
+        <section className={`${card} overflow-hidden`}><CardHeader title="Upcoming shipments" icon="truck" action={link('View purchases', 'Purchases')} />
+          <ul className="m-0 list-none divide-y divide-line p-0">{upcomingShipments.map(shipment => <li className="flex min-h-[61px] items-center gap-3 px-5 py-2" key={shipment.id}><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name="calendar" size={16} /></span><div className="min-w-0 flex-1"><div className="text-sm font-semibold">{shipment.lines.filter(line => Number(line.received_quantity) < Number(line.quantity)).map(line => `${line.product_name_snapshot || line.description_snapshot} (${Number(line.quantity) - Number(line.received_quantity)} ${line.unit})`).join(', ')}</div><div className="mt-0.5 text-sm text-muted">Due {parseApiDate(`${shipment.due_date}T00:00:00`).toLocaleDateString('en-IN')} · {shipment.bill_number || `Purchase #${shipment.id}`}</div></div><Badge tone="amber">Awaiting</Badge></li>)}{!upcomingShipments.length && <li className="p-5 text-sm text-muted">No upcoming shipments scheduled.</li>}</ul>
+        </section>
       </div>
     </>}
   </section>
 }
 
-function insightRows(insight: Insight, briefing: Briefing, attention: AttentionItem[]): Row[] {
-  if (insight === 'stock') return attention.map(item => ({ key: String(item.id), title: item.label, detail: stockAction(item) }))
+function insightRows(insight: Insight, briefing: Briefing): Row[] {
+  if (insight === 'stock') return briefing.low_stock.map(item => ({ key: String(item.id), title: item.label, detail: `${item.total} ${item.unit} in stock · reorder level ${item.reorder_level} ${item.unit}` }))
   const requests: RequestItem[] = insight === 'waiting' ? briefing.turned_away : briefing.callbacks
   return requests.map(item => ({ key: String(item.id), title: `${item.customer || 'Customer'} · ${item.item}`, detail: `${item.count} requested · ${item.value_inr == null ? 'Value unknown' : money(item.value_inr)}${insight === 'callbacks' && item.customer_phone ? ` · ${item.customer_phone}` : ''}` }))
 }
 
-function stockAction(item: AttentionItem) {
-  if (item.recommended_action === 'both') return `Restock showcase and reorder · ${item.showcase_restock_qty} + ${item.supplier_reorder_qty}`
-  if (item.recommended_action === 'bring_from_godown') return `Move ${item.showcase_restock_qty} from godown`
-  if (item.recommended_action === 'reorder_from_supplier') return `Reorder ${item.supplier_reorder_qty} from supplier`
-  return 'Review stock'
-}

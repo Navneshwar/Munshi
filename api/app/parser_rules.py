@@ -4,6 +4,7 @@ import re
 from rapidfuzz import fuzz
 
 from .normalise import LOCATION_WORDS, find_locations, find_size, normalise, sound
+from .voice_units import COUNT_UNIT_WORDS, canonical_unit
 
 # (intent, regex). Patterns are prefixes ("kettaar" also matches "kettaaru").
 RULES = [
@@ -55,7 +56,7 @@ def _is_trigger(word: str) -> bool:
 # Words that are never part of an item name.
 STOPWORDS = set("""
 box boxes pcs pc piece pieces pees peesu nos no can cans packet packets
-irundhu lendhu lerndhu lerundhu eduthutu vaa kondu la le ku kku from to the a an of and
+irundhu lendhu lerndhu lerundhu eduthutu vaa show shows me my check view display see kondu la le ku kku from to the a an of and
 evlo irukku irukka how many stock enna illa illai asked
 theernduchu theerndhu pochu khatam finished out kaali aayiduchu much
 sari seri aama aamaa ama aamam ok okay confirm venaam venam vendam venda thappu cancel
@@ -128,10 +129,33 @@ def _intent(low: str, supplier: str | None, pending: bool) -> str:
         return "no"
     if re.search(FORGET, low) or _heard(words, "forget"):
         return "forget"
+    # Last resort, so "show my stock" still works with no LLM key: the word "stock" and
+    # nothing else the rules recognise is a stock question (item missing -> Munshi asks which).
+    if re.search(r"\bstock\b", low):
+        return "ask_stock"
     return "unknown"
 
 
-def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers: list[str] = ()) -> dict:
+def _known_brand(text: str, brands: list[str]) -> str | None:
+    """Return the exact canonical catalogue brand spoken in the utterance."""
+    folded = normalise(text).casefold()
+    matches = []
+    for brand in brands:
+        if not isinstance(brand, str) or not brand.strip():
+            continue
+        canonical = brand.strip()
+        phrase = normalise(canonical).casefold()
+        if phrase and re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", folded):
+            matches.append(canonical)
+    # Prefer the most specific (longest) catalogue phrase. A tie is ambiguous.
+    if not matches:
+        return None
+    longest = max(len(normalise(value)) for value in matches)
+    best = [value for value in matches if len(normalise(value)) == longest]
+    return best[0] if len({normalise(value).casefold() for value in best}) == 1 else None
+
+
+def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers: list[str] = (), brands: list[str] = ()) -> dict:
     norm = normalise(text)
     low = norm.lower()
     customer = _known_name(norm, list(customers))
@@ -139,6 +163,9 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
     intent = _intent(low, supplier, pending)
 
     size, rest = find_size(norm)
+    brand = _known_brand(rest, list(brands))
+    if brand:
+        rest = re.sub(rf"(?<![A-Za-z0-9]){re.escape(brand)}(?![A-Za-z0-9])", " ", rest, flags=re.IGNORECASE)
     frm, to = find_locations(norm)
     if intent == "move" or (frm and to and intent != "refused"):
         if frm and to:
@@ -149,6 +176,12 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
             frm, to = frm or other[to], to or other[frm]
 
     qty_match = re.search(r"\b(\d+)\b", rest)
+    # The unit spoken right after the number ("5 box", "oru box" -> "1 box"). A "box" that
+    # is not next to the number ("fuse box") is part of an item name and is ignored here.
+    unit = None
+    if qty_match:
+        unit_match = re.match(rf"\s*({'|'.join(COUNT_UNIT_WORDS)})\b", rest[qty_match.end():], re.IGNORECASE)
+        unit = canonical_unit(unit_match.group(1)) if unit_match else None
     cost_match = re.search(r"\b(?:at|cost|rate|vilai|rupees?|rs\.?)\s*(?:₹\s*)?(\d+(?:\.\d{1,4})?)\b", norm, re.IGNORECASE)
     amount_match = re.search(r"(?:₹\s*|(?:rs\.?|rupees?)\s*|(?:paid|payment(?:\s+received)?|collected|amount(?:\s+is)?|(?:credit\s+)?limit(?:\s+to|\s+of|\s+is)?)\s*)(\d+(?:\.\d{1,2})?)\b|\b(\d+(?:\.\d{1,2})?)\s*(?:₹|rs\.?|rupees?)", norm, re.IGNORECASE)
     method_match = re.search(r"\b(bank\s+transfer|cash|upi|gpay|phonepe|paytm|card|cheque)\b", low)
@@ -175,8 +208,10 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
     return {
         "intent": intent,
         "item": item,
+        "brand": brand,
         "size": size,
         "qty": int(qty_match.group(1)) if qty_match else None,
+        "unit": unit,
         "unit_cost": float(cost_match.group(1)) if cost_match else None,
         "amount_inr": float(next(value for value in amount_match.groups() if value)) if amount_match else None,
         "method": method_match.group(1).lower() if method_match else None,

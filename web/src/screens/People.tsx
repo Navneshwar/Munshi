@@ -3,9 +3,12 @@ import { createCustomer, createSupplier, deleteCustomer, deleteSupplier, getCust
 import DataButtons from '../components/DataButtons'
 import Balance from '../components/BalanceTiles'
 import Pagination from '../components/Pagination'
+import { useDialogs } from '../components/DialogProvider'
+import WhatsAppDraft from '../components/WhatsAppDraft'
 
 type Kind = 'customers' | 'suppliers'
 export default function People({ initialKind = 'customers', onKindChange }: { initialKind?: Kind; onKindChange?: (kind: Kind) => void }) {
+  const { confirm, notify } = useDialogs()
   const [kind, setKind] = useState<Kind>(initialKind)
   const [customers, setCustomers] = useState<CustomerProfile[]>([])
   const [suppliers, setSuppliers] = useState<SupplierProfile[]>([])
@@ -59,7 +62,8 @@ export default function People({ initialKind = 'customers', onKindChange }: { in
     const impact = kind === 'customers'
       ? 'Their requests and bills will remain, but will no longer show this customer.'
       : 'Their products and stock will remain, but will no longer be linked to this supplier.'
-    if (!window.confirm(`Deactivate ${row.name}? ${impact}`)) return
+    const approved = await confirm({ title: `Deactivate ${row.name}?`, message: impact, confirmLabel: 'Deactivate', destructive: true })
+    if (!approved) return
     setBusy(true); setError(''); setNotice('')
     try {
       if (kind === 'customers') {
@@ -70,7 +74,8 @@ export default function People({ initialKind = 'customers', onKindChange }: { in
         setSuppliers(current => current.filter(contact => contact.id !== row.id))
       }
       setNotice(`${row.name} deactivated. ${impact}`)
-    } catch (reason) { setError(reason instanceof Error ? reason.message : `Could not delete this ${name}.`) }
+      notify(`${row.name} deactivated.`)
+    } catch (reason) { const message = reason instanceof Error ? reason.message : `Could not deactivate this ${name}.`; setError(message); notify(message, 'error') }
     finally { setBusy(false) }
   }
 
@@ -82,8 +87,8 @@ export default function People({ initialKind = 'customers', onKindChange }: { in
     {(adding || editing) && <form className="receive-form contact-form" onSubmit={event => void save(event)}><h3>{editing ? 'Edit' : 'Add'} {kind === 'customers' ? 'customer' : 'supplier'}</h3><label>Name<input required value={name} onChange={event => setName(event.target.value)} /></label><label>{kind === 'customers' ? 'Phone' : 'WhatsApp'}<input value={contact} onChange={event => setContact(event.target.value)} /></label><div className="row-actions"><button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button><button type="button" className="refresh" onClick={() => { setAdding(false); setEditing(null); setError('') }}>Cancel</button></div></form>}
     {notice && <p className="success-card" role="status">{notice}</p>}{error && <p className="error-card" role="alert">{error}</p>}{busy && rows.length === 0 && <p className="status-card">Loading {kind}…</p>}{!busy && !error && rows.length === 0 && <p className="empty-card">No {kind} found.</p>}
     <div className="people-directory-table">
-      {kind === 'customers' ? <div className="directory-table-wrap"><table className="directory-table"><thead><tr><th>Customer</th><th>Contact</th><th>Request history</th><th>Actions</th></tr></thead><tbody>{visibleCustomers.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td>{row.phone ? `+${row.phone.replace(/^\+/, '')}` : '—'}</td><td>{row.requests.length ? row.requests.map(request => `${request.item}${request.size ? ` · ${request.size}` : ''} · ${request.count == null ? 'Quantity unknown' : request.count} · ${request.status}`).join(' | ') : 'No recorded requests'}</td><td><div className="directory-actions"><button className="small-action" disabled={busy} onClick={() => edit(row)}>Edit</button><button className="small-action contact-delete" disabled={busy} aria-label={`Deactivate ${row.name}`} onClick={() => void remove(row)}>Deactivate</button>{row.phone && <a className="row-action-link" href={`tel:+${row.phone.replace(/^\+/, '')}`}>Call</a>}</div></td></tr>)}</tbody></table></div>
-        : <div className="directory-table-wrap"><table className="directory-table"><thead><tr><th>Supplier</th><th>WhatsApp</th><th>Linked items</th><th>Actions</th></tr></thead><tbody>{visibleSuppliers.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td>{row.whatsapp ? `+${row.whatsapp.replace(/^\+/, '')}` : '—'}</td><td>{row.items.length ? row.items.map(item => `${item.label} · ${item.total} ${item.unit}`).join(' | ') : 'No linked products'}</td><td><div className="directory-actions"><button className="small-action" disabled={busy} onClick={() => edit(row)}>Edit</button><button className="small-action contact-delete" disabled={busy} aria-label={`Deactivate ${row.name}`} onClick={() => void remove(row)}>Deactivate</button>{row.whatsapp && <a className="row-action-link" href={`https://wa.me/${row.whatsapp.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">WhatsApp</a>}</div></td></tr>)}</tbody></table></div>}
+      {kind === 'customers' ? <div className="directory-table-wrap"><table className="directory-table"><thead><tr><th>Customer</th><th>Contact</th><th>Request history</th><th>Actions</th></tr></thead><tbody>{visibleCustomers.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td>{row.phone ? `+${row.phone.replace(/^\+/, '')}` : '—'}</td><td>{row.requests.length ? row.requests.map(request => `${request.item}${request.size ? ` · ${request.size}` : ''} · ${request.count == null ? 'Quantity unknown' : request.count} · ${request.status}`).join(' | ') : 'No recorded requests'}</td><td><div className="directory-actions"><button className="small-action" disabled={busy} onClick={() => edit(row)}>Edit</button><button className="small-action contact-delete" disabled={busy} aria-label={`Deactivate ${row.name}`} onClick={() => void remove(row)}>Deactivate</button><WhatsAppDraft phone={row.phone} message={`Hello ${row.name}, this is your shop. How can we help you today?`} /></div></td></tr>)}</tbody></table></div>
+        : <div className="directory-table-wrap"><table className="directory-table"><thead><tr><th>Supplier</th><th>WhatsApp</th><th>Linked items</th><th>Actions</th></tr></thead><tbody>{visibleSuppliers.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td>{row.whatsapp ? `+${row.whatsapp.replace(/^\+/, '')}` : '—'}</td><td>{row.items.length ? row.items.map(item => `${item.label} · ${item.total} ${item.unit}`).join(' | ') : 'No linked products'}</td><td><div className="directory-actions"><button className="small-action" disabled={busy} onClick={() => edit(row)}>Edit</button><button className="small-action contact-delete" disabled={busy} aria-label={`Deactivate ${row.name}`} onClick={() => void remove(row)}>Deactivate</button><WhatsAppDraft phone={row.whatsapp} message={`Hello ${row.name}, this is your shop. Please let us know how we can help with your products.`} /></div></td></tr>)}</tbody></table></div>}
     </div>
     <Pagination total={rows.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
   </section>

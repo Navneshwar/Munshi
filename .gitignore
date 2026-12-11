@@ -8,3 +8,5 @@ dist/
 .claude/settings.local.json
 qa/
 repomix-output.md
+*.wavrepomix-output.xml
+backups/

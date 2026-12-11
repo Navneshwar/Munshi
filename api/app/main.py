@@ -172,7 +172,7 @@ class BillCreateIn(BaseModel):
 
 
 def _keys() -> dict:
-    stt_provider = os.environ.get("VOICE_STT_PROVIDER", "groq").strip().lower()
+    stt_provider = os.environ.get("VOICE_STT_PROVIDER", "sarvam").strip().lower()
     stt_keys = {"groq": "GROQ_API_KEY", "sarvam": "SARVAM_API_KEY",
                 "openai": "OPENAI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}
     return {"openai": bool(os.environ.get("OPENAI_API_KEY")), "groq": bool(os.environ.get("GROQ_API_KEY")),
@@ -409,7 +409,7 @@ async def stt(request: Request):
     content_type = request.headers.get("content-type", "audio/webm").split(";", 1)[0]
     extension = {"audio/mp4": "mp4", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/ogg": "ogg"}.get(content_type, "webm")
     file = (f"voice.{extension}", audio, content_type)
-    provider = os.environ.get("VOICE_STT_PROVIDER", "groq").strip().lower()
+    provider = os.environ.get("VOICE_STT_PROVIDER", "sarvam").strip().lower()
     if provider == "sarvam":
         key = os.environ.get("SARVAM_API_KEY")
         if not key:

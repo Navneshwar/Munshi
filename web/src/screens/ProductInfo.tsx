@@ -53,7 +53,7 @@ export default function ProductInfo() {
         <div className="stat-tile"><span>Total stock</span><b>{stock} {unit}</b></div>
         <div className="stat-tile"><span>Avg. purchase cost</span><b>{info.avg_purchase_cost == null ? 'Unknown' : money(Math.round(info.avg_purchase_cost * 100) / 100)}</b><small>per {unit}, stock on hand</small></div>
         <div className="stat-tile"><span>Selling price</span><b>{info.current_selling_price == null ? 'Unknown' : money(info.current_selling_price)}</b><small>{info.tax_rate == null ? 'GST rate not set' : `+ GST ${info.tax_rate}%`}</small></div>
-        <div className="stat-tile"><span>Stock value</span><b>{money(info.stock_investment.known_cost_inr)}</b><small>at purchase cost</small></div>
+        <div className="stat-tile"><span>Known stock value</span><b>{money(info.stock_investment.known_cost_inr)}</b><small>at recorded purchase cost{info.stock_investment.unknown_cost_quantity > 0 ? ` · ${info.stock_investment.unknown_cost_quantity} ${unit} has no recorded cost` : ''}</small></div>
       </div>
       <div className="section-tabs" role="tablist" aria-label="Product information">{tabs.map(name => <button key={name} role="tab" aria-selected={tab === name} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}</div>
 

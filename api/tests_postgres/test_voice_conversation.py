@@ -254,9 +254,9 @@ def stock_shop():
         db.execute(text("""INSERT INTO stock_locations(id,shop_id,name,location_type)
             VALUES(:showcase,:shop,'Showcase','showcase'),(:godown,:shop,'Godown','storage')"""),
             {"showcase": showcase, "godown": godown, "shop": shop})
-        db.execute(text("""INSERT INTO products(id,shop_id,name,brand,base_unit) VALUES
-            (:clamp,:shop,'GI clamp','Tata','pcs'),(:elbow,:shop,'3/4 inch elbow','Supreme','pcs'),
-            (:elbow_one,:shop,'1 inch elbow','Supreme','pcs')"""),
+        db.execute(text("""INSERT INTO products(id,shop_id,name,brand,base_unit,size_value,size_unit) VALUES
+            (:clamp,:shop,'GI clamp','Tata','pcs',NULL,NULL),(:elbow,:shop,'Elbow','Supreme','pcs',0.75,'inch'),
+            (:elbow_one,:shop,'Elbow','Supreme','pcs',1,'inch')"""),
             {"clamp": clamp, "elbow": elbow, "elbow_one": elbow_one, "shop": shop})
         db.execute(text("""INSERT INTO inventory_balances(shop_id,product_id,location_id,quantity) VALUES
             (:shop,:clamp,:showcase,4),(:shop,:clamp,:godown,10),(:shop,:elbow,:showcase,6)"""),
@@ -274,7 +274,7 @@ def _no_provider(messages):
 
 @pytest.mark.parametrize("question, expected", [
     ("GI clamp எவ்ளோ இருக்கு?", "GI clamp (Tata), pcs: Showcase 4, godown 10, total 14."),
-    ("முக்கால் இன்ச் எல்போ எவ்வளவு இருக்கு?", "3/4 inch elbow (Supreme), pcs: Showcase 6, godown 0, total 6."),
+    ("முக்கால் இன்ச் எல்போ எவ்வளவு இருக்கு?", "Elbow (Supreme), pcs: Showcase 6, godown 0, total 6."),
 ])
 def test_stock_question_answers_from_catalogue_while_groq_is_rate_limited(stock_shop, monkeypatch, question, expected):
     db, _ = stock_shop

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { cancelBill, completeBill, createBill, getBills, getCustomerOutstanding, getCustomers, getItems, parseApiDate, type Bill, type CreditOutstanding, type CustomerProfile, type RecordId, type StockItem } from '../api'
 import Pagination from '../components/Pagination'
+import { voidUnpaidBill } from '../api'
+import { useDialogs } from '../components/DialogProvider'
 import DataButtons from '../components/DataButtons'
 import { Badge, CardHeader, Icon, Modal, button, card, input, money, primary, screen, textLink } from '../components/ui'
 
@@ -22,6 +24,19 @@ function BillDetails({ bill }: { bill: Bill }) {
 }
 
 function BillHistory({ bills, onNew, onRefresh, busy }: { bills: Bill[]; onNew: () => void; onRefresh: () => void; busy: boolean }) {
+  const { prompt, confirm, notify } = useDialogs()
+  const [voiding, setVoiding] = useState(false)
+  const voidKey = useRef<{ signature: string; key: string } | null>(null)
+  async function voidSelected(bill: Bill) {
+    const reason = await prompt({ title: 'Void unpaid bill', label: 'Reason', validate: value => value.trim() ? null : 'Enter a reason.' })
+    if (!reason?.trim() || !await confirm({ title: 'Restore this sale to stock?', message: 'Void this unpaid bill and return its items to the original Showcase lots. Paid bills require a refund and cannot use this action.', confirmLabel: 'Void bill', destructive: true })) return
+    const signature = `${bill.id}:${reason}`
+    if (voidKey.current?.signature !== signature) voidKey.current = { signature, key: crypto.randomUUID() }
+    setVoiding(true)
+    try { await voidUnpaidBill(bill.id, reason, voidKey.current.key); voidKey.current = null; setSelected(null); notify('Unpaid bill voided; stock restored.', 'success'); onRefresh() }
+    catch (error) { notify(error instanceof Error ? error.message : 'Could not void bill.', 'error') }
+    finally { setVoiding(false) }
+  }
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<Bill | null>(null)
@@ -42,7 +57,7 @@ function BillHistory({ bills, onNew, onRefresh, busy }: { bills: Bill[]; onNew: 
         </tbody></table></div>
       {matching.length > pageSize && <div className="px-5 pb-4"><Pagination total={matching.length} page={current} pageSize={pageSize} onPageChange={setPage} /></div>}
     </section>
-    {selected && <Modal title={`Bill #${billNo(selected.id)}`} onClose={() => setSelected(null)}><BillDetails bill={selected} /></Modal>}
+    {selected && <Modal title={`Bill #${billNo(selected.id)}`} onClose={() => setSelected(null)}><BillDetails bill={selected} />{selected.bill_type === 'credit' && selected.payment_status === 'unpaid' && <div className="px-5 pb-5"><button className={button} disabled={voiding} onClick={() => void voidSelected(selected)}>Void unpaid bill</button></div>}</Modal>}
   </>
 }
 

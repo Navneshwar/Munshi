@@ -130,9 +130,9 @@ def _all(db: Session, sql: str, **params: Any) -> list[dict]:
 
 def _audit(db: Session, event: str, entity_type: str, entity_id: uuid.UUID,
            description: str, before: dict | None = None, after: dict | None = None) -> None:
-    db.execute(text("""INSERT INTO audit_events(shop_id,event_type,entity_type,entity_id,description,
-        before_state,after_state) VALUES(:shop,:event,:type,:id,:description,CAST(:before AS jsonb),CAST(:after AS jsonb))"""),
-        {"shop": _shop(db), "event": event, "type": entity_type, "id": entity_id,
+    db.execute(text("""INSERT INTO audit_events(shop_id,actor_id,event_type,entity_type,entity_id,description,
+        before_state,after_state) VALUES(:shop,:actor,:event,:type,:id,:description,CAST(:before AS jsonb),CAST(:after AS jsonb))"""),
+        {"shop": _shop(db), "actor": db.info.get("user_id"), "event": event, "type": entity_type, "id": entity_id,
          "description": description, "before": json.dumps(before, default=str) if before is not None else None,
          "after": json.dumps(after, default=str) if after is not None else None})
 
@@ -301,6 +301,59 @@ class ConfirmBody(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=200)
 
 
+class AskBody(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    session_id: uuid.UUID | None = None
+
+
+@router.post("/ask")
+def ask_munshi(body: AskBody, db: Session = Depends(get_db)):
+    from .voice_conversation import answer
+
+    message = body.text.strip()
+    if not message:
+        raise HTTPException(422, "Please enter a question.")
+    actor = str(db.info.get("user_id") or "demo")
+    session_id = body.session_id
+    history = []
+    if session_id:
+        owned = _one(db, """SELECT id FROM conversation_turns WHERE shop_id=:shop AND session_id=:session
+            AND extracted_slots->>'ask_actor'=:actor LIMIT 1""", shop=_shop(db), session=session_id, actor=actor)
+        if not owned:
+            raise HTTPException(404, "Conversation not found.")
+        turns = _all(db, """SELECT direction,transcript FROM conversation_turns
+            WHERE shop_id=:shop AND session_id=:session AND extracted_slots->>'ask_actor'=:actor
+            ORDER BY created_at DESC,id DESC LIMIT 12""", shop=_shop(db), session=session_id, actor=actor)
+        history = [{"role": "user" if t["direction"] == "inbound" else "assistant", "content": t["transcript"]}
+                   for t in reversed(turns)]
+    else:
+        session_id = _one(db, """INSERT INTO conversation_sessions(shop_id,channel,ended_at)
+            VALUES(:shop,'talk',now()) RETURNING id""", shop=_shop(db))["id"]
+    _turn(db, session_id, "inbound", message, slots={"ask_actor": actor})
+    db.commit()
+    from .voice_approval import classify_response
+    decision = classify_response(message)
+    if decision is not None:
+        pending = _pending_proposal(db)
+        if pending:
+            bound = pending["payload_json"].get("session_id") or pending["payload_json"].get("_voice_session")
+            if bound and bound != str(session_id):
+                result = {"reply_ta": "", "reply_en": "This proposal belongs to another conversation. Please use its original Confirm or Cancel control."}
+            else:
+                result = _confirm_proposal(db, pending["id"], str(uuid.uuid4())) if decision == "approve" else _cancel_proposal(db, pending["id"])
+        else:
+            from .replies import no_pending
+            result = no_pending()
+    else:
+        db.info["_ask_session"] = str(session_id)
+        import re
+        db.info["voice_language"] = "ta" if re.search(r"[\u0b80-\u0bff]", message) else "tanglish" if re.search(r"\b(maathu|pannu|venum|evlo|enna|kitta|irukku)\b", message, re.I) else "en"
+        result = answer(db, message, history)
+    _turn(db, session_id, "outbound", result["reply_en"], "ask", "answered", {"ask_actor": actor, "sources": result.get("sources", [])})
+    db.commit()
+    return {"heard": message, "session_id": session_id, **result}
+
+
 class CancelBody(BaseModel):
     proposal_id: uuid.UUID
 
@@ -341,11 +394,11 @@ def _health_details(db: Session) -> dict:
 
 
 def _session_id(db: Session) -> uuid.UUID:
-    row = _one(db, "SELECT id FROM conversation_sessions WHERE shop_id=:shop AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1",
-               shop=_shop(db))
+    row = _one(db, "SELECT id FROM conversation_sessions WHERE shop_id=:shop AND actor_id IS NOT DISTINCT FROM CAST(:actor AS uuid) AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1",
+               shop=_shop(db), actor=db.info.get("user_id"))
     if row:
         return row["id"]
-    row = _one(db, "INSERT INTO conversation_sessions(shop_id,channel) VALUES(:shop,'talk') RETURNING id", shop=_shop(db))
+    row = _one(db, "INSERT INTO conversation_sessions(shop_id,actor_id,channel) VALUES(:shop,:actor,'talk') RETURNING id", shop=_shop(db), actor=db.info.get("user_id"))
     return row["id"]
 
 
@@ -448,7 +501,8 @@ def _save_proposal(db: Session, proposal_type: str, entity_type: str, entity_id:
 
 def _pending_proposal(db: Session):
     return _one(db, """SELECT * FROM approval_proposals WHERE shop_id=:shop AND status='pending'
-        AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at DESC LIMIT 1""", shop=_shop(db))
+        AND COALESCE(payload_json->>'actor',payload_json->>'_voice_actor','demo')=:actor
+        AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at DESC LIMIT 1""", shop=_shop(db), actor=str(db.info.get("user_id") or "demo"))
 
 
 def _voice_context_for_session(db: Session, session_id: uuid.UUID):
@@ -545,14 +599,19 @@ def _describe_operation(operation) -> str:
 def _save_voice_proposal(db: Session, *args, **kwargs) -> dict:
     """Save a voice proposal. A NEW proposal supersedes older pending ones: the owner has moved on,
     and a forgotten proposal must not be approvable by a later, unrelated "sari"."""
-    for stale in _all(db, "SELECT id FROM approval_proposals WHERE shop_id=:shop AND status='pending'", shop=_shop(db)):
+    auth.require_owner_role(db)
+    actor = str(db.info.get("user_id") or "demo")
+    for stale in _all(db, "SELECT id FROM approval_proposals WHERE shop_id=:shop AND status='pending' AND COALESCE(payload_json->>'actor',payload_json->>'_voice_actor','demo')=:actor", shop=_shop(db), actor=actor):
         _cancel_proposal(db, stale["id"], commit=False)
+    args = list(args)
+    args[3] = {**args[3], "_voice_actor": actor, "_voice_session": str(db.info.get("_voice_session") or "")}
     return _save_proposal(db, *args, **kwargs)
 
 
 def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dict:
     from . import parser_llm, parser_rules, replies, voice_followup, voice_legacy_adapter, voice_orchestrator, voice_units
     from .voice_schema import OperationAction
+    db.info["_voice_session"] = session_id
 
     # Session.info is used only to return non-persisted orchestration metadata
     # to the /interpret handler. Clear it first to prevent stale reuse.
@@ -748,6 +807,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                              "customer_id": customer["id"], "name": customer["name"],
                              "amount_inr": float(amount), "policy_type": policy_type}}
     if intent == "forget":
+        # Turned-away requests never change stock, so forgetting one is instant (CLAUDE.md rule 5).
         row = _one(db, """WITH target AS (SELECT id FROM customer_requests WHERE shop_id=:shop AND status IN ('open','waiting')
             AND requested_at>=now()-interval '10 minutes' ORDER BY requested_at DESC LIMIT 1 FOR UPDATE)
             UPDATE customer_requests r SET status='cancelled' FROM target WHERE r.shop_id=:shop AND r.id=target.id
@@ -831,6 +891,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                     "unit": product["base_unit"], "amount_inr": float(draft["grand_total"]), "name": supplier["name"]}}
         if intent == "refused":
             customer = _one(db, "SELECT id,name FROM customers WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=_shop(db), name=parsed.get("customer") or "")
+            # Saved instantly with Undo, no confirm: it never changes stock (CLAUDE.md rule 5).
             request_row = _one(db, "INSERT INTO customer_requests(shop_id,customer_id,requested_product_text,resolved_product_id,quantity,unit,status) VALUES(:shop,:customer,:name,:product,:qty,:unit,'waiting') RETURNING *",
                  shop=_shop(db), customer=customer["id"] if customer else None, name=product["name"], product=product["id"],
                  qty=Decimal(str(parsed["qty"])) if parsed.get("qty") is not None else None, unit=product["base_unit"])
@@ -887,6 +948,13 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         name = (parsed.get("item") if intent == "add_item" else parsed.get("contact_name"))
         if not name:
             return replies.did_not_hear()
+        if intent == "add_item":
+            if not parsed.get("brand"):
+                return {"intent": "unknown", "reply_ta": "Indha product-oda Brand / Company enna?",
+                        "reply_en": "What is the product's Brand / Company?", "_clarification_slots": parsed}
+            from .voice_mutations import propose_operations
+            return propose_operations(db, {"operations": [{"action": "product_create", "parameters": {
+                "name": name, "brand": parsed["brand"], "base_unit": parsed.get("unit") or "pcs"}}]}, commit=False)
         entity_type = "product" if intent == "add_item" else "customer" if intent == "add_customer" else "supplier"
         payload = {"type": intent, "name": name, "phone": parsed.get("phone") or parsed.get("whatsapp")}
         prop = _save_voice_proposal(db, intent, entity_type, uuid.uuid4(), payload)
@@ -968,6 +1036,12 @@ def _cancel_proposal(db: Session, proposal_id: uuid.UUID, *, commit: bool = True
     row = _one(db, "SELECT * FROM approval_proposals WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=_shop(db), id=proposal_id)
     if not row:
         raise HTTPException(404, "proposal not found")
+    if row["payload_json"].get("_voice_actor") not in (None, str(db.info.get("user_id") or "demo")):
+        raise HTTPException(403, "Only the requesting owner can cancel this proposal.")
+    if row["payload_json"].get("type") in {"voice_product_change", "voice_operations"}:
+        auth.require_owner_role(db)
+        if row["payload_json"].get("actor") != str(db.info.get("user_id") or "demo"):
+            raise HTTPException(403, "Only the owner who requested this change can cancel it.")
     if row["status"] == "pending":
         db.execute(text("UPDATE approval_proposals SET status='cancelled' WHERE shop_id=:shop AND id=:id"),
                    {"shop": _shop(db), "id": proposal_id})
@@ -990,13 +1064,24 @@ def cancel(body: CancelBody, db: Session = Depends(get_db)):
 
 
 def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str, *, commit: bool = True):
+    auth.require_owner_role(db)
     shop = _shop(db)
+    scope = _one(db, "SELECT payload_json FROM approval_proposals WHERE shop_id=:shop AND id=:id", shop=shop, id=proposal_id)
+    if scope and scope["payload_json"].get("_voice_actor") not in (None, str(db.info.get("user_id") or "demo")):
+        raise HTTPException(403, "Only the requesting owner can confirm this proposal.")
+    if scope and scope["payload_json"].get("type") in {"voice_operations", "voice_product_change"}:
+        auth.require_owner_role(db)
+        if scope["payload_json"].get("actor") != str(db.info.get("user_id") or "demo"):
+            raise HTTPException(403, "Only the requesting owner can confirm this proposal.")
     record = _one(db, "SELECT * FROM idempotency_records WHERE shop_id=:shop AND idempotency_key=:key FOR UPDATE",
                   shop=shop, key=idempotency_key)
     if record:
         if record["result_ref"] != str(proposal_id):
             raise HTTPException(409, "idempotency key was used for another operation")
         if record["status"] == "completed":
+            saved = _one(db, "SELECT after_state FROM audit_events WHERE shop_id=:shop AND entity_id=:id AND event_type='approval.committed' ORDER BY created_at DESC LIMIT 1", shop=shop, id=proposal_id)
+            if saved and saved.get("after_state"):
+                return saved["after_state"]
             return {"ok": True, "reply_en": "This operation was already completed."}
     row = _one(db, "SELECT * FROM approval_proposals WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=proposal_id)
     if not row:
@@ -1012,6 +1097,8 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
             VALUES(:shop,:key,'approval',:hash,:ref,'processing')"""),
             {"shop": shop, "key": idempotency_key, "hash": row["payload_hash"], "ref": str(proposal_id)})
     payload = row["payload_json"]
+    if payload.get("type") in {"bill", "purchase", "move", "shortage", "payment", "credit_policy"}:
+        auth.require_owner_role(db)
     if payload.get("type") == "bill":
         bill_id = uuid.UUID(payload["bill_id"])
         billing_service.complete_bill(db, bill_id, f"voice-bill:{proposal_id}", transactional=False)
@@ -1020,7 +1107,19 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
                   "reply_ta": f"Bill mudinjiduchu. Total ₹{bill_result['total_inr']}.",
                   "reply_en": f"Bill completed. Total ₹{bill_result['total_inr']}."}
     elif payload.get("type") == "purchase":
-        purchase = purchasing_service.post(db, uuid.UUID(payload["purchase_id"]), transactional=False)
+        purchase_id = uuid.UUID(payload["purchase_id"])
+        purchase = purchasing_service.post(db, purchase_id, transactional=False)
+        line = next((item for item in purchase["lines"]
+                     if str(item["product_id"]) == str(payload["product_id"])), None)
+        if not line:
+            raise HTTPException(409, "purchase proposal no longer matches its bill line")
+        # Receive only the approved product and quantity, using the shared
+        # receiver so stock, batches and customer callbacks remain consistent.
+        receipt = _receive_stock(uuid.UUID(payload["product_id"]), Decimal(str(payload["quantity"])),
+            "godown", db, commit=False, supplier_id=uuid.UUID(payload["supplier_id"]),
+            purchase_bill_line_id=uuid.UUID(str(line["id"])), unit_cost=Decimal(str(line["unit_cost"])),
+            idempotency_key=f"voice-purchase-receipt:{proposal_id}")
+        purchase = purchasing_service.get_bill(db, purchase_id)
         result = {"ok": True, "intent": "receive_stock", "purchase": purchase,
                   "reply_ta": "Stock receive panni Godown-la add pannitten.",
                   "reply_en": f"Purchase received into Godown. Total ₹{purchase['grand_total']}."}
@@ -1078,11 +1177,18 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
             table = "customers" if payload["type"] == "add_customer" else "suppliers"
             contact = _one(db, f"INSERT INTO {table}(shop_id,name,phone) VALUES(:shop,:name,:phone) RETURNING id,name", shop=shop, name=payload["name"], phone=payload.get("phone"))
             result = {"ok": True, "contact": contact, "reply_en": f"Added {contact['name']}."}
+    elif payload.get("type") == "voice_product_change":
+        from .voice_mutations import execute_product_change
+        result = execute_product_change(db, payload)
+    elif payload.get("type") == "voice_operations":
+        from .voice_mutations import execute_operations
+        result = execute_operations(db, payload)
     else:
         raise HTTPException(422, "unsupported proposal type")
-    db.execute(text("UPDATE approval_proposals SET status='committed',approved_at=now(),committed_at=now() WHERE shop_id=:shop AND id=:id"), {"shop": shop, "id": proposal_id})
-    db.execute(text("INSERT INTO approval_decisions(shop_id,proposal_id,decision,decided_at,proposal_version_hash) VALUES(:shop,:id,'approved',now(),:hash)"),
-               {"shop": shop, "id": proposal_id, "hash": row["payload_hash"]})
+    db.execute(text("UPDATE approval_proposals SET status='committed',approved_by=:actor,approved_at=now(),committed_at=now() WHERE shop_id=:shop AND id=:id"),
+               {"shop": shop, "id": proposal_id, "actor": db.info.get("user_id")})
+    db.execute(text("INSERT INTO approval_decisions(shop_id,proposal_id,decision,actor_id,decided_at,proposal_version_hash) VALUES(:shop,:id,'approved',:actor,now(),:hash)"),
+               {"shop": shop, "id": proposal_id, "actor": db.info.get("user_id"), "hash": row["payload_hash"]})
     db.execute(text("UPDATE idempotency_records SET status='completed' WHERE shop_id=:shop AND idempotency_key=:key"),
                {"shop": shop, "key": idempotency_key})
     _audit(db, "approval.committed", "approval_proposal", proposal_id, "Confirmed proposal", after=result)
@@ -1477,7 +1583,7 @@ def supplier_products(supplier_id: uuid.UUID, db: Session = Depends(get_db)):
                 shop=_shop(db), supplier=supplier_id)
 
 
-@router.post("/suppliers/{supplier_id}/products", status_code=201)
+@router.post("/suppliers/{supplier_id}/products", status_code=201, dependencies=[Depends(require_owner)])
 def create_supplier_product(supplier_id: uuid.UUID, body: SupplierProductIn, db: Session = Depends(get_db)):
     shop = _shop(db)
     try:
@@ -1505,7 +1611,7 @@ def get_supplier_quotes(mapping_id: uuid.UUID, db: Session = Depends(get_db)):
                 shop=_shop(db), id=mapping_id)
 
 
-@router.post("/suppliers/product-mappings/{mapping_id}/quotes", status_code=201)
+@router.post("/suppliers/product-mappings/{mapping_id}/quotes", status_code=201, dependencies=[Depends(require_owner)])
 def add_supplier_quote(mapping_id: uuid.UUID, body: PriceIn, db: Session = Depends(get_db)):
     mapping = _one(db, "SELECT * FROM supplier_products WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=_shop(db), id=mapping_id)
     if not mapping:
@@ -1817,6 +1923,25 @@ def _inventory(db: Session, attention: bool = False):
     return adapted
 
 
+from .modules.inventory.routes import ReceiptCorrectionIn
+from .modules.payments.routes import ReversalIn
+
+
+@router.post("/bills/{bill_id}/void", dependencies=[Depends(require_owner)])
+def void_sales_bill(bill_id: uuid.UUID, body: ReversalIn,
+                    idempotency_key: str = Header(min_length=1, max_length=100),
+                    db: Session = Depends(get_db)):
+    from .modules.billing.reversals import void_unpaid
+    return void_unpaid(db, bill_id, **body.model_dump(), idempotency_key=idempotency_key)
+
+
+@router.post("/inventory/receipts/{receipt_id}/correct", dependencies=[Depends(require_owner)])
+def correct_stock_receipt(receipt_id: uuid.UUID, body: ReceiptCorrectionIn,
+                          idempotency_key: str = Header(min_length=1, max_length=100),
+                          db: Session = Depends(get_db)):
+    return inventory_service.correct_receipt(db, receipt_id, **body.model_dump(), idempotency_key=idempotency_key)
+
+
 @router.get("/inventory/movements")
 def inventory_movements(product_id: uuid.UUID | None = None, item_id: uuid.UUID | None = None,
                          limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
@@ -1858,9 +1983,12 @@ def transfer_stock(body: TransferBody, db: Session = Depends(get_db)):
             "qty": quantity, "unit": product["base_unit"], "from": source, "to": destination}}
 
 
-@router.post("/inventory/receive")
+@router.post("/inventory/receive", dependencies=[Depends(require_owner)])
 def receive_stock(product_id: uuid.UUID, quantity: Decimal = Query(gt=0), location: str = "godown",
-                  idempotency_key: str | None = None, db: Session = Depends(get_db)):
+                  idempotency_key: str | None = None, owner_approved: bool = Query(default=False),
+                  db: Session = Depends(get_db)):
+    if not owner_approved:
+        raise HTTPException(409, "owner approval is required before receiving stock")
     return _receive_stock(product_id, quantity, location, db, idempotency_key=idempotency_key)
 
 
@@ -1925,10 +2053,13 @@ class ReceiveBody(BaseModel):
     expiry_date: date | None = None
     supplier_id: uuid.UUID | None = None
     purchase_bill_line_id: uuid.UUID | None = None
+    owner_approved: bool
 
 
-@router.post("/receive")
+@router.post("/receive", dependencies=[Depends(require_owner)])
 def legacy_receive(body: ReceiveBody, db: Session = Depends(get_db)):
+    if not body.owner_approved:
+        raise HTTPException(409, "owner approval is required before receiving stock")
     result = _receive_stock(body.product_id, body.quantity, body.location, db,
                             idempotency_key=body.idempotency_key, lot_number=body.lot_number,
                             unit_cost=body.unit_cost, expiry_date=body.expiry_date, supplier_id=body.supplier_id,
@@ -1985,8 +2116,10 @@ def _sales_bill(db: Session, bill_id: uuid.UUID) -> dict:
     return bill
 
 
-@router.post("/bills/{bill_id}/complete")
-def complete_sales_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
+@router.post("/bills/{bill_id}/complete", dependencies=[Depends(require_owner)])
+def complete_sales_bill(bill_id: uuid.UUID, owner_approved: bool = Query(default=False), db: Session = Depends(get_db)):
+    if not owner_approved:
+        raise HTTPException(409, "owner approval is required before completing a bill")
     billing_service.complete_bill(db, bill_id, f"api-bill-complete:{bill_id}")
     return _sales_bill(db, bill_id)
 
@@ -2063,23 +2196,19 @@ def create_purchase_bill(body: PurchaseIn, db: Session = Depends(get_db)):
         raise
 
 
-@router.post("/purchases/{bill_id}/post")
-def post_purchase_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
-    shop = _shop(db)
-    bill = _one(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=bill_id)
-    if not bill:
-        raise HTTPException(404, "purchase bill not found")
-    if bill["status"] == "posted":
-        db.commit()
-        return get_purchase_bill(bill_id, db)
-    if bill["status"] != "draft":
-        raise HTTPException(409, "only draft purchase bills can be posted")
-    db.execute(text("UPDATE purchase_bills SET status='posted' WHERE shop_id=:shop AND id=:id"),
-               {"shop": shop, "id": bill_id})
-    result = _one(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop AND id=:id", shop=shop, id=bill_id)
-    _audit(db, "purchase_bill.posted", "purchase_bill", bill_id, "Posted supplier purchase bill; stock awaits physical receipt", after=result)
-    db.commit()
-    return get_purchase_bill(bill_id, db)
+@router.post("/purchases/{bill_id}/post", dependencies=[Depends(require_owner)])
+def post_purchase_bill(bill_id: uuid.UUID, owner_approved: bool = Query(default=False),
+                       payment_method: str | None = Query(default=None, min_length=1, max_length=40), db: Session = Depends(get_db)):
+    if not owner_approved:
+        raise HTTPException(409, "owner approval is required before posting a purchase")
+    return purchasing_service.post(db, bill_id, payment_method=payment_method)
+
+
+@router.post("/purchases/{bill_id}/cancel", dependencies=[Depends(require_owner)])
+def cancel_purchase_bill(bill_id: uuid.UUID, owner_approved: bool = Query(default=False), db: Session = Depends(get_db)):
+    if not owner_approved:
+        raise HTTPException(409, "owner approval is required before cancelling a purchase")
+    return purchasing_service.cancel_draft(db, bill_id)
 
 
 @router.post("/sample-data", dependencies=[Depends(require_owner)])

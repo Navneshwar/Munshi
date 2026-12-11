@@ -74,9 +74,9 @@ def set_policy(db: Session, *, customer_id: UUID, policy_type: str, limit_amount
                 VALUES(:id,:shop,:customer,:type,:limit,:timezone,:start,'active')"""),
                 {"id": policy_id, "shop": shop, "customer": customer_id, "type": policy_type,
                  "limit": limit_amount, "timezone": period_timezone.strip(), "start": start})
-            db.execute(text("""INSERT INTO audit_events(id,shop_id,event_type,entity_type,entity_id,description)
-                VALUES(:id,:shop,'credit.policy_changed','customer_credit_policy',:entity,'Customer credit policy changed')"""),
-                {"id": uuid.uuid4(), "shop": shop, "entity": policy_id})
+            db.execute(text("""INSERT INTO audit_events(id,shop_id,actor_id,event_type,entity_type,entity_id,description)
+                VALUES(:id,:shop,:actor,'credit.policy_changed','customer_credit_policy',:entity,'Customer credit policy changed')"""),
+                {"id": uuid.uuid4(), "shop": shop, "actor": db.info.get("user_id"), "entity": policy_id})
             db.execute(text("""UPDATE idempotency_records SET status='completed',result_ref=:result
                 WHERE shop_id=:shop AND idempotency_key=:key"""),
                 {"result": str(policy_id), "shop": shop, "key": idempotency_key})

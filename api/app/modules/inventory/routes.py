@@ -23,6 +23,7 @@ class ReceiveStockIn(BaseModel):
     supplier_lot_number: str | None = Field(default=None, max_length=200)
     expiry_date: date | None = None
     unit_cost_snapshot: Decimal | None = Field(default=None, ge=0)
+    owner_approved: bool
 
 
 class TransferStockIn(BaseModel):
@@ -37,6 +38,19 @@ class TransferStockIn(BaseModel):
 class ReorderThresholdIn(BaseModel):
     minimum_quantity: Decimal = Field(ge=0, max_digits=14, decimal_places=3)
     owner_approved: bool
+
+
+class ReceiptCorrectionIn(BaseModel):
+    quantity: Decimal = Field(ge=0, max_digits=14, decimal_places=3)
+    reason: str = Field(min_length=1, max_length=1000)
+    owner_approved: bool
+
+
+@router.post("/receipts/{receipt_id}/correct", dependencies=[Depends(require_owner)])
+def correct_receipt(receipt_id: UUID, body: ReceiptCorrectionIn,
+                    idempotency_key: str = Header(min_length=1, max_length=100),
+                    db: Session = Depends(get_db)):
+    return service.correct_receipt(db, receipt_id, **body.model_dump(), idempotency_key=idempotency_key)
 
 
 @router.get("")
@@ -65,9 +79,12 @@ def reconciliation(db: Session = Depends(get_db)):
     return service.reconcile_inventory(db)
 
 
-@router.post("/receipts")
+@router.post("/receipts", dependencies=[Depends(require_owner)])
 def receive_stock(body: ReceiveStockIn, idempotency_key: str = Header(min_length=1, max_length=100),
                   db: Session = Depends(get_db)):
+    if not body.owner_approved:
+        from ...actions import Conflict
+        raise Conflict("owner approval is required before receiving stock")
     return service.receive_stock(
         db, product_id=body.product_id, location_id=body.location_id, quantity=body.quantity,
         unit=body.unit, idempotency_key=idempotency_key, supplier_id=body.supplier_id,

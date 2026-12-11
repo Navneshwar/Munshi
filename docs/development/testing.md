@@ -38,6 +38,22 @@ npm test
 
 Screen and API tests cover rendering, user actions, error states and mocked API behaviour.
 
+## PostgreSQL runtime smoke
+
+`api/tests/postgres_runtime_smoke.py` is an opt-in, data-writing integration smoke for a disposable
+PostgreSQL database after migrations. Run it from `api/` with the PostgreSQL environment configured:
+
+```bash
+python tests/postgres_runtime_smoke.py
+```
+
+It creates shop records and exercises purchasing, payment, inventory, and other runtime routes. Never
+point it at a live shop database. To check only idempotent sample-store loading, set
+`MUNSHI_POSTGRES_SMOKE_SAMPLE_ONLY=1` before running it against a disposable database.
+
+The PostgreSQL workflow tests under `api/tests_postgres/` also require a PostgreSQL test database;
+the standard `api/tests/` suite uses the SQLite prototype and does not prove PostgreSQL behavior.
+
 ## Before opening a pull request
 
 - Run backend tests.

@@ -2,8 +2,16 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+import os
 from typing import Literal
 from uuid import UUID
+
+
+def stock_allocation_policy() -> Literal["fefo", "fifo", "lifo"]:
+    policy = os.getenv("MUNSHI_STOCK_ALLOCATION_POLICY", "fefo").lower()
+    if policy not in ("fefo", "fifo", "lifo"):
+        raise ValueError("MUNSHI_STOCK_ALLOCATION_POLICY must be fefo, fifo, or lifo")
+    return policy
 
 
 @dataclass(frozen=True)

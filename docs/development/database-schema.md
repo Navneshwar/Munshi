@@ -23,7 +23,8 @@ The API uses `DATABASE_URL`, or the `DB_HOST`/`POSTGRES_*` variables from Docker
 - Quantities cannot be negative. Receiving and transfer operations append movements and update balances within a transaction.
 - Inventory reorder thresholds are stored in the Inventory-owned `inventory_reorder_thresholds` table; the Catalogue `products` table remains unchanged. Showcase replenishment is a separate recommendation based on Showcase quantity and available Godown stock.
 - A sale confirmation validates current product and Showcase quantity, saves immutable line snapshots, deducts only Showcase, writes movements/audit records, and commits atomically. Drafts do not reserve stock.
-- A purchase post writes batch/stock receipt and movement records to Godown with the bill status in one transaction. A posted bill cannot receive twice.
+- Posting a purchase confirms the supplier order but does not itself receive physical stock. Physical receipt writes Godown balances, batches, and movements separately. Cash purchase posting records and allocates supplier payment in the same transaction; credit purchases remain payable. Only unposted drafts can be cancelled; posted bill adjustments/returns are not implemented.
+- Sales allocation and Product Information lot guidance share `MUNSHI_STOCK_ALLOCATION_POLICY` (`fefo` by default; `fifo` and `lifo` are supported). Expired lots are excluded from sale allocation and the recommended Showcase lot.
 - Business tables carry `shop_id`; constraints and application queries keep records scoped to a shop.
 
 ## Migration history and compatibility

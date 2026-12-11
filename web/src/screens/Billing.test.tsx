@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Billing from './Billing'
+vi.mock('../components/DialogProvider', () => ({ useDialogs: () => ({ prompt: vi.fn(), confirm: vi.fn(), notify: vi.fn() }) }))
 
 const mocks = vi.hoisted(() => ({ getItems: vi.fn(), getCustomers: vi.fn(), getBills: vi.fn(), createBill: vi.fn(), completeBill: vi.fn(), cancelBill: vi.fn(), getCustomerOutstanding: vi.fn() }))
 vi.mock('../api', async importOriginal => ({

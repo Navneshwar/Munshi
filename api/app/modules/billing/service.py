@@ -1,7 +1,6 @@
 """Draft and confirm sales bills against the target PostgreSQL schema."""
 import hashlib
 import json
-import os
 import uuid
 from contextlib import nullcontext
 from datetime import datetime
@@ -12,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ...actions import Conflict, NotFound
-from ...modules.inventory.allocation import Batch, plan_sale_allocation
+from ...modules.inventory.allocation import Batch, plan_sale_allocation, stock_allocation_policy
 
 CENT = Decimal("0.01")
 
@@ -172,7 +171,7 @@ def complete_bill(db: Session, bill_id: uuid.UUID, idempotency_key: str, *, tran
                 {"shop": shop, "product": line["product_id"], "location": showcase, "today": today}).mappings().all()
             batches = [Batch(row["id"], Decimal(row["remaining_quantity"]), row["received_at"],
                              row["expiry_date"], row["status"]) for row in raw_batches]
-            allocation_policy = os.getenv("MUNSHI_STOCK_ALLOCATION_POLICY", "lifo").lower()
+            allocation_policy = stock_allocation_policy()
             allocations = plan_sale_allocation(batches, Decimal(line["quantity"]), today, allocation_policy)
             costs = {row["id"]: row["unit_cost_snapshot"] for row in raw_batches}
             for batch_id, quantity in allocations:
@@ -205,9 +204,9 @@ def complete_bill(db: Session, bill_id: uuid.UUID, idempotency_key: str, *, tran
                 VALUES (:id,:shop,:payment,:bill,:amount)"""),
                 {"id": uuid.uuid4(), "shop": shop, "payment": payment_id, "bill": bill_id,
                  "amount": bill["grand_total"]})
-        db.execute(text("""INSERT INTO audit_events(id,shop_id,event_type,entity_type,entity_id,description)
-            VALUES (:id,:shop,'bill.completed','sales_bill',:entity,:description)"""),
-            {"id": uuid.uuid4(), "shop": shop, "entity": bill_id,
+        db.execute(text("""INSERT INTO audit_events(id,shop_id,actor_id,event_type,entity_type,entity_id,description)
+            VALUES (:id,:shop,:actor,'bill.completed','sales_bill',:entity,:description)"""),
+            {"id": uuid.uuid4(), "shop": shop, "actor": db.info.get("user_id"), "entity": bill_id,
              "description": "Cash bill posted and paid" if cash else "Credit bill posted; payment remains unpaid"})
         _finish_key(db, shop, idempotency_key, bill_id)
     return _view(db, shop, bill_id)
@@ -241,7 +240,7 @@ def cancel_draft(db: Session, bill_id: uuid.UUID) -> dict:
             raise Conflict("only draft bills can be cancelled")
         db.execute(text("UPDATE sales_bills SET bill_status='cancelled' WHERE shop_id=:shop AND id=:id"),
                    {"shop": shop, "id": bill_id})
-        db.execute(text("""INSERT INTO audit_events(id,shop_id,event_type,entity_type,entity_id,description)
-            VALUES (:id,:shop,'bill.cancelled','sales_bill',:entity,'Draft bill cancelled')"""),
-            {"id": uuid.uuid4(), "shop": shop, "entity": bill_id})
+        db.execute(text("""INSERT INTO audit_events(id,shop_id,actor_id,event_type,entity_type,entity_id,description)
+            VALUES (:id,:shop,:actor,'bill.cancelled','sales_bill',:entity,'Draft bill cancelled')"""),
+            {"id": uuid.uuid4(), "shop": shop, "actor": db.info.get("user_id"), "entity": bill_id})
     return _view(db, shop, bill_id)

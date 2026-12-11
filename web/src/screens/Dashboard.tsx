@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { getBriefing, getPurchases, getReminders, getSalesInsights, getSettings, parseApiDate, type Briefing, type Reminder, type RequestItem, type PurchaseBill } from '../api'
+import { getBriefing, getFinanceSummary, getPurchases, getReminders, getSalesInsights, getSettings, parseApiDate, type Briefing, type FinanceSummary, type Reminder, type RequestItem, type PurchaseBill } from '../api'
 import { Badge, CardHeader, Icon, card, money, screen, textLink } from '../components/ui'
 import { LineChart } from '../components/charts'
 import Balance from '../components/BalanceTiles'
 
-type Page = 'Billing' | 'Stock' | 'Requests' | 'Customers' | 'Business' | 'Transactions' | 'Reminders' | 'Purchases' | 'Catalogue'
+type Page = 'Billing' | 'Stock' | 'Requests' | 'Customers' | 'Business' | 'Transactions' | 'Reminders' | 'Purchases' | 'Catalogue' | 'Finance'
 type Insight = 'stock' | 'waiting' | 'callbacks'
 type Row = { key: string; title: string; detail: string }
 type Day = { date: string; sales_inr: number }
@@ -42,11 +42,12 @@ function SalesGraph({ week }: { week: Day[] }) {
   </section>
 }
 
-export default function Dashboard({ onNavigate }: { onNavigate: (page: Page) => void }) {
+export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (page: Page) => void; onOpenBalance?: (kind: 'customer' | 'supplier') => void }) {
   const [briefing, setBriefing] = useState<Briefing | null>(null)
   const [reminders, setReminders] = useState<Reminder[]>([])
   const [purchasesToday, setPurchasesToday] = useState<number | null>(null)
   const [upcomingShipments, setUpcomingShipments] = useState<PurchaseBill[]>([])
+  const [finance, setFinance] = useState<FinanceSummary | null>(null)
   const [shopName, setShopName] = useState('')
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
@@ -63,6 +64,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (page: Page) => 
     finally { setBusy(false) }
     // Secondary cards: a failure here only marks that card unavailable.
     getReminders('active').then(setReminders).catch(() => setReminders([]))
+    getFinanceSummary().then(setFinance).catch(() => setFinance(null))
     getPurchases().then(bills => { setPurchasesToday(bills.filter(bill => bill.status === 'posted' && bill.bill_date === dateKey(new Date())).reduce((sum, bill) => sum + bill.grand_total, 0)); setUpcomingShipments(bills.filter(bill => bill.status === 'posted' && bill.due_date && bill.lines.some(line => Number(line.received_quantity) < Number(line.quantity))).sort((a, b) => String(a.due_date).localeCompare(String(b.due_date))).slice(0, 4)) }).catch(() => { setPurchasesToday(null); setUpcomingShipments([]) })
   }
   useEffect(() => { void refresh() }, [])
@@ -84,11 +86,13 @@ export default function Dashboard({ onNavigate }: { onNavigate: (page: Page) => 
     ['Callbacks ready', String(briefing.callbacks.length), 'Stock has arrived', 'bell'],
     ['Low stock products', String(briefing.low_stock.length), 'Products at or below reorder level', 'layers'],
   ] : []
+  if (finance) metrics.push(['Business capital', finance.opening_set ? money(finance.capital_balance) : 'Setup needed', finance.opening_set ? 'Current running balance' : 'Enter your starting corpus', 'wallet'])
   const actions = [
     { title: 'New sale', note: 'Create a bill for the counter', icon: 'plus', page: 'Billing' as const },
     { title: 'Receive purchase', note: 'Record a supplier bill', icon: 'truck', page: 'Purchases' as const },
     { title: 'Add product', note: 'Create a catalogue item', icon: 'box', page: 'Catalogue' as const },
     { title: 'Add customer', note: 'Create a customer account', icon: 'users', page: 'Customers' as const },
+    { title: 'Capital & P&L', note: 'Track starting capital, expenses and profit/loss', icon: 'wallet', page: 'Finance' as const },
   ]
   const link = (name: string, page: Page) => <button className={`${textLink} border-0 bg-transparent p-0`} onClick={() => onNavigate(page)}>{name}<Icon name="chevron" size={15} /></button>
 
@@ -102,8 +106,9 @@ export default function Dashboard({ onNavigate }: { onNavigate: (page: Page) => 
     </div>
     {busy && !briefing && <p className={`${card} p-5 text-sm text-muted`}>Loading your shop overview…</p>}
     {error && <div className="mb-5 rounded-lg bg-[#fbf0df] p-3 text-sm font-medium text-[#724616]" role="alert">{error} <button className={`${textLink} border-0 bg-transparent p-0`} onClick={() => void refresh()}>Try again</button></div>}
+    {finance && !finance.opening_set && <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-mint px-4 py-3 text-left hover:bg-[#e1eee4]" onClick={() => onNavigate('Finance')}><span><strong className="block">Set up your business capital</strong><small className="text-muted">Enter the starting corpus to begin tracking money in, money out, and profit/loss.</small></span><span className="font-semibold text-pine">Set up capital →</span></button>}
     {briefing && <>
-      <Balance />
+      <Balance onOpen={onOpenBalance} />
       <div className="mb-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-3.5" aria-label="Shop overview metrics">
         {metrics.map(([title, value, note, icon]) => <section key={title} className={`${card} px-4 py-3.5`}>
           <div className="flex min-h-9 items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name={icon} size={17} /></span><h2 className="m-0 text-sm leading-tight font-semibold">{title}</h2></div>

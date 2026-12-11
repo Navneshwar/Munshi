@@ -17,17 +17,17 @@ class Batch:
 
 def plan_sale_allocation(
     batches: list[Batch], quantity: Decimal, on_date: date,
-    policy: Literal["fefo", "fifo"],
+    policy: Literal["fefo", "fifo", "lifo"],
 ) -> list[tuple[UUID, Decimal]]:
     """Allocate by an explicit policy; expiry tracking never silently selects one."""
     if quantity <= 0:
         raise ValueError("quantity must be greater than zero")
-    if policy not in ("fefo", "fifo"):
-        raise ValueError("allocation policy must be explicitly fefo or fifo")
+    if policy not in ("fefo", "fifo", "lifo"):
+        raise ValueError("allocation policy must be explicitly fefo, fifo, or lifo")
 
     eligible = [b for b in batches if b.status == "active" and b.remaining_quantity > 0
                 and (b.expiry_date is None or b.expiry_date >= on_date)]
-    eligible.sort(key=lambda b: (b.received_at, b.id))
+    eligible.sort(key=lambda b: (b.received_at, b.id), reverse=policy == "lifo")
     if policy == "fefo":
         eligible.sort(key=lambda b: (b.expiry_date is None, b.expiry_date or date.max))
     remaining = quantity

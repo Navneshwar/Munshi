@@ -168,11 +168,11 @@ def complete_bill(db: Session, bill_id: uuid.UUID, idempotency_key: str, *, tran
             raw_batches = db.execute(text("""SELECT id,remaining_quantity,received_at,expiry_date,status,unit_cost_snapshot
                 FROM stock_batches WHERE shop_id=:shop AND product_id=:product AND location_id=:location
                 AND status='active' AND remaining_quantity > 0 AND (expiry_date IS NULL OR expiry_date >= :today)
-                ORDER BY expiry_date NULLS LAST, received_at, id FOR UPDATE"""),
+                ORDER BY received_at DESC, id DESC FOR UPDATE"""),
                 {"shop": shop, "product": line["product_id"], "location": showcase, "today": today}).mappings().all()
             batches = [Batch(row["id"], Decimal(row["remaining_quantity"]), row["received_at"],
                              row["expiry_date"], row["status"]) for row in raw_batches]
-            allocation_policy = os.getenv("MUNSHI_STOCK_ALLOCATION_POLICY", "fifo").lower()
+            allocation_policy = os.getenv("MUNSHI_STOCK_ALLOCATION_POLICY", "lifo").lower()
             allocations = plan_sale_allocation(batches, Decimal(line["quantity"]), today, allocation_policy)
             costs = {row["id"]: row["unit_cost_snapshot"] for row in raw_batches}
             for batch_id, quantity in allocations:

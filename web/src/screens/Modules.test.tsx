@@ -5,7 +5,7 @@ vi.mock('../components/DialogProvider', () => ({ useDialogs: () => ({ confirm: v
 
 const mocks = vi.hoisted(() => ({
   getCatalogue: vi.fn(), getCategories: vi.fn(), getSuppliers: vi.fn(), getItems: vi.fn(), getPurchases: vi.fn(), getPurchase: vi.fn(),
-  createPurchase: vi.fn(), postPurchase: vi.fn(), previewImport: vi.fn(), commitImport: vi.fn(), downloadExport: vi.fn(),
+  createPurchase: vi.fn(), postPurchase: vi.fn(), receiveStock: vi.fn(), previewImport: vi.fn(), commitImport: vi.fn(), downloadExport: vi.fn(),
   createCategory: vi.fn(), createCatalogueProduct: vi.fn(), changeSellingPrice: vi.fn(), getPriceHistory: vi.fn(), updateCatalogueProduct: vi.fn(),
   getCustomers: vi.fn(), getPayments: vi.fn(), getCustomerCredit: vi.fn(), getSupplierOutstanding: vi.fn(),
   recordPayment: vi.fn(), allocatePayment: vi.fn(), setCustomerCreditPolicy: vi.fn(),
@@ -22,7 +22,7 @@ describe('Catalogue, purchasing, and data tools', () => {
   beforeEach(() => {
     for (const mock of Object.values(mocks)) mock.mockReset()
     mocks.getCatalogue.mockResolvedValue([]); mocks.getCategories.mockResolvedValue([])
-    mocks.getSuppliers.mockResolvedValue([{ id: 'supplier-1', name: 'Ravi Traders', whatsapp: null, items: [] }])
+    mocks.getSuppliers.mockResolvedValue([{ id: 'supplier-1', name: 'Ravi Traders', whatsapp: '919800000002', items: [] }])
     mocks.getCustomers.mockResolvedValue([{ id: 'customer-1', name: 'Murugan', phone: null, requests: [] }])
     mocks.getPayments.mockResolvedValue([])
     mocks.getCustomerCredit.mockResolvedValue({ customer_id: 'customer-1', customer_name: 'Murugan', invoiced: 0, paid: 0, outstanding: 0, policy: null, bills: [] })
@@ -35,7 +35,7 @@ describe('Catalogue, purchasing, and data tools', () => {
       id: 'product-1', name: 'PVC pipe', brand: null, manufacturer_name: null, variant: null, product_code: null,
       category_id: null, category_name: 'Pipes', size_value: null, size_unit: null, base_unit: 'pcs', reorder_level: 2,
       description: null, current_selling_price: 30, status: 'active', aliases: [], locations: [{ id: 'showcase', name: 'Showcase', quantity: 8 }],
-      batches: [], suppliers: [], purchase_history: [], price_history: [], movements: [],
+      batches: [], lot_guidance: { stock_rotation: false, expiry: false, available_lot_count: 0, recommendation_reason: null, recommended_lot: null }, suppliers: [], purchase_history: [], price_history: [], movements: [],
       sales_by_day: [{ date: '2026-12-08', units: 0, revenue_inr: 0 }, { date: '2026-12-09', units: 2, revenue_inr: 60 }], granularity: 'day', start: '2026-12-01', end: '2026-12-31', avg_purchase_cost: 10, tax_rate: 18,
       sales_history: [{ bill_id: 'b1', bill_number: 'S-00001', bill_date: '2026-12-09T10:00:00+05:30', bill_type: 'cash', customer: null, quantity: 2, unit: 'pcs', unit_price: 30, tax: 10.8, line_total: 70.8 }],
       sales: { units_sold: 2, revenue: 60, known_cost_units: 2, unknown_cost_units: 0, known_cogs: 20, known_cost_revenue: 60, unknown_cost_revenue: 0, period_days: 30, velocity_per_day: 0.0667, days_of_stock: 120, classification: 'selling', gross_profit_on_known_cost: 40 },
@@ -57,13 +57,18 @@ describe('Catalogue, purchasing, and data tools', () => {
     expect(await screen.findByText('1 records imported successfully.')).toBeTruthy()
   })
 
-  it('saves a supplier bill draft and posts it after confirmation', async () => {
+  it('confirms an order only after WhatsApp, then records each physical receipt as a lot', async () => {
     const savedBill = { id: 'bill-1', supplier_id: 'supplier-1', bill_number: 'R-10', bill_date: '2026-12-09', due_date: null, status: 'draft' as const, subtotal: 60, discount_total: 0, tax_total: 0, grand_total: 60, lines: [{ id: 'line-1', product_id: 'product-1', description_snapshot: 'PVC pipe', quantity: 2, unit: 'pcs', unit_cost: 30, discount: 0, tax: 0, line_total: 60, received_quantity: 0 }] }
-    mocks.createPurchase.mockResolvedValue(savedBill); mocks.postPurchase.mockResolvedValue({ ...savedBill, status: 'posted' })
+    const postedBill = { ...savedBill, status: 'posted' as const }
+    mocks.createPurchase.mockResolvedValue(savedBill); mocks.postPurchase.mockResolvedValue(postedBill)
+    mocks.receiveStock.mockResolvedValue({ balances: { showcase: 0, godown: 2, total: 2 }, callbacks: [] })
+    mocks.getPurchase.mockResolvedValue({ ...postedBill, lines: [{ ...savedBill.lines[0], received_quantity: 2 }] })
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<Modules />)
     fireEvent.click(screen.getByRole('button', { name: 'Purchases' }))
-    fireEvent.click(screen.getByRole('button', { name: 'New Purchase' }))
+    const newPurchaseButton = screen.getByRole('button', { name: 'New Purchase' })
+    await waitFor(() => expect((newPurchaseButton as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(newPurchaseButton)
     fireEvent.change(await screen.findByLabelText('Supplier'), { target: { value: 'supplier-1' } })
     fireEvent.change(screen.getByLabelText('Supplier bill number'), { target: { value: 'R-10' } })
     fireEvent.change(screen.getByLabelText('Product'), { target: { value: 'product-1' } })
@@ -71,8 +76,18 @@ describe('Catalogue, purchasing, and data tools', () => {
     fireEvent.change(screen.getByLabelText('Unit cost (₹)'), { target: { value: '30' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save purchase draft' }))
     expect(await screen.findByText('Purchase bill R-10')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Post bill and receive stock' }))
+    expect(screen.getByText(/Please confirm this order from our shop/)).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'I sent it' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('link', { name: 'Send on WhatsApp' }))
+    fireEvent.click(screen.getByRole('button', { name: 'I sent it' }))
     await waitFor(() => expect(mocks.postPurchase).toHaveBeenCalledWith('bill-1'))
+    expect(await screen.findByText(/Record a physical delivery into Godown/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Expiry date (optional)'), { target: { value: '2027-04-01' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Record receipt' }))
+    await waitFor(() => expect(mocks.receiveStock).toHaveBeenCalledWith('product-1', 2, 'godown', expect.any(String), {
+      unit_cost: 30, expiry_date: '2027-04-01', lot_number: null, purchase_bill_line_id: 'line-1', supplier_id: 'supplier-1',
+    }))
+    expect(screen.getAllByText('received')).toHaveLength(2)
   })
 
   it('shows customer credit and records an owner-confirmed payment', async () => {

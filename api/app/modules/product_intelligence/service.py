@@ -35,7 +35,7 @@ def product_information(db: Session, product_id: UUID, days: int = 30, start: da
           AND b.location_id=l.id AND b.product_id=:product
         WHERE l.shop_id=:shop AND l.status='active' ORDER BY l.name"""),
         {"shop": shop, "product": product_id}).mappings().all()
-    batches = db.execute(text("""SELECT b.id,b.supplier_lot_number,b.received_at,b.expiry_date,
+    batches = db.execute(text("""SELECT b.id,b.supplier_lot_number AS lot_number,b.received_at,b.expiry_date,
         b.received_quantity,b.remaining_quantity,b.unit,b.unit_cost_snapshot,b.status,
         s.name AS supplier,l.name AS location FROM stock_batches b
         JOIN stock_locations l ON l.shop_id=b.shop_id AND l.id=b.location_id
@@ -107,12 +107,34 @@ def product_information(db: Session, product_id: UUID, days: int = 30, start: da
           AND remaining_quantity > 0 AND unit_cost_snapshot IS NOT NULL"""),
         {"shop": shop, "product": product_id}).mappings().one()
 
+    showcase_lots = db.execute(text("""SELECT b.id,b.expiry_date,b.received_at,b.remaining_quantity,b.unit
+        FROM stock_batches b JOIN stock_locations l ON l.shop_id=b.shop_id AND l.id=b.location_id
+        WHERE b.shop_id=:shop AND b.product_id=:product AND l.status='active'
+          AND lower(l.name)='showcase' AND b.status='active' AND b.remaining_quantity>0
+        ORDER BY (b.expiry_date IS NULL),b.expiry_date,b.received_at,b.id"""),
+        {"shop": shop, "product": product_id}).mappings().all()
+    recommended_lot = showcase_lots[0] if showcase_lots else None
+    recommendation_reason = ("expiry" if recommended_lot and recommended_lot["expiry_date"]
+                             else "arrival_date" if recommended_lot and len(showcase_lots) > 1 else None)
+
     stock = sum((Decimal(row["quantity"]) for row in locations), Decimal(0))
     velocity = Decimal(sales["units_sold"]) / Decimal(days)
     result = dict(product)
     result.update(
         aliases=[dict(row) for row in aliases], price_history=[dict(row) for row in prices],
         locations=[dict(row) for row in locations], batches=[dict(row) for row in batches],
+        lot_guidance={
+            "stock_rotation": len(showcase_lots) > 1,
+            "expiry": recommendation_reason == "expiry",
+            "available_lot_count": len(showcase_lots),
+            "recommendation_reason": recommendation_reason,
+            "recommended_lot": ({"id": recommended_lot["id"],
+                                 "expiry_date": recommended_lot["expiry_date"],
+                                 "received_at": recommended_lot["received_at"],
+                                 "remaining_quantity": recommended_lot["remaining_quantity"],
+                                 "unit": recommended_lot["unit"]}
+                                if recommended_lot else None),
+        },
         suppliers=[dict(row) for row in suppliers], purchase_history=[dict(row) for row in purchases],
         movements=[dict(row) for row in movement_rows], sales_by_day=sales_by_day, granularity=granularity,
         start=start.isoformat(), end=end.isoformat(),

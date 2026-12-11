@@ -23,6 +23,8 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
   const [now, setNow] = useState(Date.now())
   const [editTranscript, setEditTranscript] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [whatsappOpenedLink, setWhatsappOpenedLink] = useState<string | null>(null)
+  const [whatsappSentLink, setWhatsappSentLink] = useState<string | null>(null)
   const serverSttAvailableRef = useRef(false)
   const [audioLevel, setAudioLevel] = useState(0)
   const busy = useRef(false)
@@ -220,7 +222,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       {loading && <div className="status-card"><span className="spinner" />Sending to Munshi…</div>}
       {error && <div className="error-card" role="alert">{error}{retryTurn.current && <button className="small-action" disabled={loading} onClick={() => { const turn = retryTurn.current; if (turn) void submit(turn.text, turn.alternatives, turn.itemId, turn.key) }}>Retry</button>}</div>}
       {reply && <>
-        <article className="reply-card chat-message munshi-message"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{reply.reply_ta}</p><p className="translation">{reply.reply_en}</p><div className="reply-tools"><button aria-pressed={speaking} onClick={toggleAutoSpeech}>{speaking ? 'Voice on' : 'Voice off'}</button><button onClick={() => speakingNow ? stopReply() : sayReply(reply.reply_ta, reply.reply_en)}>{speakingNow ? 'Stop speaking' : 'Speak reply'}</button></div>{reply.wa_link && <a className="primary-action" href={reply.wa_link} target="_blank" rel="noreferrer">Open WhatsApp</a>}</article>
+        <article className="reply-card chat-message munshi-message"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{reply.reply_ta}</p><p className="translation">{reply.reply_en}</p><div className="reply-tools"><button aria-pressed={speaking} onClick={toggleAutoSpeech}>{speaking ? 'Voice on' : 'Voice off'}</button><button onClick={() => speakingNow ? stopReply() : sayReply(reply.reply_ta, reply.reply_en)}>{speakingNow ? 'Stop speaking' : 'Speak reply'}</button></div>{reply.wa_link && <><pre className="whatsapp-message-preview">{whatsappDraftText(reply.wa_link)}</pre><div className="row-actions"><a className="primary-action" href={reply.wa_link} target="_blank" rel="noreferrer" onClick={() => setWhatsappOpenedLink(reply.wa_link!)}>Send on WhatsApp</a><button className="small-action" disabled={whatsappOpenedLink !== reply.wa_link || whatsappSentLink === reply.wa_link} onClick={() => setWhatsappSentLink(reply.wa_link!)}>{whatsappSentLink === reply.wa_link ? 'Marked sent' : 'I sent it'}</button></div></>}</article>
         {reply.saved_request_id && <article className="confirm-card"><p>Request saved</p>{now < undoUntil && <button className="small-action" disabled={undoBusy || loading} onClick={async () => { setUndoBusy(true); try { await undoRequest(reply.saved_request_id!); setReply({ reply_ta: 'Seri, vittudren.', reply_en: 'Request undone.' }); setUndoUntil(0) } catch (e) { setError(e instanceof Error ? e.message : 'Could not undo this request.') } finally { setUndoBusy(false) } }}>Undo ({Math.max(0, Math.ceil((undoUntil - now) / 1000))}s)</button>}</article>}
         {reply.proposal && <article className="confirm-card"><p>{proposalSummary(reply.proposal)}</p>{reply.proposal.type === 'move' && <p className="confirm-route">{reply.proposal.from} → {reply.proposal.to}</p>}<div className="actions"><button disabled={loading} onClick={() => void runAction('confirm')}>Confirm</button><button className="secondary" disabled={loading} onClick={() => { setTyping(true); setText(transcript) }}>Change</button><button className="cancel" disabled={loading} onClick={() => void runAction('cancel')}>Cancel</button></div></article>}
         {reply.candidates?.map(candidate => <button className="candidate" key={candidate.item_id} disabled={loading} onClick={() => void chooseCandidate(candidate.item_id)}>{candidate.label}</button>)}
@@ -258,4 +260,9 @@ function proposalSummary(proposal: NonNullable<Reply['proposal']>) {
   if (proposal.type === 'add_item') return `Add ${proposal.item_label} with unknown price and zero stock`
   if (proposal.type === 'add_contact') return `Add ${proposal.kind ?? 'contact'} ${proposal.name ?? ''}`
   return 'Confirm this operation'
+}
+
+function whatsappDraftText(link: string) {
+  try { return new URL(link).searchParams.get('text') || 'WhatsApp message draft' }
+  catch { return 'WhatsApp message draft' }
 }

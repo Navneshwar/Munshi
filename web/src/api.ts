@@ -52,7 +52,8 @@ export type ProductInformation = CatalogueProduct & {
   category_name: string | null
   aliases: { alias: string; language: string | null; source: string }[]
   locations: { id: RecordId; name: string; quantity: number }[]
-  batches: { id: RecordId; supplier: string | null; supplier_lot_number: string | null; received_at: string; expiry_date: string | null; received_quantity: number; remaining_quantity: number; unit: string; unit_cost_snapshot: number | null; status: string; location: string }[]
+  batches: { id: RecordId; supplier: string | null; lot_number?: string | null; received_at: string; expiry_date: string | null; received_quantity: number; remaining_quantity: number; unit: string; unit_cost_snapshot: number | null; status: string; location: string }[]
+  lot_guidance: { stock_rotation: boolean; expiry: boolean; available_lot_count: number; recommendation_reason: 'expiry' | 'arrival_date' | null; recommended_lot: { id: RecordId; expiry_date: string | null; received_at: string; remaining_quantity: number; unit: string } | null }
   suppliers: { id: RecordId; name: string; supplier_product_name: string | null; quoted_price: number | null; currency_code: string; moq: number | null; lead_time_days: number | null; last_verified_at: string | null }[]
   purchase_history: { bill_id: RecordId; bill_number: string | null; bill_date: string; status: string; supplier_id: RecordId; supplier: string; quantity: number; unit: string; unit_cost: number; received_quantity: number }[]
   price_history: { old_price: number | null; new_price: number; effective_at: string; source: string | null }[]
@@ -137,7 +138,7 @@ export const cancelBill = (id: RecordId) => request<Bill>(`bills/${id}/cancel`, 
 export const getBriefing = () => request<Briefing>('briefing')
 export const getOrderDraft = (supplierId: RecordId) => request<OrderDraft>(`orders/${supplierId}/draft`)
 export const loadSampleData = () => request<{ status: 'loaded' | 'already_loaded' | 'failed'; loaded: boolean; counts?: { items: number; aliases: number; customers: number; suppliers: number; requests: number } }>('sample-data', { method: 'POST' })
-export const receiveStock = (itemId: RecordId, qty: number, location: 'showcase' | 'godown', idempotencyKey: string, lot?: { lot_number?: string | null; unit_cost?: number | null; expiry_date?: string | null }) =>
+export const receiveStock = (itemId: RecordId, qty: number, location: 'showcase' | 'godown', idempotencyKey: string, lot?: { lot_number?: string | null; unit_cost?: number | null; expiry_date?: string | null; purchase_bill_line_id?: RecordId | null; supplier_id?: RecordId | null }) =>
   request<ReceiveResult>('receive', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, location, idempotency_key: idempotencyKey, ...lot }) })
 export const getCatalogue = (query = '', status = 'active') => request<CatalogueProduct[]>(`catalogue/products?q=${encodeURIComponent(query)}&status=${status}`)
 export const getCategories = () => request<Category[]>('catalogue/categories')

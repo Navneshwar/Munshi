@@ -1631,7 +1631,8 @@ def receive_stock(product_id: uuid.UUID, quantity: Decimal = Query(gt=0), locati
 def _receive_stock(product_id: uuid.UUID, quantity: Decimal, location: str, db: Session,
                    commit: bool = True, idempotency_key: str | None = None, lot_number: str | None = None,
                    unit_cost: Decimal | None = None, expiry_date: date | None = None,
-                   supplier_id: uuid.UUID | None = None):
+                   supplier_id: uuid.UUID | None = None,
+                   purchase_bill_line_id: uuid.UUID | None = None):
     if location not in ("showcase", "godown"):
         raise HTTPException(422, "location must be showcase or godown")
     loc = _locations(db)[location]
@@ -1645,6 +1646,7 @@ def _receive_stock(product_id: uuid.UUID, quantity: Decimal, location: str, db: 
     receipt = inventory_service.receive_stock(db, product_id=product_id, location_id=loc,
         quantity=quantity, unit=product["base_unit"], idempotency_key=idempotency_key or str(uuid.uuid4()),
         lot_number=lot_number, unit_cost=unit_cost, expiry_date=expiry_date, supplier_id=supplier_id,
+        purchase_bill_line_id=purchase_bill_line_id,
         transactional=False)
     callback_ids = []
     if not receipt.get("replayed") and previous == 0:
@@ -1686,13 +1688,15 @@ class ReceiveBody(BaseModel):
     unit_cost: Decimal | None = Field(default=None, ge=0)
     expiry_date: date | None = None
     supplier_id: uuid.UUID | None = None
+    purchase_bill_line_id: uuid.UUID | None = None
 
 
 @router.post("/receive")
 def legacy_receive(body: ReceiveBody, db: Session = Depends(get_db)):
     result = _receive_stock(body.product_id, body.quantity, body.location, db,
                             idempotency_key=body.idempotency_key, lot_number=body.lot_number,
-                            unit_cost=body.unit_cost, expiry_date=body.expiry_date, supplier_id=body.supplier_id)
+                            unit_cost=body.unit_cost, expiry_date=body.expiry_date, supplier_id=body.supplier_id,
+                            purchase_bill_line_id=body.purchase_bill_line_id)
     balances = result["balances"]
     return {"item_id": body.product_id, "balances": {**balances, "total": balances["showcase"]+balances["godown"]},
             "callbacks": result["callbacks"]}
@@ -1834,37 +1838,12 @@ def post_purchase_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
         return get_purchase_bill(bill_id, db)
     if bill["status"] != "draft":
         raise HTTPException(409, "only draft purchase bills can be posted")
-    godown = _locations(db)["godown"]
-    lines = _all(db, "SELECT * FROM purchase_bill_lines WHERE shop_id=:shop AND purchase_bill_id=:bill FOR UPDATE", shop=shop, bill=bill_id)
-    callback_ids = []
     db.execute(text("UPDATE purchase_bills SET status='posted' WHERE shop_id=:shop AND id=:id"),
                {"shop": shop, "id": bill_id})
-    for line in lines:
-        product = _one(db, "SELECT base_unit FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=line["product_id"])
-        previous_total = _one(db, "SELECT COALESCE(sum(quantity),0) AS quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:id",
-                              shop=shop, id=line["product_id"])["quantity"]
-        remaining = Decimal(line["quantity"]) - Decimal(line["received_quantity"])
-        if remaining > 0:
-            if line["unit"] != product["base_unit"]:
-                raise HTTPException(409, "purchase line unit must match the product base unit before receiving stock")
-            inventory_service.receive_stock(db, product_id=line["product_id"], location_id=godown,
-                quantity=remaining, unit=line["unit"], supplier_id=bill["supplier_id"],
-                purchase_bill_line_id=line["id"], unit_cost=line["unit_cost"],
-                idempotency_key=f"purchase.post:{bill_id}:{line['id']}", transactional=False)
-        if previous_total == 0 and remaining > 0:
-            waiting = _all(db, "SELECT id,status FROM customer_requests WHERE shop_id=:shop AND resolved_product_id=:product AND status='waiting' FOR UPDATE",
-                           shop=shop, product=line["product_id"])
-            for request in waiting:
-                db.execute(text("UPDATE customer_requests SET status='available',fulfilled_at=now() WHERE shop_id=:shop AND id=:id"),
-                           {"shop": shop, "id": request["id"]})
-                _audit(db, "customer_request.available", "customer_request", request["id"], "Requested item received from supplier",
-                       before={"status": request["status"]}, after={"status": "available"})
-                callback_ids.append(request["id"])
     result = _one(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop AND id=:id", shop=shop, id=bill_id)
-    _audit(db, "purchase_bill.posted", "purchase_bill", bill_id, "Posted purchase bill and received stock", after=result)
+    _audit(db, "purchase_bill.posted", "purchase_bill", bill_id, "Posted supplier purchase bill; stock awaits physical receipt", after=result)
     db.commit()
-    result["callbacks"] = [request_detail(request_id, db) for request_id in callback_ids]
-    return result
+    return get_purchase_bill(bill_id, db)
 
 
 @router.post("/sample-data")
@@ -2263,7 +2242,7 @@ REPORT_EXPORTS = {
           AND gd.location_id=(SELECT id FROM stock_locations WHERE shop_id=p.shop_id AND name='Godown')
         LEFT JOIN inventory_reorder_thresholds rt ON rt.shop_id=p.shop_id AND rt.product_id=p.id
         WHERE p.shop_id=:shop AND p.status='active' ORDER BY p.name"""),
-    "lots": ("""SELECT p.name AS product,p.brand AS brand,b.supplier_lot_number AS lot,l.name AS location,s.name AS supplier,
+    "lots": ("""SELECT p.name AS product,p.brand AS brand,b.id AS internal_lot_id,l.name AS location,s.name AS supplier,
         b.received_at,b.received_quantity,b.remaining_quantity,b.unit,b.unit_cost_snapshot AS unit_cost,b.expiry_date
         FROM stock_batches b JOIN products p ON p.shop_id=b.shop_id AND p.id=b.product_id
         JOIN stock_locations l ON l.shop_id=b.shop_id AND l.id=b.location_id

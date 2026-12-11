@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 from ...actions import Conflict, NotFound
 from ...models import Inventory, Item, StockMovement, Supplier
-from ..inventory import service as inventory_service
 from .models import PurchaseBill, PurchaseBillLine
 
 
@@ -224,22 +223,10 @@ def _post_postgres(db: Session, bill_id: UUID, *, transactional: bool = True) ->
             return _get_postgres(db, shop, bill_id)
         if bill["status"] != "draft":
             raise Conflict("only draft purchase bills can be posted")
-        lines = db.execute(text("SELECT * FROM purchase_bill_lines WHERE shop_id=:shop AND purchase_bill_id=:id FOR UPDATE"),
-                           {"shop": shop, "id": bill_id}).mappings().all()
-        location_id = db.execute(text("SELECT id FROM stock_locations WHERE shop_id=:shop AND lower(name)='godown' AND status='active'"),
-                                 {"shop": shop}).scalar_one_or_none()
-        if not location_id:
-            raise Conflict("active Godown location is not configured")
         db.execute(text("UPDATE purchase_bills SET status='posted' WHERE shop_id=:shop AND id=:id"),
                    {"shop": shop, "id": bill_id})
-        for line in lines:
-            remaining = Decimal(line["quantity"]) - Decimal(line["received_quantity"])
-            if remaining <= 0:
-                continue
-            product_unit = db.execute(text("SELECT base_unit FROM products WHERE shop_id=:shop AND id=:id"),
-                                      {"shop": shop, "id": line["product_id"]}).scalar_one()
-            inventory_service.receive_stock(db, product_id=line["product_id"], location_id=location_id,
-                quantity=remaining, unit=product_unit, idempotency_key=f"purchase.post:{bill_id}:{line['id']}",
-                supplier_id=bill["supplier_id"], purchase_bill_line_id=line["id"],
-                unit_cost=line["unit_cost"], transactional=False)
+        db.execute(text("""INSERT INTO audit_events(shop_id,event_type,entity_type,entity_id,description)
+            VALUES(:shop,'purchase_bill.posted','purchase_bill',:id,
+                   'Posted supplier purchase bill; stock awaits physical receipt')"""),
+            {"shop": shop, "id": bill_id})
     return _get_postgres(db, shop, bill_id)

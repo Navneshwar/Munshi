@@ -92,7 +92,8 @@ describe('Talk follow-up input', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
     fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Ravi-ku anuppu' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect((await screen.findByRole('link', { name: 'Open WhatsApp' })).getAttribute('href')).toBe('https://wa.me/919000000001?text=order')
+    expect((await screen.findByRole('link', { name: 'Send on WhatsApp' })).getAttribute('href')).toBe('https://wa.me/919000000001?text=order')
+    expect(screen.getByText('order')).toBeTruthy()
   })
 
   it('clears the typed box after sending', async () => {

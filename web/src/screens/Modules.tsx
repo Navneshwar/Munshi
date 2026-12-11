@@ -1,5 +1,5 @@
-import { Component, Fragment, useEffect, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react'
-import { allocatePayment, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, createItem, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
+import { Component, Fragment, useEffect, useRef, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react'
+import { allocatePayment, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
 import { cancelReminder, completeReminder, createReminder, getReminderHistory, getReminders, snoozeReminder, updateReminder, type Reminder, type ReminderHistory } from '../api'
 import { getAuditEvents, receiveStock, type AuditEvent } from '../api'
 import Pagination from '../components/Pagination'
@@ -36,7 +36,7 @@ function Catalogue() {
     event.preventDefault(); const formElement = event.currentTarget; const form = new FormData(formElement)
     const name = String(form.get('name') || '').trim(); const price = String(form.get('price') || '').trim()
     setBusy(true); setError('')
-    try { const created = await createCatalogueProduct({ name, base_unit: String(form.get('unit') || 'pcs'), brand: String(form.get('brand') || '') || null, product_code: String(form.get('code') || '') || null, size_value: form.get('size') ? Number(form.get('size')) : null, size_unit: String(form.get('sizeUnit') || '') || null, reorder_level: Number(form.get('reorder') || 0), current_selling_price: price ? Number(price) : null, tax_rate: form.get('gst') ? Number(form.get('gst')) : null, aliases: String(form.get('aliases') || '').split(',').map(x => x.trim()).filter(Boolean), category_id: String(form.get('category') || '') || null }); const openingQty = Number(form.get('openingQty') || 0); if (openingQty > 0) await receiveStock(created.id, openingQty, 'godown', crypto.randomUUID(), { lot_number: String(form.get('openingLot') || '').trim() || null, unit_cost: form.get('openingCost') ? Number(form.get('openingCost')) : null }); formElement.reset(); setAdding(false); await refresh() }
+    try { const created = await createCatalogueProduct({ name, base_unit: String(form.get('unit') || 'pcs'), brand: String(form.get('brand') || '') || null, product_code: String(form.get('code') || '') || null, size_value: form.get('size') ? Number(form.get('size')) : null, size_unit: String(form.get('sizeUnit') || '') || null, reorder_level: Number(form.get('reorder') || 0), current_selling_price: price ? Number(price) : null, tax_rate: form.get('gst') ? Number(form.get('gst')) : null, aliases: String(form.get('aliases') || '').split(',').map(x => x.trim()).filter(Boolean), category_id: String(form.get('category') || '') || null }); const openingQty = Number(form.get('openingQty') || 0); if (openingQty > 0) await receiveStock(created.id, openingQty, 'godown', crypto.randomUUID(), { unit_cost: form.get('openingCost') ? Number(form.get('openingCost')) : null, expiry_date: String(form.get('openingExpiry') || '') || null }); formElement.reset(); setAdding(false); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not add this product.') } finally { setBusy(false) }
   }
   async function editPrice(product: CatalogueProduct) {
@@ -63,7 +63,7 @@ function Catalogue() {
       <DataButtons exports={[{ module: 'products', label: 'products' }]} importModule="products" onImported={() => void refresh()} />
       <form className="stock-search" onSubmit={e => { e.preventDefault(); void refresh() }}><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search name or product code" aria-label="Search catalogue"/><button disabled={busy}>Search</button></form>
       {error && <p className="error-card" role="alert">{error}</p>}
-      {adding && <form className="receive-form" onSubmit={e => void addProduct(e)}><label>Product name<input name="name" required/></label><label>Category<select name="category"><option value="">No category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Brand<input name="brand"/></label><label>Product code<input name="code"/></label><label>Size value<input name="size" type="number" min="0.001" step="any"/></label><label>Size unit<input name="sizeUnit" placeholder="inch, mm, litre"/></label><label>Base unit<input name="unit" defaultValue="pcs" required/></label><label>Selling price (₹)<input name="price" type="number" min="0" step="0.01"/></label><label>Reorder level<input name="reorder" type="number" min="0" step="any" defaultValue="0"/></label><label>GST (%)<input name="gst" type="number" min="0" max="100" step="0.01" defaultValue=""/></label><label>Opening stock (optional)<input name="openingQty" type="number" min="0" step="1"/></label><label>Opening lot / batch no.<input name="openingLot" maxLength={100}/></label><label>Opening unit cost (₹)<input name="openingCost" type="number" min="0" step="0.01"/></label><label>Aliases<input name="aliases" placeholder="Comma separated"/></label><button className="primary-action" disabled={busy}>Add product to catalogue</button></form>}
+      {adding && <form className="receive-form" onSubmit={e => void addProduct(e)}><label>Product name<input name="name" required/></label><label>Category<select name="category"><option value="">No category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label>Brand<input name="brand"/></label><label>Product code<input name="code"/></label><label>Size value<input name="size" type="number" min="0.001" step="any"/></label><label>Size unit<input name="sizeUnit" placeholder="inch, mm, litre"/></label><label>Base unit<input name="unit" defaultValue="pcs" required/></label><label>Selling price (₹)<input name="price" type="number" min="0" step="0.01"/></label><label>Reorder level<input name="reorder" type="number" min="0" step="any" defaultValue="0"/></label><label>GST (%)<input name="gst" type="number" min="0" max="100" step="0.01" defaultValue=""/></label><label>Opening stock (optional)<input name="openingQty" type="number" min="0" step="any"/></label><label>Opening unit cost (₹)<input name="openingCost" type="number" min="0" step="0.01"/></label><label>Opening expiry date (optional)<input name="openingExpiry" type="date"/></label><label>Aliases<input name="aliases" placeholder="Comma separated"/></label><button className="primary-action" disabled={busy}>Add product to catalogue</button></form>}
       {!busy && products.length === 0 && <p className="empty-card">No catalogue products found.</p>}
       {products.length > 0 && <div className="catalogue-table-wrap"><table className="catalogue-table"><thead><tr><th>Product name</th><th>Category</th><th>Unit</th><th>Selling price</th><th>GST</th><th>Reorder level</th><th>Status</th><th>Actions</th></tr></thead><tbody>{pageProducts.map(product => <Fragment key={product.id}><tr><th scope="row">{product.name}{product.product_code ? <small>{product.product_code}</small> : null}</th><td>{categories.find(category => String(category.id) === String(product.category_id))?.name ?? '—'}</td><td>{product.base_unit}</td><td>{product.current_selling_price == null ? 'Unknown' : `₹${product.current_selling_price.toLocaleString('en-IN')}`}</td><td>{product.tax_rate == null ? '—' : `${product.tax_rate}%`}</td><td>{product.reorder_level}</td><td><span className="status-chip">{product.status}</span></td><td><div className="directory-actions"><button className="small-action" onClick={() => void editPrice(product)}>Price</button><button className="small-action" onClick={() => void showHistory(product.id)}>History</button><button className="small-action" onClick={async () => { const status = product.status === 'active' ? 'inactive' : 'active'; try { await updateCatalogueProduct(product.id, { status }); await refresh() } catch (e) { setError(e instanceof Error ? e.message : 'Could not update product status.') } }}>{product.status === 'active' ? 'Deactivate' : 'Activate'}</button></div></td></tr>{String(selected) === String(product.id) && <tr><td colSpan={8}><strong>Selling price history</strong>{history.map((row, i) => <p key={`${row.effective_at}-${i}`}>{row.old_price == null ? 'Initial' : `₹${row.old_price}`} → ₹{row.new_price} · {row.source} · {new Date(row.effective_at).toLocaleString('en-IN')}</p>)}{!history.length && <p>No price changes recorded.</p>}</td></tr>}</Fragment>)}</tbody></table></div>}
       <Pagination total={products.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
@@ -103,15 +103,11 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
   const [success, setSuccess] = useState('')
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(initialProductId != null)
-  const [confirmPost, setConfirmPost] = useState(false)
+  const [whatsappOpened, setWhatsappOpened] = useState(false)
   const [filter, setFilter] = useState<'all' | PurchaseBill['status']>('all')
   const [page, setPage] = useState(1)
-  const [selectedProductId, setSelectedProductId] = useState(initialProductId == null ? '' : String(initialProductId))
-  const [showNewProduct, setShowNewProduct] = useState(false)
-  const [newProductName, setNewProductName] = useState('')
-  const [newProductBrand, setNewProductBrand] = useState('')
-  const [newProductSize, setNewProductSize] = useState('')
-  const [newProductUnit, setNewProductUnit] = useState('pcs')
+  const selectedProductId = initialProductId == null ? '' : String(initialProductId)
+  const [purchaseLineCount, setPurchaseLineCount] = useState(1)
 
   async function refresh() {
     setBusy(true)
@@ -130,27 +126,20 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
 
   useEffect(() => { void refresh() }, [])
 
-  async function addProductToInventory() {
-    const name = newProductName.trim()
-    const brand = newProductBrand.trim()
-    if (!name || !brand) { setError('Enter both product name and Brand / Company.'); return }
-    setBusy(true); setError(''); setSuccess('')
-    try {
-      const created = await createItem({ name, brand, size: newProductSize.trim() || null, unit: newProductUnit.trim() || 'pcs', showcase: 0, godown: 0 })
-      setProducts(current => [...current.filter(row => String(row.id) !== String(created.id)), created])
-      setSelectedProductId(String(created.id))
-      setShowNewProduct(false)
-      setNewProductName(''); setNewProductBrand(''); setNewProductSize(''); setNewProductUnit('pcs')
-      setSuccess('Product added to inventory and selected for this purchase. It starts with zero stock until the purchase is posted.')
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not add this product.') }
-    finally { setBusy(false) }
-  }
-
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    const product = products.find(p => String(p.id) === String(form.get('product')))
-    if (!product) { setError('Choose a product.'); return }
+    const productIds = form.getAll('product').map(String)
+    const quantities = form.getAll('qty').map(Number)
+    const costs = form.getAll('cost').map(Number)
+    const discounts = form.getAll('discount').map(Number)
+    const taxes = form.getAll('tax').map(Number)
+    const taxModes = form.getAll('taxMode').map(String)
+    const lines = productIds.map((id, i) => {
+      const product = products.find(p => String(p.id) === id)
+      return product ? { product_id: product.id, quantity: quantities[i], unit: product.unit, unit_cost: costs[i], discount: discounts[i] || 0, ...(taxModes[i] === 'amount' ? { tax: taxes[i] || 0 } : { tax_percent: taxes[i] || 0 }) } : null
+    })
+    if (lines.some(line => !line) || lines.length === 0) { setError('Choose a product for every purchase line.'); return }
     setBusy(true)
     setError('')
     setSuccess('')
@@ -160,16 +149,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
         bill_number: String(form.get('number') || '') || undefined,
         bill_date: String(form.get('date')),
         due_date: String(form.get('due') || '') || null,
-        lines: [{
-          product_id: product.id,
-          quantity: Number(form.get('qty')),
-          unit: product.unit,
-          unit_cost: Number(form.get('cost')),
-          discount: Number(form.get('discount') || 0),
-          ...(form.get('taxMode') === 'amount'
-            ? { tax: Number(form.get('tax') || 0) }
-            : { tax_percent: Number(form.get('tax') || 0) }),
-        }],
+        lines: lines as NonNullable<typeof lines[number]>[],
       })
       const safeSaved = { ...saved, lines: Array.isArray(saved.lines) ? saved.lines : [] }
       setBill(safeSaved)
@@ -187,7 +167,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
     setError('')
     setSuccess('')
     setCreating(false)
-    setConfirmPost(false)
+    setWhatsappOpened(false)
     try {
       const selectedBill = await getPurchase(id)
       setBill({ ...selectedBill, lines: Array.isArray(selectedBill.lines) ? selectedBill.lines : [] })
@@ -198,7 +178,6 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
 
   async function post() {
     if (!bill || busy || bill.status !== 'draft') return
-    setConfirmPost(false)
     setBusy(true)
     setError('')
     setSuccess('')
@@ -215,7 +194,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
       }
       setBill(postedBill)
       setBills(current => current.map(row => String(row.id) === String(postedBill.id) ? postedBill : row))
-      setSuccess('Bill posted successfully. The listed quantities have been received into Godown.')
+      setSuccess('Order confirmed. Record each physical delivery below to update stock and create its lot.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not post purchase bill. Check the bill status before retrying.')
     } finally {
@@ -227,13 +206,23 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
   const pageSize = 10
   const currentPage = Math.min(page, Math.max(1, Math.ceil(filteredBills.length / pageSize)))
   const pageBills = filteredBills.slice((currentPage - 1) * pageSize, currentPage * pageSize)
-  const closeBill = () => { setBill(null); setCreating(false); setConfirmPost(false); setSuccess(''); setError('') }
+  const closeBill = () => { setBill(null); setCreating(false); setWhatsappOpened(false); setSuccess(''); setError('') }
+  const receivedInFull = (purchase: PurchaseBill) => purchase.lines.length > 0 && purchase.lines.every(line => Number(line.received_quantity) >= Number(line.quantity))
+  const selectedSupplier = bill ? suppliers.find(supplier => String(supplier.id) === String(bill.supplier_id)) : null
+  const supplierOrderMessage = bill ? [
+    `Hello ${selectedSupplier?.name || 'Supplier'},`,
+    `Please confirm this order from our shop.`,
+    ...bill.lines.map(line => `• ${line.product_name_snapshot || line.description_snapshot}: ${line.quantity} ${line.unit} @ ₹${line.unit_cost}`),
+    `Total: ₹${bill.grand_total}`,
+    bill.due_date ? `Expected delivery date: ${bill.due_date}` : '',
+  ].filter(Boolean).join('\n') : ''
+  const supplierWhatsApp = selectedSupplier?.whatsapp ? `https://wa.me/${selectedSupplier.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(supplierOrderMessage)}` : null
 
   return <section className="data-section">
     <DataButtons exports={[{ module: 'purchases', label: 'purchases' }, { module: 'lots', label: 'lots' }]} />
     <div className="card-top">
-      <div><h3>Purchase history</h3><p className="settings-description">Create purchase drafts, review supplier bills and receive posted stock into Godown.</p></div>
-      <button className="primary-action" disabled={busy} onClick={() => { setBill(null); setConfirmPost(false); setCreating(value => !value); setError(''); setSuccess('') }}>{creating ? 'Close form' : 'New Purchase'}</button>
+      <div><h3>Purchase history</h3><p className="settings-description">Save a supplier order draft, send its WhatsApp message, confirm it here, then record each physical delivery into Godown.</p></div>
+      <button className="primary-action" disabled={busy} onClick={() => { setBill(null); setWhatsappOpened(false); setCreating(value => !value); setError(''); setSuccess('') }}>{creating ? 'Close form' : 'New Purchase'}</button>
     </div>
     {error && <p className="error-card" role="alert">{error}</p>}
     {success && <p className="success-card" role="status">{success}</p>}
@@ -243,47 +232,31 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
       <label>Supplier bill number<input name="number"/></label>
       <label>Bill date<input required name="date" type="date" defaultValue={new Date().toISOString().slice(0,10)}/></label>
       <label>Due date<input name="due" type="date"/></label>
-      <label>Product<select required name="product" value={selectedProductId} onChange={e => setSelectedProductId(e.target.value)}><option value="">Choose product</option>{products.map(p => <option key={p.id} value={p.id}>{p.label} · {p.brand || 'Brand not set'}</option>)}</select></label>
-      <button type="button" className="small-action" onClick={() => setShowNewProduct(value => !value)}>{showNewProduct ? 'Cancel new product' : '＋ Add a new product'}</button>
-      {showNewProduct && <div className="data-card"><h4>Add product to inventory</h4><p className="settings-description">The new product will be created with zero stock, then selected for this purchase. Stock increases only after the purchase is posted.</p><label>Product name<input value={newProductName} onChange={e => setNewProductName(e.target.value)} required /></label><label>Brand / Company<input value={newProductBrand} onChange={e => setNewProductBrand(e.target.value)} required /></label><label>Size (optional)<input value={newProductSize} onChange={e => setNewProductSize(e.target.value)} /></label><label>Unit<input value={newProductUnit} onChange={e => setNewProductUnit(e.target.value)} required /></label><button type="button" className="primary-action" disabled={busy || !newProductName.trim() || !newProductBrand.trim()} onClick={() => void addProductToInventory()}>Create and select product</button></div>}
-      <label>Quantity<input required name="qty" type="number" min="0.001" step="any" defaultValue="1"/></label>
-      <label>Unit cost (₹)<input required name="cost" type="number" min="0" step="0.0001"/></label>
-      <label>Discount (₹)<input name="discount" type="number" min="0" step="0.01" defaultValue="0"/></label>
-      <label>Tax rate (%) / tax amount (₹)<span className="inline-fields"><input name="tax" type="number" min="0" step="0.01" defaultValue="0" aria-label="Tax value"/><select name="taxMode" aria-label="Tax unit" defaultValue="percent"><option value="percent">Rate (%)</option><option value="amount">Amount (₹)</option></select></span></label>
+      <h4>Products in this supplier order</h4>{Array.from({ length: purchaseLineCount }, (_, i) => <div className="data-card" key={i}><strong>Product {i + 1}</strong><label>Product<select required name="product" defaultValue={i === 0 ? selectedProductId : ''}><option value="">Choose product</option>{products.map(p => <option key={p.id} value={p.id}>{p.label} · {p.brand || 'Brand not set'}</option>)}</select></label><label>Quantity<input required name="qty" type="number" min="0.001" step="any" defaultValue="1"/></label><label>Unit cost (₹)<input required name="cost" type="number" min="0" step="0.0001"/></label><label>Discount (₹)<input name="discount" type="number" min="0" step="0.01" defaultValue="0"/></label><label>Tax value<span className="inline-fields"><input name="tax" type="number" min="0" step="0.01" defaultValue="0"/><select name="taxMode" aria-label={`Tax unit for product ${i + 1}`} defaultValue="percent"><option value="percent">Rate (%)</option><option value="amount">Amount (₹)</option></select></span></label><button type="button" className="small-action" disabled={purchaseLineCount === 1} onClick={() => setPurchaseLineCount(n => n - 1)}>Remove product</button></div>)}<button type="button" className="small-action" onClick={() => setPurchaseLineCount(n => n + 1)}>＋ Add another product</button>
       <button className="primary-action" disabled={busy || !suppliers.length}>Save purchase draft</button>
     </form>}
 
     {bill && <article className="data-card purchase-bill-detail">
       <div className="card-top">
         <strong>Purchase bill {bill.bill_number || `#${bill.id}`}</strong>
-        <div className="purchase-bill-heading-actions"><span className={`status-chip ${bill.status}`}>{bill.status}</span><button type="button" className="bill-close" aria-label="Close bill details" title="Close bill details" onClick={closeBill}>×</button></div>
+        <div className="purchase-bill-heading-actions"><span className={`status-chip ${receivedInFull(bill) ? 'received' : bill.status}`}>{receivedInFull(bill) ? 'received' : bill.status === 'posted' ? 'confirmed' : bill.status}</span><button type="button" className="bill-close" aria-label="Close bill details" title="Close bill details" onClick={closeBill}>×</button></div>
       </div>
       <p>Bill date {bill.bill_date}{bill.due_date ? ` · Due ${bill.due_date}` : ''}</p>
+      {bill.status === 'draft' && <section className="data-card"><strong>Supplier order message</strong><p className="settings-description">Review this exact message. Send it in WhatsApp, return here, then confirm that you sent it.</p><pre className="whatsapp-message-preview">{supplierOrderMessage}</pre>{supplierWhatsApp ? <div className="row-actions"><a className="primary-action" href={supplierWhatsApp} target="_blank" rel="noreferrer" onClick={() => setWhatsappOpened(true)}>Send on WhatsApp</a><button type="button" className="small-action" disabled={busy || !whatsappOpened} onClick={() => void post()}>I sent it</button></div> : <p className="error-card">Add a WhatsApp number for this supplier before sending the order.</p>}</section>}
       {(Array.isArray(bill.lines) ? bill.lines : []).map(line => <div className="data-row" key={line.id}>
         <strong>{line.product_name_snapshot || line.description_snapshot}{line.brand_snapshot ? ` · ${line.brand_snapshot}` : ''}</strong>
-        <span>{line.quantity} {line.unit} × ₹{line.unit_cost} · {line.tax_rate_snapshot == null ? `Tax ₹${line.tax}` : `GST ${line.tax_rate_snapshot}% (₹${line.tax})`} · ₹{line.line_total}</span>
+        <span>{line.quantity} {line.unit} · received {line.received_quantity} {line.unit} · pending {Math.max(0, Number(line.quantity) - Number(line.received_quantity))} {line.unit} · ₹{line.unit_cost} each</span>
+        {bill.status === 'posted' && Number(line.quantity) > Number(line.received_quantity) && <PurchaseLineReceipt bill={bill} line={line} disabled={busy} onReceived={async () => { const updated = await getPurchase(bill.id); setBill({ ...updated, lines: Array.isArray(updated.lines) ? updated.lines : [] }); setBills(rows => rows.map(row => String(row.id) === String(updated.id) ? updated : row)); setSuccess('Physical receipt recorded. Inventory and lot history are updated.') }} />}
       </div>)}
       <p>Subtotal ₹{bill.subtotal} · Discount ₹{bill.discount_total} · Tax ₹{bill.tax_total}</p>
       <strong>Grand total ₹{bill.grand_total}</strong>
       <div className="row-actions">
-        {bill.status === 'draft' && <button className="primary-action" disabled={busy} onClick={() => setConfirmPost(true)}>Post bill and receive stock</button>}
+        {bill.status === 'draft' && <span className="settings-description">Save this bill as a draft, then send the WhatsApp message and confirm it above.</span>}
         <button type="button" className="refresh" disabled={busy} onClick={closeBill}>Back to purchases</button>
       </div>
     </article>}
 
-    {confirmPost && bill?.status === 'draft' && <div className="purchase-confirm-backdrop">
-      <section className="purchase-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="purchase-confirm-title">
-        <div className="card-top"><h3 id="purchase-confirm-title">Confirm stock receipt</h3><button type="button" className="bill-close" aria-label="Close confirmation" onClick={() => setConfirmPost(false)}>×</button></div>
-        <p>You're about to post this supplier bill and receive the following quantities into Godown.</p>
-        <p><strong>Supplier:</strong> {suppliers.find(s => String(s.id) === String(bill.supplier_id))?.name ?? 'Supplier'}</p>
-        <p><strong>Bill:</strong> {bill.bill_number || `#${bill.id}`}</p>
-        <div className="purchase-confirm-lines">{(Array.isArray(bill.lines) ? bill.lines : []).map(line => <div className="data-row" key={line.id}><strong>{line.product_name_snapshot || line.description_snapshot}{line.brand_snapshot ? ` · ${line.brand_snapshot}` : ''}</strong><span>{line.quantity} {line.unit}</span></div>)}</div>
-        <p className="purchase-confirm-warning">This action posts the bill and increases Godown stock. Confirm only if the supplier quantities are correct.</p>
-        <div className="row-actions"><button type="button" className="primary-action" disabled={busy} onClick={() => void post()}>Confirm and receive stock</button><button type="button" className="refresh" disabled={busy} onClick={() => setConfirmPost(false)}>Cancel</button></div>
-      </section>
-    </div>}
-
-    <div className="purchase-tabs section-tabs" aria-label="Purchase status">{(['all', 'draft', 'posted', 'cancelled'] as const).map(status => <button key={status} aria-pressed={filter === status} onClick={() => { setFilter(status); setPage(1) }}>{status === 'all' ? 'All purchases' : status === 'posted' ? 'Posted' : status[0].toUpperCase() + status.slice(1)}{status === 'all' ? ` (${bills.length})` : ` (${bills.filter(row => row.status === status).length})`}</button>)}</div>
+    <div className="purchase-tabs section-tabs" aria-label="Purchase status">{(['all', 'draft', 'posted', 'cancelled'] as const).map(status => <button key={status} aria-pressed={filter === status} onClick={() => { setFilter(status); setPage(1) }}>{status === 'all' ? 'All purchases' : status === 'posted' ? 'Confirmed / received' : status[0].toUpperCase() + status.slice(1)}{status === 'all' ? ` (${bills.length})` : ` (${bills.filter(row => row.status === status).length})`}</button>)}</div>
     {busy && !bills.length && <p className="empty-note">Loading purchases…</p>}
     {!busy && !filteredBills.length && <p className="empty-note">No {filter === 'all' ? '' : `${filter} `}purchase bills recorded.</p>}
     {filteredBills.length > 0 && <div className="purchase-table-wrap"><table className="purchase-table"><thead><tr><th>Purchase No.</th><th>Supplier</th><th>Date</th><th>Amount</th><th>Status</th><th>Details</th></tr></thead><tbody>{pageBills.map(row => <tr key={row.id}>
@@ -291,11 +264,50 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
       <td>{suppliers.find(supplier => String(supplier.id) === String(row.supplier_id))?.name ?? 'Supplier'}</td>
       <td>{row.bill_date}</td>
       <td>₹{Number(row.grand_total ?? 0).toLocaleString('en-IN')}</td>
-      <td><span className={`status-chip ${row.status}`}>{row.status}</span></td>
+      <td><span className={`status-chip ${receivedInFull(row) ? 'received' : row.status}`}>{receivedInFull(row) ? 'received' : row.status === 'posted' ? 'confirmed' : row.status}</span></td>
       <td><button className="small-action" disabled={busy} onClick={() => void open(row.id)}>View bill</button></td>
     </tr>)}</tbody></table></div>}
     <Pagination total={filteredBills.length} page={currentPage} pageSize={pageSize} onPageChange={setPage}/>
   </section>
+}
+
+function PurchaseLineReceipt({ bill, line, disabled, onReceived }: { bill: PurchaseBill; line: PurchaseBill['lines'][number]; disabled: boolean; onReceived: () => Promise<void> }) {
+  const keyRef = useRef<{ signature: string; key: string } | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function receive(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const data = new FormData(form)
+    const quantity = Number(data.get('quantity'))
+    const remaining = Number(line.quantity) - Number(line.received_quantity)
+    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > remaining) { setError(`Enter a quantity above zero and no more than ${remaining} ${line.unit}.`); return }
+    const expiryDate = String(data.get('expiry') || '') || null
+    const lotNumber = String(data.get('lot') || '').trim() || null
+    const signature = JSON.stringify({ bill: bill.id, line: line.id, quantity, expiryDate, lotNumber })
+    if (keyRef.current?.signature !== signature) keyRef.current = { signature, key: crypto.randomUUID() }
+    setBusy(true); setError('')
+    try {
+      await receiveStock(line.product_id, quantity, 'godown', keyRef.current.key, {
+        unit_cost: Number(line.unit_cost), expiry_date: expiryDate,
+        lot_number: lotNumber,
+        purchase_bill_line_id: line.id, supplier_id: bill.supplier_id,
+      })
+      keyRef.current = null
+      form.reset()
+      await onReceived()
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not record this receipt.') }
+    finally { setBusy(false) }
+  }
+  const remaining = Math.max(0, Number(line.quantity) - Number(line.received_quantity))
+  return <form className="receive-form purchase-line-receipt" onSubmit={event => void receive(event)}>
+    <p className="settings-description">Record a physical delivery into Godown. Munshi creates an internal lot ID; each partial arrival can have its own expiry date.</p>
+    <label>Receipt quantity ({line.unit})<input name="quantity" type="number" min="0.001" step="any" max={remaining} defaultValue={remaining} required /></label>
+    <label>Your lot number (optional)<input name="lot" maxLength={100} placeholder="Enter your internal lot label" /></label>
+    <label>Expiry date (optional)<input name="expiry" type="date" /></label>
+    <button className="small-action" disabled={disabled || busy}>{busy ? 'Recording…' : 'Record receipt'}</button>
+    {error && <p className="error-card" role="alert">{error}</p>}
+  </form>
 }
 
 function PaymentsCredit() {

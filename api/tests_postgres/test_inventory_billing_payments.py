@@ -200,7 +200,7 @@ def test_payment_cannot_be_allocated_to_another_customers_bill(shop_db):
                                   "wrong-customer-allocation")
 
 
-def test_purchase_post_routes_receipt_through_inventory(shop_db):
+def test_purchase_post_waits_for_physical_receipts_and_tracks_lots(shop_db):
     db, product_id, _, _, godown = shop_db
     supplier_id = uuid4()
     db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES (:id,:shop,'Test supplier')"),
@@ -213,11 +213,28 @@ def test_purchase_post_routes_receipt_through_inventory(shop_db):
     db.commit()
     posted = purchasing.post(db, draft["id"])
     assert posted["status"] == "posted"
-    assert posted["lines"][0]["received_quantity"] == Decimal("3.000")
+    assert posted["lines"][0]["received_quantity"] == Decimal("0.000")
+    quantities = {row["name"]: row["quantity"] for row in inventory.product_stock(db, product_id)["locations"]}
+    assert quantities["Godown"] == Decimal("0.000")
+    assert quantities["Showcase"] == Decimal("0.000")
+
+    from app.modules.inventory import service as inventory_service
+
+    line = posted["lines"][0]
+    for index, (quantity, expiry) in enumerate(((Decimal("1"), datetime(2027, 4, 1).date()),
+                                                 (Decimal("2"), datetime(2027, 5, 1).date()))):
+        inventory_service.receive_stock(db, product_id=product_id, location_id=godown, quantity=quantity,
+            unit="pcs", supplier_id=supplier_id, purchase_bill_line_id=line["id"], unit_cost=Decimal("2.50"),
+            expiry_date=expiry, idempotency_key=f"purchase-receipt-{index}")
+    db.commit()
+    refreshed = purchasing.get_bill(db, draft["id"])
+    assert refreshed["lines"][0]["received_quantity"] == Decimal("3.000")
     quantities = {row["name"]: row["quantity"] for row in inventory.product_stock(db, product_id)["locations"]}
     assert quantities["Godown"] == Decimal("3.000")
-    assert quantities["Showcase"] == Decimal("0.000")
-    assert inventory.movement_history(db, product_id=product_id)[0]["movement_type"] == "receipt"
+    batches = db.execute(text("SELECT expiry_date,remaining_quantity FROM stock_batches WHERE shop_id=:shop AND purchase_bill_line_id=:line ORDER BY expiry_date"),
+                         {"shop": db.info["shop_id"], "line": line["id"]}).all()
+    assert len(batches) == 2
+    assert [row.expiry_date for row in batches] == [datetime(2027, 4, 1).date(), datetime(2027, 5, 1).date()]
 
 
 def test_supplier_payment_allocation_and_customer_credit_policy(shop_db):

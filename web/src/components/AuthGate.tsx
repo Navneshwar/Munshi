@@ -27,7 +27,7 @@ const TITLES: Record<View, string> = {
 function Shell({ children }: { children: ReactNode }) {
   return <main className="login-page">
     <section className="login-hero" aria-label="About Munshi">
-      <div className="login-brand"><span className="brand-mark" aria-hidden="true">ம</span><span className="login-name">Munshi</span></div>
+      <div className="login-brand"><img className="brand-logo" src="/logo.png" alt="" /><span className="login-name">Munshi</span></div>
       <div className="login-chat" aria-hidden="true">
         <p className="chat-said">Anchor bolt 10 mm illa.</p>
         <p className="chat-reply">Noted. I will remind you when it arrives, so the sale is not lost.</p>

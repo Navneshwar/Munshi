@@ -242,3 +242,50 @@ def test_multilingual_proposal_and_deterministic_approval(conversation_db, monke
     result = ask_munshi(AskBody(text=approval, session_id=proposal["session_id"]), db)
     assert result["ok"] is True
     assert db.execute(text("SELECT current_selling_price FROM products WHERE id=:id"), {"id": product}).scalar_one() == Decimal("350")
+
+
+@pytest.fixture
+def stock_shop():
+    db = SessionLocal()
+    shop, other = uuid4(), uuid4()
+    showcase, godown, clamp, elbow, elbow_one = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+    with db.begin():
+        db.execute(text("INSERT INTO shops(id,name) VALUES(:shop,'Stock shop'),(:other,'Other stock shop')"), {"shop": shop, "other": other})
+        db.execute(text("""INSERT INTO stock_locations(id,shop_id,name,location_type)
+            VALUES(:showcase,:shop,'Showcase','showcase'),(:godown,:shop,'Godown','storage')"""),
+            {"showcase": showcase, "godown": godown, "shop": shop})
+        db.execute(text("""INSERT INTO products(id,shop_id,name,brand,base_unit) VALUES
+            (:clamp,:shop,'GI clamp','Tata','pcs'),(:elbow,:shop,'3/4 inch elbow','Supreme','pcs'),
+            (:elbow_one,:shop,'1 inch elbow','Supreme','pcs')"""),
+            {"clamp": clamp, "elbow": elbow, "elbow_one": elbow_one, "shop": shop})
+        db.execute(text("""INSERT INTO inventory_balances(shop_id,product_id,location_id,quantity) VALUES
+            (:shop,:clamp,:showcase,4),(:shop,:clamp,:godown,10),(:shop,:elbow,:showcase,6)"""),
+            {"shop": shop, "clamp": clamp, "elbow": elbow, "showcase": showcase, "godown": godown})
+    db.info.update(shop_id=shop, role="owner")
+    yield db, other
+    db.close()
+
+
+def _no_provider(messages):
+    import httpx
+    request = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+    raise httpx.HTTPStatusError("429", request=request, response=httpx.Response(429, request=request))
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("GI clamp எவ்ளோ இருக்கு?", "GI clamp (Tata), pcs: Showcase 4, godown 10, total 14."),
+    ("முக்கால் இன்ச் எல்போ எவ்வளவு இருக்கு?", "3/4 inch elbow (Supreme), pcs: Showcase 6, godown 0, total 6."),
+])
+def test_stock_question_answers_from_catalogue_while_groq_is_rate_limited(stock_shop, monkeypatch, question, expected):
+    db, _ = stock_shop
+    monkeypatch.setattr(voice, "_model", _no_provider)
+    assert voice.answer(db, question, [])["reply_en"] == expected
+    assert db.execute(text("SELECT count(*) FROM stock_movements WHERE shop_id=:shop"), {"shop": db.info["shop_id"]}).scalar_one() == 0
+
+
+def test_stock_question_never_reads_another_shops_catalogue(stock_shop, monkeypatch):
+    db, other = stock_shop
+    db.info["shop_id"] = other
+    monkeypatch.setattr(voice, "_model", _no_provider)
+    result = voice.answer(db, "GI clamp evlo irukku", [])
+    assert result["unavailable"] is True and "GI clamp" not in result["reply_en"]

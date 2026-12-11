@@ -255,6 +255,34 @@ def _model(messages):
     return response.json()["choices"][0]["message"]
 
 
+# The rule parser reads "X evlo irukku" as ask_stock but also over-matches price/profit/sales questions.
+NOT_STOCK = re.compile(r"\b(vilai|price|rate|cost|profit|loss|sales?|sold|bill|paid|pay|balance|outstanding|kadan|credit|supplier|customer|margin)\b", re.I)
+
+
+def _stock_answer(db, normalised: str):
+    """Answer a one-product stock question from the catalogue with no LLM call; None hands over to the LLM."""
+    from . import postgres_api as api, replies
+    from .parser_rules import parse
+    parsed = parse(normalised)
+    if parsed["intent"] != "ask_stock" or not parsed.get("item") or NOT_STOCK.search(normalised):
+        return None
+    product, candidates = api._find_product(db, parsed["item"], parsed.get("size"), parsed.get("brand"))
+    if candidates:
+        db.rollback()
+        labels = [f"{c['name']} ({c.get('brand') or 'brand not recorded'})" for c in candidates]
+        return {"reply_ta": "Edhu?\n" + "\n".join(labels), "reply_en": "Which one?\n" + "\n".join(labels), "sources": ["stock"]}
+    if not product:
+        db.rollback()
+        return None  # not a catalogue item: maybe not a stock question at all, so the LLM decides
+    row = next((r for r in api.inventory_list("", db) if str(r["id"]) == str(product["id"])), None)
+    db.rollback()
+    if row is None:
+        return None
+    reply = replies.stock_answer(row["showcase"], row["godown"])
+    label = f"{row['name']} ({row.get('brand') or 'brand not recorded'}), {row['unit']}"
+    return {"reply_ta": f"{label}: {reply['reply_ta']}", "reply_en": f"{label}: {reply['reply_en']}", "sources": ["stock"]}
+
+
 def answer(db, message: str, history: list[dict]):
     from .normalise import normalise
     correction = normalise(message)
@@ -270,8 +298,12 @@ def answer(db, message: str, history: list[dict]):
     if re.search(r"\b(weather|temperature|rain|vaanilai|mazhai)\b|வானிலை|மழை", message, re.I):
         return {"reply_ta": "Naan unga kadai stock, sales, bill matrum balance pathi udhavi seiven. Vaanilai thagaval enkitte illa.",
                 "reply_en": "I can help with your shop's stock, sales, bills and balances. I don't have a weather service."}
-    # Common list requests must work even when the model is unavailable.
-    stock_list = re.search(r"\b(?:list|show|display)\b.*\bstocks?\b|\bstock\s+list\b|எல்லா.*stock|stock.*எல்லா", message, re.I)
+    # One-item stock questions and the stock list must work even when the model is unavailable.
+    stock = _stock_answer(db, correction)
+    if stock:
+        log.info("Ask Munshi path=rules intent=ask_stock llm_calls=0")
+        return stock
+    stock_list =re.search(r"\b(?:list|show|display)\b.*\bstocks?\b|\bstock\s+list\b|எல்லா.*stock|stock.*எல்லா", message, re.I)
     if stock_list and not re.search(r"\b(change|update|receive|move|sell|delete|add|cancel|set)\b", message, re.I):
         from . import postgres_api as api
         rows = api.inventory_list("", db)
@@ -286,9 +318,10 @@ def answer(db, message: str, history: list[dict]):
     context = [{"role": item["role"], "content": item["content"][:800]} for item in history[-6:]]
     messages = [{"role": "system", "content": SYSTEM}, *context, {"role": "user", "content": message}]
     sources = []
-    call_count = 0
+    call_count = model_calls = 0
     try:
         for _ in range(4):
+            model_calls += 1
             reply = _model(messages)
             calls = reply.get("tool_calls") or []
             if not calls:
@@ -336,10 +369,14 @@ def answer(db, message: str, history: list[dict]):
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": encoded})
     except (httpx.HTTPError, ValueError, KeyError, TypeError, SQLAlchemyError) as error:
         status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
-        log.warning("Ask Munshi failed (%s, HTTP %s)", type(error).__name__, status)
+        headers = error.response.headers if isinstance(error, httpx.HTTPStatusError) else {}
+        # Groq's rate-limit headers say which limit ran out (requests or tokens); never log keys or message text.
+        log.warning("Ask Munshi failed path=llm (%s, HTTP %s) llm_calls=%s retry_after=%s remaining_requests=%s remaining_tokens=%s",
+                    type(error).__name__, status, model_calls, headers.get("retry-after"),
+                    headers.get("x-ratelimit-remaining-requests"), headers.get("x-ratelimit-remaining-tokens"))
         db.rollback()
         if status in {413, 429}:
-            return {"reply_ta": "Voice service limit vandhirukku. Konjam neram kazhichu muyarchi pannunga.",
-                    "reply_en": "The voice AI service reached its request or usage limit. Please try a shorter request later. Stock-list questions still work without AI.", "unavailable": True}
+            return {"reply_ta": "AI service busy-a irukku. Oru nimisham kazhichu muyarchi pannunga. Stock kelvi (e.g. GI clamp evlo irukku) ippovum velai seiyum.",
+                    "reply_en": "The AI service is busy or has reached its free limit. Please try again in a minute. Stock questions for one item, and the stock list, still work without AI.", "unavailable": True}
         return {"reply_ta": "", "reply_en": "Ask Munshi is unavailable. Try again or use Operations for supported commands.", "unavailable": True}
     return {"reply_ta": "", "reply_en": "This question needs more steps. Please narrow it to one product or period."}

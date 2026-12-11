@@ -80,12 +80,13 @@ def record_payment(db: Session, *, counterparty_type: str, customer_id: UUID | N
             "replayed": False}
 
 
-def allocate_payment(db: Session, payment_id: UUID, allocations: list[dict], idempotency_key: str) -> dict:
+def allocate_payment(db: Session, payment_id: UUID, allocations: list[dict], idempotency_key: str,
+                     *, transactional: bool = True) -> dict:
     if not allocations:
         raise ValueError("at least one bill allocation is required")
     shop = _shop(db)
     payload = {"payment_id": payment_id, "allocations": allocations}
-    with db.begin():
+    with (db.begin() if transactional else nullcontext()):
         replay = _claim(db, shop, idempotency_key, "payments.allocate", payload)
         if replay:
             return {"payment_id": replay, "replayed": True}
@@ -209,6 +210,18 @@ def bill_payment_history(db: Session, bill_id: UUID) -> list[dict]:
     rows = db.execute(text("""SELECT p.id,p.amount,p.method,p.paid_at,p.reference,a.allocated_amount,a.allocated_at
         FROM payment_allocations a JOIN payments p ON p.shop_id=a.shop_id AND p.id=a.payment_id
         WHERE a.shop_id=:shop AND a.sales_bill_id=:bill ORDER BY a.allocated_at,a.id"""),
+        {"shop": shop, "bill": bill_id}).mappings().all()
+    return [dict(row) for row in rows]
+
+
+def purchase_bill_payment_history(db: Session, bill_id: UUID) -> list[dict]:
+    shop = _shop(db)
+    if not db.execute(text("SELECT id FROM purchase_bills WHERE shop_id=:shop AND id=:id"),
+                      {"shop": shop, "id": bill_id}).scalar_one_or_none():
+        raise NotFound("purchase bill not found")
+    rows = db.execute(text("""SELECT p.id,p.amount,p.method,p.paid_at,p.reference,a.allocated_amount,a.allocated_at
+        FROM payment_allocations a JOIN payments p ON p.shop_id=a.shop_id AND p.id=a.payment_id
+        WHERE a.shop_id=:shop AND a.purchase_bill_id=:bill ORDER BY a.allocated_at,a.id"""),
         {"shop": shop, "bill": bill_id}).mappings().all()
     return [dict(row) for row in rows]
 

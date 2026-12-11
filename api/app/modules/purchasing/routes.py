@@ -26,8 +26,9 @@ def purchase_detail(bill_id: UUID | int, db: Session = Depends(get_db)):
 
 
 @router.post("/{bill_id}/post", dependencies=[Depends(require_owner)])
-def post_purchase(bill_id: UUID | int, owner_approved: bool = Query(default=False), db: Session = Depends(get_db)):
+def post_purchase(bill_id: UUID | int, owner_approved: bool = Query(default=False),
+                  payment_method: str | None = Query(default=None, min_length=1, max_length=40), db: Session = Depends(get_db)):
     if not owner_approved:
         from ...actions import Conflict
         raise Conflict("owner approval is required before posting a purchase")
-    return service.post(db, bill_id)
+    return service.post(db, bill_id, payment_method=payment_method)

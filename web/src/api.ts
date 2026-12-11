@@ -43,7 +43,7 @@ export type ShopSettings = { shop_name: string; phone: string | null; address: s
 export type CatalogueProduct = { id: RecordId; name: string; brand: string | null; variant: string | null; product_code: string | null; category_id: RecordId | null; size_value: number | null; size_unit: string | null; base_unit: string; reorder_level: number; description: string | null; current_selling_price: number | null; tax_rate?: number | null; status: 'active' | 'inactive' | 'archived' }
 export type Category = { id: RecordId; name: string; parent_id: RecordId | null }
 export type PurchaseLine = { id: RecordId; product_id: RecordId; product_name_snapshot?: string; brand_snapshot?: string | null; description_snapshot: string; quantity: number; unit: string; unit_cost: number; discount: number; tax: number; tax_rate_snapshot?: number | null; line_total: number; received_quantity: number }
-export type PurchaseBill = { id: RecordId; supplier_id: RecordId; bill_number: string | null; bill_date: string; due_date: string | null; status: 'draft' | 'posted' | 'cancelled'; subtotal: number; discount_total: number; tax_total: number; grand_total: number; lines: PurchaseLine[] }
+export type PurchaseBill = { id: RecordId; supplier_id: RecordId; bill_number: string | null; bill_date: string; due_date: string | null; payment_terms_snapshot?: 'cash' | 'credit' | null; status: 'draft' | 'posted' | 'cancelled'; subtotal: number; discount_total: number; tax_total: number; grand_total: number; lines: PurchaseLine[] }
 export type ImportPreview = { id: RecordId; module: string; contract_version: string; status: 'ready' | 'invalid'; counts: { total: number; valid: number; invalid: number }; rows: { row_number: number; data: Record<string, unknown>; status: 'valid' | 'invalid'; errors: string[] }[] }
 export type ReminderStatus = 'pending' | 'snoozed' | 'completed' | 'cancelled'
 export type Reminder = { id: RecordId; linked_entity_type: string | null; linked_entity_id: RecordId | null; reason: string; due_at: string; status: ReminderStatus; snoozed_until: string | null; completed_at: string | null; created_at: string; is_due: boolean }
@@ -159,8 +159,8 @@ export const changeSellingPrice = (id: RecordId, price: number) => request<Catal
 export const getPurchases = () => request<PurchaseBill[]>('purchases')
 export const getPurchase = (id: RecordId) => request<PurchaseBill>(`purchases/${id}`)
 export const createPurchase = (data: { supplier_id: RecordId; bill_number?: string; bill_date: string; due_date?: string | null; payment_terms_snapshot?: string | null; lines: { product_id: RecordId; quantity: number; unit: string; unit_cost: number; discount?: number; tax?: number; tax_percent?: number }[] }) => request<PurchaseBill>('purchases', { method: 'POST', body: JSON.stringify(data) })
-export const postPurchase = (id: RecordId) => request<PurchaseBill>(`purchases/${id}/post?owner_approved=true`, { method: 'POST' })
-export type Payment = { id: RecordId; counterparty_type: 'customer' | 'supplier'; customer_id: RecordId | null; supplier_id: RecordId | null; direction: 'in' | 'out'; amount: number; method: string; paid_at: string; reference: string | null; status: 'posted' | 'reversed'; allocated_amount: number; unallocated_amount: number }
+export const postPurchase = (id: RecordId, paymentMethod?: string) => request<PurchaseBill>(`purchases/${id}/post?owner_approved=true${paymentMethod ? `&payment_method=${encodeURIComponent(paymentMethod)}` : ''}`, { method: 'POST' })
+export type Payment = { id: RecordId; counterparty_type: 'customer' | 'supplier'; customer_id: RecordId | null; supplier_id: RecordId | null; direction: 'in' | 'out'; amount: number; method: string; paid_at: string; reference: string | null; status: 'posted' | 'reversed'; allocated_amount: number; unallocated_amount: number; allocated_at?: string }
 export type CreditOutstanding = { customer_id: RecordId; customer_name: string; invoiced: number; paid: number; outstanding: number; policy: { id: RecordId; policy_type: 'none' | 'weekly' | 'monthly'; limit_amount: number; period_timezone: string; effective_from: string; effective_to: string | null; status: string } | null; bills: { bill_id: RecordId; bill_number: string; bill_date: string; total: number; paid: number; outstanding: number }[] }
 export type SupplierOutstanding = { supplier_id: RecordId; supplier_name: string; invoiced: number; paid: number; outstanding: number; bills: { bill_id: RecordId; bill_number: string; bill_date: string; total: number; paid: number; outstanding: number }[] }
 export const getPayments = (counterpartyType?: 'customer' | 'supplier', counterpartyId?: RecordId) => {
@@ -176,6 +176,7 @@ export const allocatePayment = (paymentId: RecordId, allocations: { bill_id: Rec
 export const getCustomerOutstanding = (id: RecordId) => request<CreditOutstanding>(`payments/customers/${id}/outstanding`)
 export const getSupplierOutstanding = (id: RecordId) => request<SupplierOutstanding>(`payments/suppliers/${id}/outstanding`)
 export const getBillPayments = (id: RecordId) => request<Payment[]>(`payments/bills/${id}`)
+export const getPurchaseBillPayments = (id: RecordId) => request<Payment[]>(`payments/purchase-bills/${id}`)
 export type CreditPolicy = NonNullable<CreditOutstanding['policy']>
 export const getCustomerCredit = (id: RecordId) => request<CreditOutstanding>(`credit/customers/${id}`)
 export const setCustomerCreditPolicy = (id: RecordId, data: { policy_type: CreditPolicy['policy_type']; limit_amount: number; period_timezone: string }, idempotencyKey: string) =>

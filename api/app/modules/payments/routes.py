@@ -84,3 +84,8 @@ def supplier_payables(supplier_id: UUID, db: Session = Depends(get_db)):
 @router.get("/bills/{bill_id}")
 def bill_history(bill_id: UUID, db: Session = Depends(get_db)):
     return service.bill_payment_history(db, bill_id)
+
+
+@router.get("/purchase-bills/{bill_id}")
+def purchase_bill_history(bill_id: UUID, db: Session = Depends(get_db)):
+    return service.purchase_bill_payment_history(db, bill_id)

@@ -1,5 +1,5 @@
 import { Component, Fragment, useEffect, useRef, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react'
-import { allocatePayment, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
+import { allocatePayment, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchaseBillPayments, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
 import { cancelReminder, completeReminder, createReminder, getReminderHistory, getReminders, snoozeReminder, updateReminder, type Reminder, type ReminderHistory } from '../api'
 import { getAuditEvents, receiveStock, type AuditEvent } from '../api'
 import Pagination from '../components/Pagination'
@@ -104,6 +104,8 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(initialProductId != null)
   const [whatsappOpened, setWhatsappOpened] = useState(false)
+  const [purchasePayments, setPurchasePayments] = useState<Payment[]>([])
+  const [purchasePaymentMethod, setPurchasePaymentMethod] = useState('Cash')
   const [filter, setFilter] = useState<'all' | PurchaseBill['status']>('all')
   const [page, setPage] = useState(1)
   const selectedProductId = initialProductId == null ? '' : String(initialProductId)
@@ -149,6 +151,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
         bill_number: String(form.get('number') || '') || undefined,
         bill_date: String(form.get('date')),
         due_date: String(form.get('due') || '') || null,
+        payment_terms_snapshot: String(form.get('terms')) as 'cash' | 'credit',
         lines: lines as NonNullable<typeof lines[number]>[],
       })
       const safeSaved = { ...saved, lines: Array.isArray(saved.lines) ? saved.lines : [] }
@@ -171,6 +174,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
     try {
       const selectedBill = await getPurchase(id)
       setBill({ ...selectedBill, lines: Array.isArray(selectedBill.lines) ? selectedBill.lines : [] })
+      setPurchasePayments(await getPurchaseBillPayments(selectedBill.id))
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load purchase bill.')
     }
@@ -182,7 +186,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
     setError('')
     setSuccess('')
     try {
-      const posted = await postPurchase(bill.id)
+      const posted = await postPurchase(bill.id, bill.payment_terms_snapshot === 'cash' ? purchasePaymentMethod : undefined)
       // Keep the already-loaded lines if the post response omits them. Do not
       // replace the open bill with an incomplete response or trigger a second
       // full-screen refresh after the stock receipt succeeds.
@@ -193,6 +197,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
         lines: Array.isArray(posted.lines) && posted.lines.length ? posted.lines : bill.lines,
       }
       setBill(postedBill)
+      setPurchasePayments(await getPurchaseBillPayments(postedBill.id))
       setBills(current => current.map(row => String(row.id) === String(postedBill.id) ? postedBill : row))
       setSuccess('Order confirmed. Record each physical delivery below to update stock and create its lot.')
     } catch (e) {
@@ -232,6 +237,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
       <label>Supplier bill number<input name="number"/></label>
       <label>Bill date<input required name="date" type="date" defaultValue={new Date().toISOString().slice(0,10)}/></label>
       <label>Due date<input name="due" type="date"/></label>
+      <label>Payment terms<select name="terms" defaultValue="credit"><option value="credit">Credit (pay later)</option><option value="cash">Cash (pay in full when confirming)</option></select></label>
       <h4>Products in this supplier order</h4>{Array.from({ length: purchaseLineCount }, (_, i) => <div className="data-card" key={i}><strong>Product {i + 1}</strong><label>Product<select required name="product" defaultValue={i === 0 ? selectedProductId : ''}><option value="">Choose product</option>{products.map(p => <option key={p.id} value={p.id}>{p.label} · {p.brand || 'Brand not set'}</option>)}</select></label><label>Quantity<input required name="qty" type="number" min="0.001" step="any" defaultValue="1"/></label><label>Unit cost (₹)<input required name="cost" type="number" min="0" step="0.0001"/></label><label>Discount (₹)<input name="discount" type="number" min="0" step="0.01" defaultValue="0"/></label><label>Tax value<span className="inline-fields"><input name="tax" type="number" min="0" step="0.01" defaultValue="0"/><select name="taxMode" aria-label={`Tax unit for product ${i + 1}`} defaultValue="percent"><option value="percent">Rate (%)</option><option value="amount">Amount (₹)</option></select></span></label><button type="button" className="small-action" disabled={purchaseLineCount === 1} onClick={() => setPurchaseLineCount(n => n - 1)}>Remove product</button></div>)}<button type="button" className="small-action" onClick={() => setPurchaseLineCount(n => n + 1)}>＋ Add another product</button>
       <button className="primary-action" disabled={busy || !suppliers.length}>Save purchase draft</button>
     </form>}
@@ -241,8 +247,8 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
         <strong>Purchase bill {bill.bill_number || `#${bill.id}`}</strong>
         <div className="purchase-bill-heading-actions"><span className={`status-chip ${receivedInFull(bill) ? 'received' : bill.status}`}>{receivedInFull(bill) ? 'received' : bill.status === 'posted' ? 'confirmed' : bill.status}</span><button type="button" className="bill-close" aria-label="Close bill details" title="Close bill details" onClick={closeBill}>×</button></div>
       </div>
-      <p>Bill date {bill.bill_date}{bill.due_date ? ` · Due ${bill.due_date}` : ''}</p>
-      {bill.status === 'draft' && <section className="data-card"><strong>Supplier order message</strong><p className="settings-description">Review this exact message. Send it in WhatsApp, return here, then confirm that you sent it.</p><pre className="whatsapp-message-preview">{supplierOrderMessage}</pre>{supplierWhatsApp ? <div className="row-actions"><a className="primary-action" href={supplierWhatsApp} target="_blank" rel="noreferrer" onClick={() => setWhatsappOpened(true)}>Send on WhatsApp</a><button type="button" className="small-action" disabled={busy || !whatsappOpened} onClick={() => void post()}>I sent it</button></div> : <p className="error-card">Add a WhatsApp number for this supplier before sending the order.</p>}</section>}
+      <p>Bill date {bill.bill_date}{bill.due_date ? ` · Due ${bill.due_date}` : ''} · {bill.payment_terms_snapshot === 'cash' ? 'Cash' : 'Credit'}</p>
+      {bill.status === 'draft' && <section className="data-card"><strong>Supplier order message</strong><p className="settings-description">Review this exact message. Send it in WhatsApp, return here, then confirm that you sent it.</p><pre className="whatsapp-message-preview">{supplierOrderMessage}</pre>{bill.payment_terms_snapshot === 'cash' && <label>Payment method<select value={purchasePaymentMethod} onChange={event => setPurchasePaymentMethod(event.target.value)}><option>Cash</option><option>UPI</option><option>Bank transfer</option><option>Card</option><option>Cheque</option></select></label>}{supplierWhatsApp ? <div className="row-actions"><a className="primary-action" href={supplierWhatsApp} target="_blank" rel="noreferrer" onClick={() => setWhatsappOpened(true)}>Send on WhatsApp</a><button type="button" className="small-action" disabled={busy || !whatsappOpened} onClick={() => void post()}>I sent it</button></div> : <p className="error-card">Add a WhatsApp number for this supplier before sending the order.</p>}</section>}
       {(Array.isArray(bill.lines) ? bill.lines : []).map(line => <div className="data-row" key={line.id}>
         <strong>{line.product_name_snapshot || line.description_snapshot}{line.brand_snapshot ? ` · ${line.brand_snapshot}` : ''}</strong>
         <span>{line.quantity} {line.unit} · received {line.received_quantity} {line.unit} · pending {Math.max(0, Number(line.quantity) - Number(line.received_quantity))} {line.unit} · ₹{line.unit_cost} each</span>
@@ -250,6 +256,7 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
       </div>)}
       <p>Subtotal ₹{bill.subtotal} · Discount ₹{bill.discount_total} · Tax ₹{bill.tax_total}</p>
       <strong>Grand total ₹{bill.grand_total}</strong>
+      {bill.status === 'posted' && <section className="data-card"><strong>Supplier payments</strong><p>Paid ₹{purchasePayments.reduce((sum, payment) => sum + Number(payment.allocated_amount), 0).toLocaleString('en-IN')} · Outstanding ₹{Math.max(0, Number(bill.grand_total) - purchasePayments.reduce((sum, payment) => sum + Number(payment.allocated_amount), 0)).toLocaleString('en-IN')}</p>{purchasePayments.length ? purchasePayments.map(payment => <div className="data-row" key={`${payment.id}-${payment.allocated_at}`}><span>{payment.paid_at.slice(0, 10)} · {payment.method}{payment.reference ? ` · ${payment.reference}` : ''}</span><strong>₹{payment.allocated_amount}</strong></div>) : <p className="settings-description">No payments allocated to this bill yet.</p>}</section>}
       <div className="row-actions">
         {bill.status === 'draft' && <span className="settings-description">Save this bill as a draft, then send the WhatsApp message and confirm it above.</span>}
         <button type="button" className="refresh" disabled={busy} onClick={closeBill}>Back to purchases</button>

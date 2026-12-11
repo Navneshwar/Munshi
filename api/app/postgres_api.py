@@ -2075,24 +2075,11 @@ def create_purchase_bill(body: PurchaseIn, db: Session = Depends(get_db)):
 
 
 @router.post("/purchases/{bill_id}/post", dependencies=[Depends(require_owner)])
-def post_purchase_bill(bill_id: uuid.UUID, owner_approved: bool = Query(default=False), db: Session = Depends(get_db)):
+def post_purchase_bill(bill_id: uuid.UUID, owner_approved: bool = Query(default=False),
+                       payment_method: str | None = Query(default=None, min_length=1, max_length=40), db: Session = Depends(get_db)):
     if not owner_approved:
         raise HTTPException(409, "owner approval is required before posting a purchase")
-    shop = _shop(db)
-    bill = _one(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=bill_id)
-    if not bill:
-        raise HTTPException(404, "purchase bill not found")
-    if bill["status"] == "posted":
-        db.commit()
-        return get_purchase_bill(bill_id, db)
-    if bill["status"] != "draft":
-        raise HTTPException(409, "only draft purchase bills can be posted")
-    db.execute(text("UPDATE purchase_bills SET status='posted' WHERE shop_id=:shop AND id=:id"),
-               {"shop": shop, "id": bill_id})
-    result = _one(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop AND id=:id", shop=shop, id=bill_id)
-    _audit(db, "purchase_bill.posted", "purchase_bill", bill_id, "Posted supplier purchase bill; stock awaits physical receipt", after=result)
-    db.commit()
-    return get_purchase_bill(bill_id, db)
+    return purchasing_service.post(db, bill_id, payment_method=payment_method)
 
 
 @router.post("/sample-data", dependencies=[Depends(require_owner)])

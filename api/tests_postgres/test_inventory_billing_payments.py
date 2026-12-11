@@ -270,6 +270,28 @@ def test_supplier_payment_allocation_and_customer_credit_policy(shop_db):
     assert payments.supplier_outstanding(db, supplier_id)["outstanding"] == Decimal("0.00")
 
 
+def test_cash_purchase_post_records_and_allocates_supplier_payment(shop_db):
+    db, product_id, _, _, _ = shop_db
+    supplier_id = uuid4()
+    db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES (:id,:shop,'Cash supplier')"),
+               {"id": supplier_id, "shop": db.info["shop_id"]})
+    db.commit()
+    bill = purchasing.create(db, {"supplier_id": supplier_id,
+        "bill_date": datetime.now(timezone.utc).date(), "payment_terms_snapshot": "cash",
+        "lines": [{"product_id": product_id, "quantity": Decimal("2"), "unit_cost": Decimal("4"), "unit": "pcs"}]})
+    db.commit()
+    posted = purchasing.post(db, bill["id"], payment_method="UPI")
+    assert posted["status"] == "posted"
+    history = payments.purchase_bill_payment_history(db, bill["id"])
+    assert len(history) == 1
+    assert history[0]["method"] == "UPI"
+    assert history[0]["allocated_amount"] == Decimal("8.00")
+    assert payments.supplier_outstanding(db, supplier_id)["outstanding"] == Decimal("0.00")
+    replay = purchasing.post(db, bill["id"], payment_method="UPI")
+    assert replay["status"] == "posted"
+    assert len(payments.purchase_bill_payment_history(db, bill["id"])) == 1
+
+
 def test_voice_turn_retry_replays_the_same_customer_request(shop_db):
     db, product_id, _, _, _ = shop_db
 

@@ -62,7 +62,7 @@ export default function ProductInfo() {
         {info.lot_guidance.recommended_lot && <aside className="lot-guidance" aria-label="Stock placement guidance">
           <div className="lot-guidance-icon" aria-hidden="true">↗</div><div className="lot-guidance-content"><span className="lot-guidance-kicker">SHOWCASE STOCK GUIDE</span>
             <strong>{info.lot_guidance.policy === 'fefo' ? 'FEFO · sell the earliest-expiring lot first' : info.lot_guidance.policy === 'fifo' ? 'FIFO · sell the oldest arrival first' : 'LIFO · sell the newest arrival first'}</strong>
-            <p>Place <b>LOT-{String(info.lot_guidance.recommended_lot.id).toUpperCase()}</b> at the front. {info.lot_guidance.recommended_lot.expiry_date ? <>It expires {new Date(`${info.lot_guidance.recommended_lot.expiry_date}T00:00:00`).toLocaleDateString('en-IN')}</> : <>It arrived {new Date(info.lot_guidance.recommended_lot.received_at).toLocaleDateString('en-IN')}</>} and has {info.lot_guidance.recommended_lot.remaining_quantity} {info.lot_guidance.recommended_lot.unit} remaining.
+            <p>Place <b>LOT-{String(info.lot_guidance.recommended_lot.id).toUpperCase()}</b> at the front. {info.lot_guidance.recommended_lot.expiry_date ? <>It expires {new Date(`${info.lot_guidance.recommended_lot.expiry_date}T00:00:00`).toLocaleDateString('en-IN')}</> : <>It arrived {new Date(info.lot_guidance.recommended_lot.received_at).toLocaleDateString('en-IN')}</>} and has {info.lot_guidance.recommended_lot.remaining_quantity} {info.lot_guidance.recommended_lot.unit} remaining.</p>
             <span className="lot-guidance-count">{info.lot_guidance.available_lot_count} stocked Showcase {info.lot_guidance.available_lot_count === 1 ? 'lot' : 'lots'}</span>
           </div>
         </aside>}

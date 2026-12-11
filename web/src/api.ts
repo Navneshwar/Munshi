@@ -142,13 +142,13 @@ export const deleteSupplier = (id: RecordId) => request<{ disabled: true; kind: 
 export const getBills = () => request<Bill[]>('bills')
 export const createBill = (data: { idempotency_key: string; customer_id?: RecordId | null; bill_type?: 'cash' | 'credit'; lines: { item_id: RecordId; qty: number }[] }) => request<Bill>('bills', { method: 'POST', body: JSON.stringify(data) })
 export const getBill = (id: RecordId) => request<Bill>(`bills/${id}`)
-export const completeBill = (id: RecordId) => request<Bill>(`bills/${id}/complete`, { method: 'POST' })
+export const completeBill = (id: RecordId) => request<Bill>(`bills/${id}/complete?owner_approved=true`, { method: 'POST' })
 export const cancelBill = (id: RecordId) => request<Bill>(`bills/${id}/cancel`, { method: 'POST' })
 export const getBriefing = () => request<Briefing>('briefing')
 export const getOrderDraft = (supplierId: RecordId) => request<OrderDraft>(`orders/${supplierId}/draft`)
 export const loadSampleData = () => request<{ status: 'loaded' | 'already_loaded' | 'failed'; loaded: boolean; counts?: { items: number; aliases: number; customers: number; suppliers: number; requests: number } }>('sample-data', { method: 'POST' })
 export const receiveStock = (itemId: RecordId, qty: number, location: 'showcase' | 'godown', idempotencyKey: string, lot?: { lot_number?: string | null; unit_cost?: number | null; expiry_date?: string | null; purchase_bill_line_id?: RecordId | null; supplier_id?: RecordId | null }) =>
-  request<ReceiveResult>('receive', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, location, idempotency_key: idempotencyKey, ...lot }) })
+  request<ReceiveResult>('receive', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, location, idempotency_key: idempotencyKey, owner_approved: true, ...lot }) })
 export const getCatalogue = (query = '', status = 'active') => request<CatalogueProduct[]>(`catalogue/products?q=${encodeURIComponent(query)}&status=${status}`)
 export const getCategories = () => request<Category[]>('catalogue/categories')
 export const createCategory = (name: string) => request<Category>('catalogue/categories', { method: 'POST', body: JSON.stringify({ name }) })
@@ -159,7 +159,7 @@ export const changeSellingPrice = (id: RecordId, price: number) => request<Catal
 export const getPurchases = () => request<PurchaseBill[]>('purchases')
 export const getPurchase = (id: RecordId) => request<PurchaseBill>(`purchases/${id}`)
 export const createPurchase = (data: { supplier_id: RecordId; bill_number?: string; bill_date: string; due_date?: string | null; payment_terms_snapshot?: string | null; lines: { product_id: RecordId; quantity: number; unit: string; unit_cost: number; discount?: number; tax?: number; tax_percent?: number }[] }) => request<PurchaseBill>('purchases', { method: 'POST', body: JSON.stringify(data) })
-export const postPurchase = (id: RecordId) => request<PurchaseBill>(`purchases/${id}/post`, { method: 'POST' })
+export const postPurchase = (id: RecordId) => request<PurchaseBill>(`purchases/${id}/post?owner_approved=true`, { method: 'POST' })
 export type Payment = { id: RecordId; counterparty_type: 'customer' | 'supplier'; customer_id: RecordId | null; supplier_id: RecordId | null; direction: 'in' | 'out'; amount: number; method: string; paid_at: string; reference: string | null; status: 'posted' | 'reversed'; allocated_amount: number; unallocated_amount: number }
 export type CreditOutstanding = { customer_id: RecordId; customer_name: string; invoiced: number; paid: number; outstanding: number; policy: { id: RecordId; policy_type: 'none' | 'weekly' | 'monthly'; limit_amount: number; period_timezone: string; effective_from: string; effective_to: string | null; status: string } | null; bills: { bill_id: RecordId; bill_number: string; bill_date: string; total: number; paid: number; outstanding: number }[] }
 export type SupplierOutstanding = { supplier_id: RecordId; supplier_name: string; invoiced: number; paid: number; outstanding: number; bills: { bill_id: RecordId; bill_number: string; bill_date: string; total: number; paid: number; outstanding: number }[] }

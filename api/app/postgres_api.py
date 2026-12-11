@@ -130,9 +130,9 @@ def _all(db: Session, sql: str, **params: Any) -> list[dict]:
 
 def _audit(db: Session, event: str, entity_type: str, entity_id: uuid.UUID,
            description: str, before: dict | None = None, after: dict | None = None) -> None:
-    db.execute(text("""INSERT INTO audit_events(shop_id,event_type,entity_type,entity_id,description,
-        before_state,after_state) VALUES(:shop,:event,:type,:id,:description,CAST(:before AS jsonb),CAST(:after AS jsonb))"""),
-        {"shop": _shop(db), "event": event, "type": entity_type, "id": entity_id,
+    db.execute(text("""INSERT INTO audit_events(shop_id,actor_id,event_type,entity_type,entity_id,description,
+        before_state,after_state) VALUES(:shop,:actor,:event,:type,:id,:description,CAST(:before AS jsonb),CAST(:after AS jsonb))"""),
+        {"shop": _shop(db), "actor": db.info.get("user_id"), "event": event, "type": entity_type, "id": entity_id,
          "description": description, "before": json.dumps(before, default=str) if before is not None else None,
          "after": json.dumps(after, default=str) if after is not None else None})
 
@@ -1012,6 +1012,8 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
             VALUES(:shop,:key,'approval',:hash,:ref,'processing')"""),
             {"shop": shop, "key": idempotency_key, "hash": row["payload_hash"], "ref": str(proposal_id)})
     payload = row["payload_json"]
+    if payload.get("type") in {"bill", "purchase", "move", "shortage", "payment", "credit_policy"}:
+        auth.require_owner_role(db)
     if payload.get("type") == "bill":
         bill_id = uuid.UUID(payload["bill_id"])
         billing_service.complete_bill(db, bill_id, f"voice-bill:{proposal_id}", transactional=False)
@@ -1080,9 +1082,10 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
             result = {"ok": True, "contact": contact, "reply_en": f"Added {contact['name']}."}
     else:
         raise HTTPException(422, "unsupported proposal type")
-    db.execute(text("UPDATE approval_proposals SET status='committed',approved_at=now(),committed_at=now() WHERE shop_id=:shop AND id=:id"), {"shop": shop, "id": proposal_id})
-    db.execute(text("INSERT INTO approval_decisions(shop_id,proposal_id,decision,decided_at,proposal_version_hash) VALUES(:shop,:id,'approved',now(),:hash)"),
-               {"shop": shop, "id": proposal_id, "hash": row["payload_hash"]})
+    db.execute(text("UPDATE approval_proposals SET status='committed',approved_by=:actor,approved_at=now(),committed_at=now() WHERE shop_id=:shop AND id=:id"),
+               {"shop": shop, "id": proposal_id, "actor": db.info.get("user_id")})
+    db.execute(text("INSERT INTO approval_decisions(shop_id,proposal_id,decision,actor_id,decided_at,proposal_version_hash) VALUES(:shop,:id,'approved',:actor,now(),:hash)"),
+               {"shop": shop, "id": proposal_id, "actor": db.info.get("user_id"), "hash": row["payload_hash"]})
     db.execute(text("UPDATE idempotency_records SET status='completed' WHERE shop_id=:shop AND idempotency_key=:key"),
                {"shop": shop, "key": idempotency_key})
     _audit(db, "approval.committed", "approval_proposal", proposal_id, "Confirmed proposal", after=result)
@@ -1858,9 +1861,12 @@ def transfer_stock(body: TransferBody, db: Session = Depends(get_db)):
             "qty": quantity, "unit": product["base_unit"], "from": source, "to": destination}}
 
 
-@router.post("/inventory/receive")
+@router.post("/inventory/receive", dependencies=[Depends(require_owner)])
 def receive_stock(product_id: uuid.UUID, quantity: Decimal = Query(gt=0), location: str = "godown",
-                  idempotency_key: str | None = None, db: Session = Depends(get_db)):
+                  idempotency_key: str | None = None, owner_approved: bool = Query(default=False),
+                  db: Session = Depends(get_db)):
+    if not owner_approved:
+        raise HTTPException(409, "owner approval is required before receiving stock")
     return _receive_stock(product_id, quantity, location, db, idempotency_key=idempotency_key)
 
 
@@ -1925,10 +1931,13 @@ class ReceiveBody(BaseModel):
     expiry_date: date | None = None
     supplier_id: uuid.UUID | None = None
     purchase_bill_line_id: uuid.UUID | None = None
+    owner_approved: bool
 
 
-@router.post("/receive")
+@router.post("/receive", dependencies=[Depends(require_owner)])
 def legacy_receive(body: ReceiveBody, db: Session = Depends(get_db)):
+    if not body.owner_approved:
+        raise HTTPException(409, "owner approval is required before receiving stock")
     result = _receive_stock(body.product_id, body.quantity, body.location, db,
                             idempotency_key=body.idempotency_key, lot_number=body.lot_number,
                             unit_cost=body.unit_cost, expiry_date=body.expiry_date, supplier_id=body.supplier_id,
@@ -1985,8 +1994,10 @@ def _sales_bill(db: Session, bill_id: uuid.UUID) -> dict:
     return bill
 
 
-@router.post("/bills/{bill_id}/complete")
-def complete_sales_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
+@router.post("/bills/{bill_id}/complete", dependencies=[Depends(require_owner)])
+def complete_sales_bill(bill_id: uuid.UUID, owner_approved: bool = Query(default=False), db: Session = Depends(get_db)):
+    if not owner_approved:
+        raise HTTPException(409, "owner approval is required before completing a bill")
     billing_service.complete_bill(db, bill_id, f"api-bill-complete:{bill_id}")
     return _sales_bill(db, bill_id)
 
@@ -2063,8 +2074,10 @@ def create_purchase_bill(body: PurchaseIn, db: Session = Depends(get_db)):
         raise
 
 
-@router.post("/purchases/{bill_id}/post")
-def post_purchase_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
+@router.post("/purchases/{bill_id}/post", dependencies=[Depends(require_owner)])
+def post_purchase_bill(bill_id: uuid.UUID, owner_approved: bool = Query(default=False), db: Session = Depends(get_db)):
+    if not owner_approved:
+        raise HTTPException(409, "owner approval is required before posting a purchase")
     shop = _shop(db)
     bill = _one(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=bill_id)
     if not bill:

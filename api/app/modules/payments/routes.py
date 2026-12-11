@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ...actions import Conflict
+from ...auth_api import require_owner
 from ...db import get_db
 from . import service
 
@@ -44,7 +45,7 @@ def payments(counterparty_type: Literal["customer", "supplier"] | None = None,
                                  counterparty_id=counterparty_id, limit=limit)
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_owner)])
 def record_payment(body: PaymentIn,
                    idempotency_key: str = Header(min_length=1, max_length=100),
                    db: Session = Depends(get_db)):
@@ -54,7 +55,7 @@ def record_payment(body: PaymentIn,
     return service.record_payment(db, **values, idempotency_key=idempotency_key)
 
 
-@router.post("/{payment_id}/allocations")
+@router.post("/{payment_id}/allocations", dependencies=[Depends(require_owner)])
 def allocate_payment(payment_id: UUID, body: AllocationsIn,
                      idempotency_key: str = Header(min_length=1, max_length=100),
                      db: Session = Depends(get_db)):

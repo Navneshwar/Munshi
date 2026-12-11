@@ -109,6 +109,35 @@ def test_staff_can_work_but_not_do_owner_things():
                         ("DELETE", f"/api/customers/{uuid.uuid4()}"), ("PATCH", f"/api/items/{uuid.uuid4()}"),
                         ("POST", f"/api/catalogue/products/{uuid.uuid4()}/price"), ("PUT", f"/api/credit/customers/{uuid.uuid4()}/policy")]:
         assert client.request(method, url, headers=staff, json={}).status_code == 403, f"{method} {url}"
+    sensitive = [
+        ("POST", f"/api/purchases/{uuid.uuid4()}/post?owner_approved=true", {}),
+        ("POST", f"/api/bills/{uuid.uuid4()}/complete?owner_approved=true", {}),
+        ("POST", "/api/receive", {"item_id": str(uuid.uuid4()), "qty": 1, "location": "godown",
+                                    "idempotency_key": "staff-receipt", "owner_approved": True}),
+        ("POST", f"/api/inventory/receive?product_id={uuid.uuid4()}&quantity=1&owner_approved=true", {}),
+        ("POST", "/api/payments", {"counterparty_type": "customer", "customer_id": str(uuid.uuid4()),
+                                     "direction": "in", "amount": 1, "method": "cash",
+                                     "paid_at": "2026-12-11T12:00:00+05:30", "owner_approved": True}),
+        ("POST", f"/api/payments/{uuid.uuid4()}/allocations", {"allocations": [{"bill_id": str(uuid.uuid4()), "amount": 1}],
+                                                                "owner_approved": True}),
+    ]
+    for method, url, body in sensitive:
+        response = client.request(method, url, headers={**staff, "Idempotency-Key": "staff-sensitive"}, json=body)
+        assert response.status_code == 403, f"{method} {url}: {response.status_code} {response.text}"
+
+
+def test_sensitive_actions_require_explicit_owner_approval():
+    owner = hdr("approval-owner@x.com")
+    client.get("/api/auth/me", headers=owner)
+    assert client.post(f"/api/purchases/{uuid.uuid4()}/post?owner_approved=false", headers=owner).status_code == 409
+    assert client.post(f"/api/bills/{uuid.uuid4()}/complete?owner_approved=false", headers=owner).status_code == 409
+    assert client.post("/api/receive", headers=owner, json={
+        "item_id": str(uuid.uuid4()), "qty": 1, "location": "godown", "owner_approved": False,
+    }).status_code == 409
+    assert client.post("/api/payments", headers={**owner, "Idempotency-Key": "unapproved-payment"}, json={
+        "counterparty_type": "customer", "customer_id": str(uuid.uuid4()), "direction": "in",
+        "amount": 1, "method": "cash", "paid_at": "2026-12-11T12:00:00+05:30", "owner_approved": False,
+    }).status_code == 409
 
 
 def test_removed_staff_loses_the_owners_data_and_owner_cannot_be_removed():

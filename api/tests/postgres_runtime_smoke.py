@@ -49,7 +49,7 @@ def main() -> None:
     assert product["size"] == "0.75 inch" and product["supplier_id"] == supplier["id"]
     stock = next(row for row in expect(client.get("/api/inventory")) if row["id"] == product["id"])
     assert stock["size"] == "0.75 inch" and stock["price_inr"] == 10 and stock["supplier"] == "Smoke Supplier"
-    expect(client.post("/api/receive", json={"item_id": product["id"], "qty": 4, "location": "showcase"}))
+    expect(client.post("/api/receive", json={"item_id": product["id"], "qty": 4, "location": "showcase", "owner_approved": True}))
 
     # Request snapshots are value-aware; receipt wakes a waiting callback without inventing quantity.
     requested = expect(client.post("/api/requests", json={
@@ -61,11 +61,11 @@ def main() -> None:
         "customer_id": customer["id"], "item_id": empty["id"], "count": 3,
     }), 201)
     assert waiting["value_inr"] == 15
-    receipt = expect(client.post("/api/receive", json={"item_id": empty["id"], "qty": 1, "location": "godown",
+    receipt = expect(client.post("/api/receive", json={"item_id": empty["id"], "qty": 1, "location": "godown", "owner_approved": True,
         "idempotency_key": "smoke-empty-item-receipt"}))
     assert receipt["callbacks"][0]["id"] == waiting["id"]
     assert receipt["callbacks"][0]["status"] == "arrived"
-    repeated_receipt = expect(client.post("/api/receive", json={"item_id": empty["id"], "qty": 1, "location": "godown",
+    repeated_receipt = expect(client.post("/api/receive", json={"item_id": empty["id"], "qty": 1, "location": "godown", "owner_approved": True,
         "idempotency_key": "smoke-empty-item-receipt"}))
     assert repeated_receipt["balances"]["godown"] == 1 and not repeated_receipt["callbacks"]
 
@@ -75,8 +75,8 @@ def main() -> None:
     before = expect(client.get("/api/inventory"))
     row_before = next(item for item in before if item["id"] == product["id"])
     assert row_before["showcase"] == 4 and row_before["godown"] == 3
-    expect(client.post(f"/api/bills/{draft['id']}/complete"))
-    expect(client.post(f"/api/bills/{draft['id']}/complete"))
+    expect(client.post(f"/api/bills/{draft['id']}/complete?owner_approved=true"))
+    expect(client.post(f"/api/bills/{draft['id']}/complete?owner_approved=true"))
     after = next(item for item in expect(client.get("/api/inventory")) if item["id"] == product["id"])
     assert after["showcase"] == 2 and after["godown"] == 3
     assert expect(client.get(f"/api/credit/customers/{customer['id']}"))["outstanding"] == 20
@@ -103,7 +103,7 @@ def main() -> None:
     assert cancelled_draft["status"] == "cancelled"
     too_large = expect(client.post("/api/bills", json={"idempotency_key": "smoke-insufficient",
         "lines": [{"item_id": product["id"], "qty": 99}]}), 200)
-    expect(client.post(f"/api/bills/{too_large['id']}/complete"), 409)
+    expect(client.post(f"/api/bills/{too_large['id']}/complete?owner_approved=true"), 409)
 
     # A transfer is only a proposal until confirmed, and retrying the key does not move twice.
     transfer = expect(client.post("/api/inventory/transfers", json={"item_id": product["id"], "qty": 1,
@@ -134,10 +134,10 @@ def main() -> None:
     purchase_product = expect(client.post("/api/items", json={"name": "Smoke Purchase Product", "brand": "SmokeBrand"}), 201)
     purchase = expect(client.post("/api/purchases", json={"supplier_id": supplier["id"], "bill_date": date.today().isoformat(),
         "lines": [{"product_id": purchase_product["id"], "quantity": 5, "unit": "pcs", "unit_cost": 2.5}]}), 201)
-    posted_purchase = expect(client.post(f"/api/purchases/{purchase['id']}/post"))
-    expect(client.post(f"/api/purchases/{purchase['id']}/post"))
+    posted_purchase = expect(client.post(f"/api/purchases/{purchase['id']}/post?owner_approved=true"))
+    expect(client.post(f"/api/purchases/{purchase['id']}/post?owner_approved=true"))
     assert posted_purchase["lines"][0]["received_quantity"] == 0
-    expect(client.post("/api/receive", json={"product_id": purchase_product["id"], "qty": 5,
+    expect(client.post("/api/receive", json={"product_id": purchase_product["id"], "qty": 5, "owner_approved": True,
         "location": "godown", "purchase_bill_line_id": posted_purchase["lines"][0]["id"],
         "idempotency_key": "smoke-purchase-receipt"}))
     received = next(item for item in expect(client.get("/api/inventory")) if item["id"] == purchase_product["id"])

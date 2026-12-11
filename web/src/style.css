@@ -1022,7 +1022,7 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 .login-page { min-height: 100dvh; display: flex; flex-direction: column; background: #123525; }
 .login-hero { padding: 22px 20px 48px; color: #fff; display: flex; flex-direction: column; gap: 18px; }
 .login-brand { display: flex; align-items: center; gap: 12px; }
-.login-brand .brand-mark { background: #fff; color: #123525; }
+.login-brand .brand-logo { width: 68px; height: 68px; margin: -8px -4px -8px -8px; }
 .login-name { font-size: 22px; font-weight: 800; letter-spacing: -.6px; }
 .login-chat { display: flex; flex-direction: column; gap: 8px; max-width: 360px; }
 .login-chat p { margin: 0; padding: 11px 15px; font-size: 16px; line-height: 1.4; }
@@ -1059,3 +1059,5 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
   .login-sheet { flex: 1; margin: 0; justify-content: center; align-items: center; padding: 40px clamp(40px, 6vw, 88px); border-radius: 0; }
   .login-sheet > * { width: 100%; max-width: 360px; }
 }
+
+.brand-logo { width: 52px; height: 52px; flex: none; object-fit: contain; }

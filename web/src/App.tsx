@@ -275,7 +275,7 @@ export default function App() {
       } as React.CSSProperties}
     >
       <header className="app-header">
-        <div className="brand-mark" aria-hidden="true">ம</div>
+        <img className="brand-logo" src="/logo.png" alt="" />
 
         <div className="brand-copy">
           <h1>Munshi</h1>

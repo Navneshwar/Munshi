@@ -305,6 +305,28 @@ export default function App() {
   const talkGrow = Number(talkRatio.toFixed(4))
   const screenGrow = Number((1 - talkGrow).toFixed(4))
 
+  // One search box, rendered twice: in the sidebar (desktop) and as a header button (phones). CSS shows one per size.
+  const tabSearch = (className: string) => (
+    <div className={className}>
+      <input
+        type="search"
+        aria-label="Search tabs"
+        placeholder="Search tabs"
+        value={navQuery}
+        onChange={event => setNavQuery(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Escape') setNavQuery('')
+          if (event.key !== 'Enter') return
+          const first = navGroups.flatMap(group => group.destinations).find(name => matchesNav(name, navQuery))
+          if (!first) return
+          if (first === 'Talk') setTalkOpen(true)
+          else navigate(first)
+          setNavQuery('')
+        }}
+      />
+    </div>
+  )
+
   return (
     <main
       className={`app-shell ${talkOpen ? 'talk-open' : ''}`}
@@ -320,6 +342,8 @@ export default function App() {
           <h1>Munshi</h1>
           <p>Hardware Shop Management</p>
         </div>
+
+        {tabSearch('nav-search header-search')}
 
         <button
           className="header-settings"
@@ -345,24 +369,7 @@ export default function App() {
       </header>
 
       <nav className="side-nav" aria-label="Workspace navigation">
-        <div className="nav-search">
-          <input
-            type="search"
-            aria-label="Search tabs"
-            placeholder="Search tabs"
-            value={navQuery}
-            onChange={event => setNavQuery(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === 'Escape') setNavQuery('')
-              if (event.key !== 'Enter') return
-              const first = navGroups.flatMap(group => group.destinations).find(name => matchesNav(name, navQuery))
-              if (!first) return
-              if (first === 'Talk') setTalkOpen(true)
-              else navigate(first)
-              setNavQuery('')
-            }}
-          />
-        </div>
+        {tabSearch('nav-search side-search')}
         {navQuery.trim() && !navGroups.some(group => group.destinations.some(name => matchesNav(name, navQuery))) && (
           <p className="nav-search-empty" role="status">No tab matches “{navQuery.trim()}”.</p>
         )}

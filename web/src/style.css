@@ -1106,3 +1106,20 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
   .nav-search input { width:150px; min-height:40px; }
   .nav-search-empty { flex:none; align-self:center; margin:0 8px; white-space:nowrap; }
 }
+
+/* Tab search placement: the sidebar box on desktop; on phones a round button in the header, left of the
+   Settings gear, outside the scrolling tab strip so it never covers a tab. It widens into the box while in use. */
+.header-search { display:none; }
+@media (max-width:899px) {
+  .side-search { display:none !important; }
+  .header-search { display:flex; flex:none; margin-left:auto; padding:0; }
+  .app-header .header-search + .header-settings { margin-left:8px; }
+  .header-search input { width:44px; min-height:44px; padding:0; border-radius:999px; background-position:center; color:transparent; cursor:pointer; transition:width .2s ease, padding .2s ease; }
+  .header-search input::placeholder { color:transparent; }
+  .header-search input::-webkit-search-cancel-button { display:none; }
+  .app-header .brand-copy { flex:none; }
+  .header-search input:focus, .header-search input:not(:placeholder-shown) { width:min(170px, calc(100vw - 232px)); padding:0 12px 0 36px; border-radius:10px; background-position:11px 50%; color:var(--color-ink); cursor:text; }
+  .header-search input:focus::placeholder { color:var(--color-muted); }
+  .header-search input:focus-visible { outline:2px solid var(--color-brand); outline-offset:-2px; }
+}
+@media (max-width:899px) and (prefers-reduced-motion: reduce) { .header-search input { transition:none; } }

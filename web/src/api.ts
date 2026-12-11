@@ -98,6 +98,8 @@ export const updateSettings = (data: Pick<ShopSettings, 'shop_name'>) => request
 export const interpret = (text: string, itemId?: RecordId, alternatives?: string[], idempotencyKey?: string) =>
   request<Reply>('interpret', { method: 'POST', headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
     body: JSON.stringify({ text, item_id: itemId, ...(alternatives?.length ? { alternatives } : {}) }) })
+export const askMunshi = (text: string, sessionId?: string) =>
+  request<Reply & { session_id: string }>('ask', { method: 'POST', body: JSON.stringify({ text, session_id: sessionId }) })
 export async function transcribeAudio(audio: Blob): Promise<{ text: string }> {
   let response: Response
   try {

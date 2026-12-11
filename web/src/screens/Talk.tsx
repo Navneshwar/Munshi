@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { cancel, confirm, getBills, getCustomerCredit, getCustomers, getHealth, getItems, getPayments, getPurchases, getSuppliers, interpret, transcribeAudio, undoRequest, type RecordId, type Reply } from '../api'
+import { cancel, confirm, getBills, getCustomerCredit, getCustomers, getHealth, getItems, getPayments, getPurchases, getSuppliers, askMunshi, interpret, transcribeAudio, undoRequest, type RecordId, type Reply } from '../api'
 import { createAudioTranscription, createSpeechRecognition } from '../voice/stt'
 import { createAudioLevelMonitor } from '../voice/level'
 import { speak, stopSpeaking } from '../voice/tts'
@@ -7,6 +7,8 @@ import { speak, stopSpeaking } from '../voice/tts'
 type Turn = { transcript: string; reply: Reply | null }
 type PendingTurn = { text: string; alternatives?: string[]; itemId?: RecordId; key: string }
 export default function Talk({ active = true, recordingRequest = 0, cancelRecordingRequest = 0 }: { active?: boolean; recordingRequest?: number; cancelRecordingRequest?: number }) {
+  const [mode, setMode] = useState<'operations' | 'ask'>('operations')
+  const askSession = useRef<string | undefined>(undefined)
   const [transcript, setTranscript] = useState('')
   const [interim, setInterim] = useState('')
   const [history, setHistory] = useState<Turn[]>([])
@@ -179,7 +181,8 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
     retryTurn.current = { text: clean, alternatives, itemId, key }
     busy.current = true; setTranscript(clean); setReply(null); setError(''); setLoading(true)
     try {
-      const result = await interpret(clean, itemId, alternatives, key)
+      const result = mode === 'ask' ? await askMunshi(clean, askSession.current) : await interpret(clean, itemId, alternatives, key)
+      if ('session_id' in result) askSession.current = String(result.session_id)
       retryTurn.current = null
       if (result.heard) setTranscript(result.heard) // Chrome's guess that fit the shop; also re-sent after "Edhu?"
       setReply(result)
@@ -215,6 +218,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
   }
 
   return <section className="talk-screen">
+    <div className="section-tabs" aria-label="Talk mode"><button disabled={loading || recording || !!reply?.proposal} aria-pressed={mode === 'operations'} onClick={() => setMode('operations')}>Operations</button><button disabled={loading || recording || !!reply?.proposal} aria-pressed={mode === 'ask'} onClick={() => setMode('ask')}>Ask Munshi</button></div>
     <div className="conversation" aria-live="polite">
       {history.map((turn, index) => <div className="history-turn" key={`${index}-${turn.transcript}`}><div className="transcript chat-message user-message"><span>You said</span><p>{turn.transcript}</p></div>{turn.reply && <article className="reply-card chat-message munshi-message"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{turn.reply.reply_ta}</p><p className="translation">{turn.reply.reply_en}</p></article>}</div>)}
       {transcript ? <div className="transcript chat-message user-message"><span>You said</span>{editTranscript ? <form onSubmit={event => { event.preventDefault(); setEditTranscript(false); void submit(text) }}><input aria-label="Edit transcript" value={text} onChange={event => setText(event.target.value)} /><button disabled={loading}>Send</button></form> : <p>{transcript}</p>}<button className="inline-action" onClick={() => { setText(transcript); setEditTranscript(value => !value) }}>Edit</button></div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at your shop.</p><p className="examples">“Anchor bolt evlo irukku?”</p></div>}

@@ -2,10 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Talk from './Talk'
 
-const mocks = vi.hoisted(() => ({ interpret: vi.fn(), confirm: vi.fn(), getHealth: vi.fn(), getPayments: vi.fn(), getCustomerCredit: vi.fn(), createSpeechRecognition: vi.fn(), createAudioTranscription: vi.fn(), transcribeAudio: vi.fn() }))
+const mocks = vi.hoisted(() => ({ askMunshi: vi.fn(), interpret: vi.fn(), confirm: vi.fn(), getHealth: vi.fn(), getPayments: vi.fn(), getCustomerCredit: vi.fn(), createSpeechRecognition: vi.fn(), createAudioTranscription: vi.fn(), transcribeAudio: vi.fn() }))
 
 vi.mock('../api', () => ({
   interpret: mocks.interpret,
+  askMunshi: mocks.askMunshi,
   getHealth: mocks.getHealth,
   getPayments: mocks.getPayments,
   getCustomerCredit: mocks.getCustomerCredit,
@@ -19,6 +20,7 @@ vi.mock('../voice/stt', () => ({ createSpeechRecognition: mocks.createSpeechReco
 
 describe('Talk follow-up input', () => {
   beforeEach(() => {
+    mocks.askMunshi.mockReset().mockResolvedValue({ session_id: 'ask-session', reply_ta: '', reply_en: 'The selling price is ₹320.' })
     mocks.interpret.mockReset()
     mocks.interpret.mockResolvedValue({ reply_ta: 'Showcase-la 2, godown-la 8.', reply_en: 'Showcase 2, godown 8.' })
     mocks.getHealth.mockReset().mockResolvedValue({ keys: { voice_stt_ready: false } })
@@ -27,6 +29,21 @@ describe('Talk follow-up input', () => {
     mocks.createSpeechRecognition.mockReset().mockReturnValue({ supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() })
     mocks.createAudioTranscription.mockReset().mockReturnValue({ supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() })
     mocks.transcribeAudio.mockReset()
+  })
+
+  it('routes Ask mode to the read-only endpoint and retains its conversation', async () => {
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ask Munshi' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'What is the selling price?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('The selling price is ₹320.')
+    expect(mocks.askMunshi).toHaveBeenCalledWith('What is the selling price?', undefined)
+    expect(mocks.interpret).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'And its cost?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(mocks.askMunshi).toHaveBeenCalledWith('And its cost?', 'ask-session'))
   })
 
   it('uses configured server speech recognition before browser recognition', async () => {

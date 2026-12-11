@@ -42,6 +42,12 @@ describe('AuthGate', () => {
     expect(await screen.findByText('Welcome back')).toBeTruthy()
   })
 
+  it('Back to home page returns from the sign-in form to the landing page', async () => {
+    await openSignIn()
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to home page' }))
+    expect(await screen.findByRole('heading', { name: 'Say it at the counter. Munshi writes it down.' })).toBeTruthy()
+  })
+
   it('signs in with email and password', async () => {
     await openSignIn()
     await screen.findByText('Welcome back')

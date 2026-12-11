@@ -178,6 +178,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         <button className="login-link" onClick={() => go('create')}>Create an account</button>
       </>}
       {(view === 'create' || view === 'forgot') && <button className="login-link" onClick={() => go('password')}>Back to sign in</button>}
+      {view !== 'reset' && <button className="login-link" onClick={() => { go('password'); setLanding(true) }}>Back to home page</button>}
     </div>
   </Shell>
 }

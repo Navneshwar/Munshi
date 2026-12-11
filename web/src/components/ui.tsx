@@ -29,6 +29,9 @@ const paths: Record<string, string> = {
   check: 'm5 12 4 4L19 6',
   x: 'm6 6 12 12M18 6 6 18',
   trash: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',
+  upload: 'M12 21V9m-5 5 5-5 5 5M4 7V3h16v4',
+  'file-spreadsheet': 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8M8 16h8M12 12v8',
 }
 
 export function Icon({ name, size = 18, className }: { name: string; size?: number; className?: string }) {
@@ -59,4 +62,3 @@ export function Modal({ title, children, onClose }: { title: string; children: R
     {children}
   </dialog>
 }
-

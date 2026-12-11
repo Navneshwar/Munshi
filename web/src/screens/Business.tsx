@@ -4,6 +4,7 @@ import { DotList, LineChart, PeriodPicker, defaultPeriod, periodRange, pointLabe
 import Pagination from '../components/Pagination'
 import { money } from '../components/ui'
 import { BalanceTiles } from '../components/BalanceTiles'
+import WhatsAppDraft from '../components/WhatsAppDraft'
 
 type View = 'sales' | 'demand' | 'monthly' | 'contacts'
 type ContactTab = 'customers' | 'suppliers'
@@ -177,8 +178,9 @@ function Contacts() {
     {error && <p className="error-card" role="alert">{error}</p>}
     {!busy && !error && rows.length === 0 && <p className="empty-card">No {tab} found.</p>}
     {!busy && !error && tab === 'customers' && customers.map(customer => <article className="data-card contact-card" key={customer.id}>
-      <div className="card-top"><strong>{customer.name}</strong>{customer.phone && <a href={`tel:+${customer.phone.replace(/^\+/, '')}`}>Call</a>}</div>
+      <div className="card-top"><strong>{customer.name}</strong></div>
       <p>{customer.phone ? `Phone: +${customer.phone.replace(/^\+/, '')}` : 'No consented phone number recorded'}</p>
+      <WhatsAppDraft phone={customer.phone} message={`Hello ${customer.name}, this is your shop. How can we help you today?`} />
       {customer.requests.length === 0 ? <span>No recorded requests</span> : <div className="contact-history"><strong>{customer.requests.length} recorded request{customer.requests.length === 1 ? '' : 's'}</strong>
         {customer.requests.map(request => <p key={request.id}>{request.item}{request.size ? ` · ${request.size}` : ''} · {request.count} · {request.status}</p>)}
       </div>}
@@ -186,6 +188,7 @@ function Contacts() {
     {!busy && !error && tab === 'suppliers' && suppliers.map(supplier => <article className="data-card contact-card" key={supplier.id}>
       <div className="card-top"><strong>{supplier.name}</strong><span>{supplier.items.length} items</span></div>
       <p>{supplier.whatsapp ? `WhatsApp: +${supplier.whatsapp.replace(/^\+/, '')}` : 'No WhatsApp number recorded'}</p>
+      <WhatsAppDraft phone={supplier.whatsapp} message={`Hello ${supplier.name}, this is your shop. Please let us know how we can help with your products.`} />
       <div className="contact-history">{supplier.items.map(item => <p key={item.id}>{item.label} · {item.total} {item.unit}{item.low ? ' · Low stock' : ''}</p>)}</div>
     </article>)}
   </section>

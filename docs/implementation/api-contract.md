@@ -79,7 +79,7 @@ This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the
 
 ### Core payloads
 
-Product creation (`POST /products` or `/catalogue/products`) accepts `name`, `base_unit`, and optional `brand`, `manufacturer_name`, `variant`, `product_code`, `category_id`, `size_value`, `size_unit`, `reorder_level`, `description`, `current_selling_price`, and `aliases`. `reorder_level` is stored in the Inventory-owned threshold table. Prices and quantities are decimal values. IDs in all requests are UUID strings.
+Product creation (`POST /products` or `/catalogue/products`) accepts `name`, `base_unit`, and optional `brand`, `manufacturer_name`, `variant`, `product_code`, `category_id`, `size_value`, `size_unit`, `reorder_level`, `description`, `current_selling_price`, `tax_rate` (percentage from 0 to 100; nullable when unknown), and `aliases`. `reorder_level` is stored in the Inventory-owned threshold table. Prices and quantities are decimal values. IDs in all requests are UUID strings.
 
 Customer/supplier creation accepts `name` plus optional `phone`, `email`, `address`, `notes`; suppliers also accept `contact_person`, `payment_terms`, `credit_period_days`, and `credit_limit`.
 
@@ -87,9 +87,9 @@ Request creation accepts `requested_product_text`, optional `customer_id`, `reso
 
 Inventory transfer accepts `{product_id, quantity, source, destination}` where source/destination are `showcase` or `godown`; legacy aliases `item_id`, `qty`, `from`, and `to` are accepted. The response contains `confirmation_required` and a proposal ID. Confirm through `/confirm` with a newly generated key, reused unchanged on retry.
 
-Sale draft accepts `{idempotency_key, customer_id?, lines:[{product_id, quantity}]}`; legacy aliases `item_id` and `qty` are accepted for lines. Current prices and product/customer names are snapshotted at draft time. `POST /bills/{id}/complete` rechecks active product and Showcase balance. It never consumes Godown stock. Cancel an abandoned draft with `POST /bills/{id}/cancel`; drafts are not included in completed bill history.
+Sale draft accepts `{idempotency_key, customer_id?, lines:[{product_id, quantity}]}`; legacy aliases `item_id` and `qty` are accepted for lines. Current prices, product/customer names, GST percentage (`tax_rate_snapshot`) and calculated line tax amount are snapshotted at draft time. The percentage is retained even if the catalogue rate changes later. `POST /bills/{id}/complete` rechecks active product and Showcase balance. It never consumes Godown stock. Cancel an abandoned draft with `POST /bills/{id}/cancel`; drafts are not included in completed bill history.
 
-Purchase draft accepts `{supplier_id, bill_number?, bill_date, due_date?, payment_terms_snapshot?, lines:[{product_id, quantity, unit, unit_cost, description?, discount?, tax?}]}`. Posting receives line quantities into Godown and records stock batches, stock movements and audit events in one transaction.
+Purchase draft accepts `{supplier_id, bill_number?, bill_date, due_date?, payment_terms_snapshot?, lines:[{product_id, quantity, unit, unit_cost, description?, discount?, tax?, tax_percent?}]}`. Posting receives line quantities into Godown and records stock batches, stock movements and audit events in one transaction.
 
 `GET /inventory` rows include `id`, `name`, `size`, `label`, `unit`, `price_inr`, `reorder_level`, `showcase`, `godown`, `total`, and product/supplier metadata. `GET /inventory/attention` distinguishes moving stock from Godown to Showcase from supplier reorder; either or both may apply.
 

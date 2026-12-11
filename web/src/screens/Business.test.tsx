@@ -25,7 +25,9 @@ describe('Business section', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Customers & suppliers' }))
 
     expect((await screen.findAllByText('Murugan')).length).toBeGreaterThan(0)
-    expect(screen.getByRole('link', { name: 'Call' }).getAttribute('href')).toBe('tel:+919800000001')
+    fireEvent.click(screen.getByText('Draft WhatsApp message'))
+    expect(screen.getByText(/Hello Murugan, this is your shop/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Send on WhatsApp' }).getAttribute('href')).toContain('https://wa.me/919800000001?text=')
     expect(screen.getByText(/Truck air filter · 1 · waiting/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Suppliers' }))
 

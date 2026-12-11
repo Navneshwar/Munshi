@@ -39,7 +39,20 @@ button { cursor: pointer; }
 .actions button, .type-form button { flex: 1; min-height: 48px; border: 0; border-radius: 12px; background: var(--color-accent); color: white; font-size: 18px; font-weight: 700; }
 .actions .secondary { background: var(--color-major); color: var(--color-brand); }
 .actions .cancel { color: #9b3e36; background: #fbefed; }
-button:disabled { opacity: .6; cursor: not-allowed; }
+button:disabled { opacity: .6; cursor: pointer; }
+.lot-guidance { display:flex; align-items:flex-start; gap:14px; margin:14px 0; padding:18px; border:1px solid #c9dfcf; border-radius:16px; background:linear-gradient(125deg,#edf7ef 0%,#fbfdfb 76%); box-shadow:0 5px 18px #1e563d0d; }
+.lot-guidance-icon { display:grid; width:38px; height:38px; flex:none; place-items:center; border-radius:12px; background:#21563d; color:#fff; font-size:22px; font-weight:800; }
+.lot-guidance-content { display:flex; flex-direction:column; gap:5px; }
+.lot-guidance-kicker { color:#51735e; font-size:11px; font-weight:800; letter-spacing:.11em; }
+.lot-guidance-content strong { color:#1c422d; font-size:15px; }
+.lot-guidance-content p { margin:0; color:#46594c; font-size:13px; line-height:1.55; }
+.lot-guidance-count { margin-top:3px; color:#52705b; font-size:11px; font-weight:700; }
+.whatsapp-message-preview { margin:10px 0; padding:14px; border:1px solid #d8e7dc; border-radius:12px; background:#f5faf6; color:#24372a; font:inherit; font-size:13px; line-height:1.55; white-space:pre-wrap; }
+.contact-whatsapp-draft { min-width:160px; font-size:12px; }
+.contact-whatsapp-draft summary { cursor:pointer; color:var(--color-brand); font-weight:650; }
+.contact-whatsapp-draft .whatsapp-message-preview { max-width:320px; }
+.request-whatsapp { display:grid; gap:6px; width:100%; }
+.request-whatsapp .whatsapp-message-preview { width:100%; max-height:150px; overflow:auto; }
 .candidate { width: 100%; min-height: 52px; text-align: left; margin-top: 8px; padding: 12px 16px; background: var(--color-secondary-soft); border: 1px solid var(--color-border); border-radius: 12px; font-size: 18px; color: var(--color-ink); }
 .status-card { background: var(--color-secondary-soft); display: flex; align-items: center; gap: 12px; font-size: 18px; }
 .spinner { width: 20px; height: 20px; border: 3px solid var(--color-border); border-top-color: var(--color-brand); border-radius: 50%; animation: spin .8s linear infinite; }
@@ -348,7 +361,7 @@ button:disabled { opacity: .6; cursor: not-allowed; }
   .app-header h1 { color:var(--color-brand); }
   .app-header p { color:var(--color-muted); }
   .header-talk { margin-left:auto; background:var(--color-brand); }
-  .side-nav { position:absolute; z-index:10; inset:82px auto 0 0; width:215px; display:flex; flex-direction:column; overflow-y:auto; padding:14px 12px; border-right:1px solid var(--color-border); background:#fff; }
+  .side-nav { position:absolute; z-index:10; inset:82px auto 0 0; width:215px; display:flex; flex-direction:column; overflow-y:auto; padding:14px 12px; border-right:0; background:#fff; }
   .side-nav-group { margin:0 0 18px; }
   .side-nav-group h2 { margin:8px 10px 6px; color:var(--color-muted); font-size:12px; font-weight:750; letter-spacing:1px; text-transform:uppercase; }
   .side-nav-group button { width:100%; min-height:46px; display:flex; align-items:center; gap:11px; padding:8px 12px; border:0; border-radius:9px; background:transparent; color:#43544a; font-size:17px; font-weight:550; text-align:left; }
@@ -359,8 +372,6 @@ button:disabled { opacity: .6; cursor: not-allowed; }
   .screen-content > * { min-height:100%; }
   .bottom-nav { display:none; }
   .talk-overlay { position:absolute; inset:82px 0 0 auto; z-index:20; width:calc((100% - 215px) / 2); background:var(--color-surface); border-left:1px solid var(--color-border); }
-  .talk-open .screen-content { width:calc((100% - 215px) / 2); flex:0 0 calc((100% - 215px) / 2); margin-left:215px; }
-  .talk-open .talk-overlay { top:82px; right:0; bottom:0; left:auto; width:calc((100% - 215px) / 2); }
   .data-screen { width:100%; max-width:1560px; min-height:100%; padding:28px clamp(28px,3vw,56px) 48px; }
   .dashboard-screen { max-width:1560px; }
   .screen-heading h2 { font-size:32px; }
@@ -463,20 +474,6 @@ button:disabled { opacity: .6; cursor: not-allowed; }
   .side-nav-group button.active,
   .side-nav-group button.talk-open { background:#e5e7eb; color:#161c18; font-weight:700; }
   .screen-content { background:#fff; }
-  .talk-open .screen-content {
-    width:calc((100% - 215px) / 2);
-    flex:1 1 auto;
-    min-height:0;
-    margin-left:calc(215px + (100% - 215px) / 2);
-    overflow-y:auto;
-    overflow-x:hidden;
-  }
-  .talk-open .talk-overlay {
-    top:82px; right:auto; bottom:0; left:215px;
-    width:calc((100% - 215px) / 2);
-    border-left:0; border-right:1px solid var(--color-border);
-    background:#fff;
-  }
   .talk-open .data-screen { padding:28px clamp(24px,3vw,52px) 48px; }
   .talk-open .screen-content > .data-screen { overflow:visible; }
   .talk-open .billing-screen { display:grid; }
@@ -694,8 +691,6 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
   .side-nav-group h2 { margin:8px 10px 6px; font-size:11px; }
   .side-nav-group button { min-height:44px; border-radius:7px; font-size:14px; }
   .screen-content { width:calc(100% - 215px); margin-left:215px; }
-  .talk-open .screen-content { width:calc((100% - 215px) / 2); margin-left:calc(215px + (100% - 215px) / 2); }
-  .talk-open .talk-overlay { top:64px; left:215px; width:calc((100% - 215px) / 2); }
   .data-screen { max-width:none; }
 }
 @media (max-width:899px) {
@@ -833,3 +828,192 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 .product-facts dt { color:var(--color-muted); font-size:14px; }
 .product-facts dd { margin:4px 0 0; font-weight:650; }
 .inline-fields { display:flex; gap:6px; } .inline-fields input { flex:1; min-width:0; } .inline-fields select { width:64px; }
+
+/* Resizable workspace panels.
+   Desktop: Talk | mouse divider | business screen.
+   Compact layout: Talk and business remain in the normal page column. */
+@media (min-width: 900px) {
+  .workspace-panels {
+    position: absolute;
+    top: 64px;
+    right: 0;
+    bottom: 0;
+    left: 215px;
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .workspace-panels > .screen-content {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    overflow: auto;
+  }
+
+  .talk-open .workspace-panels > .screen-content {
+    flex: var(--talk-screen-grow, 0.5) 1 0px;
+    min-width: 320px;
+  }
+
+  .workspace-panels > .talk-overlay {
+    position: relative;
+    inset: auto;
+    flex: var(--talk-talk-grow, 0.5) 1 0px;
+    width: auto;
+    min-width: 320px;
+    min-height: 0;
+    border-left: 0;
+    border-right: 1px solid var(--color-border);
+    box-shadow: none;
+    overflow: auto;
+  }
+
+  .talk-resize-handle {
+    position: relative;
+    z-index: 25;
+    flex: 0 0 8px;
+    width: 8px;
+    min-width: 8px;
+    padding: 0;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+    background: var(--color-border);
+  }
+
+  .talk-resize-handle::after {
+    position: absolute;
+    inset: 0 2px;
+    content: "";
+    background: transparent;
+  }
+
+  .talk-resize-handle:hover {
+    background: var(--color-brand);
+  }
+
+  .talk-overlay[hidden] {
+    display: none !important;
+  }
+}
+
+@media (max-width: 899px) {
+  .workspace-panels {
+    order: 2;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .workspace-panels > .screen-content {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    overflow: auto;
+  }
+
+  .workspace-panels > .talk-overlay {
+    position: static;
+    inset: auto;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    border: 0;
+    box-shadow: none;
+    overflow: auto;
+  }
+
+  .talk-resize-handle {
+    display: none !important;
+  }
+
+  .talk-open .workspace-panels > .screen-content {
+    display: block;
+    flex: 1 1 50%;
+    min-height: 180px;
+  }
+  .talk-open .workspace-panels > .talk-overlay {
+    flex: 1 1 50%;
+    min-height: 180px;
+    border-top: 1px solid var(--color-border);
+  }
+}
+
+
+/* Purchase bill confirmation and detail controls. */
+.purchase-bill-heading-actions { display:flex; align-items:center; gap:10px; }
+.bill-close { width:40px; height:40px; display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--color-border); border-radius:10px; background:var(--color-surface); color:var(--color-text, #202820); font-size:28px; line-height:1; cursor:pointer; }
+.bill-close:hover { background:var(--color-secondary-soft); }
+.purchase-bill-detail { position:relative; }
+@media (max-width:600px) {
+  .purchase-bill-detail .row-actions { flex-wrap:wrap; }
+}
+
+/* In-app confirmation and input dialogs shared across workspace screens. */
+.munshi-dialog-backdrop { position:fixed; inset:0; z-index:3000; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(12,22,16,.48); }
+.munshi-dialog { width:min(460px,100%); padding:24px; border:1px solid var(--color-border); border-radius:16px; background:#fff; color:var(--color-ink); box-shadow:0 20px 70px rgba(0,0,0,.24); }
+.munshi-dialog h2 { margin:0 0 10px; font-size:21px; line-height:1.25; }
+.munshi-dialog p { margin:0 0 18px; color:var(--color-muted); line-height:1.5; }
+.munshi-dialog-label { display:grid; gap:7px; margin:16px 0; color:var(--color-ink); font-size:14px; font-weight:650; }
+.munshi-dialog-label input { width:100%; min-height:44px; padding:10px 12px; border:1px solid var(--color-border); border-radius:8px; background:#fff; color:var(--color-ink); }
+.munshi-dialog-label input:focus { outline:2px solid var(--color-brand); outline-offset:1px; }
+.munshi-dialog-error { color:#b42318 !important; font-size:13px; }
+.munshi-dialog-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:10px; margin-top:20px; }
+.munshi-dialog-actions button { min-height:42px; padding:9px 16px; border:0; border-radius:8px; cursor:pointer; }
+.munshi-dialog-actions .contact-delete { background:#b42318; color:#fff; }
+.munshi-toast-stack { position:fixed; z-index:3100; right:20px; bottom:20px; display:grid; gap:9px; width:min(380px,calc(100vw - 32px)); }
+.munshi-toast { padding:13px 16px; border:1px solid var(--color-border); border-radius:10px; background:#fff; color:var(--color-ink); box-shadow:0 8px 28px rgba(0,0,0,.12); font-size:14px; }
+.munshi-toast.success { border-left:4px solid #21804b; }
+.munshi-toast.error { border-left:4px solid #b42318; }
+@media (max-width:600px) {
+  .munshi-dialog-backdrop { align-items:flex-end; padding:10px; }
+  .munshi-dialog { padding:20px; }
+  .munshi-toast-stack { right:16px; bottom:16px; }
+}
+
+
+/* Icon-only data transfer controls retain accessible names and tooltips. */
+.data-buttons .data-icon-button,
+.data-tool-icons .data-icon-button {
+  display: inline-flex;
+  width: 42px;
+  min-width: 42px;
+  height: 42px;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+}
+.data-icon-button svg { display: block; flex: none; }
+
+/* Keep the three catalogue header actions on the same visual baseline. */
+.catalogue-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.catalogue-header-actions > .catalogue-header-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  min-height: 42px;
+  height: 42px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 14px;
+  margin: 0;
+  line-height: 1;
+  white-space: nowrap;
+}

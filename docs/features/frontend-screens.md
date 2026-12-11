@@ -13,7 +13,7 @@
 7. Modules
 8. Settings
 
-Talk opens the conversation overlay. Settings is also available from the header.
+Talk opens in a desktop side-by-side workspace with a draggable divider (50/50 by default). Both panes keep their own scrolling; the business screen remains mounted when Talk opens or closes. On narrow screens, Talk becomes a full-width single-panel view. Settings is also available from the header.
 
 ## 2. Talk
 

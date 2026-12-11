@@ -62,6 +62,45 @@ def test_product_information_calculates_known_cost_and_stock_value(product_db):
     assert info["stock_investment"]["known_cost_inr"] == Decimal("16.0000")
 
 
+def test_multiple_lots_include_rotation_and_earliest_expiry_guidance(product_db):
+    db, product = product_db
+    db.execute(text("UPDATE stock_batches SET expiry_date='2027-06-01' WHERE product_id=:product"),
+               {"product": product})
+    earlier = uuid4()
+    location = db.execute(text("SELECT id FROM stock_locations WHERE shop_id=:shop LIMIT 1"),
+                          {"shop": db.info["shop_id"]}).scalar_one()
+    db.execute(text("""INSERT INTO stock_batches(id,shop_id,product_id,received_quantity,remaining_quantity,
+        unit,location_id,expiry_date) VALUES(:id,:shop,:product,4,3,'pcs',:location,'2027-04-01')"""),
+        {"id": earlier, "shop": db.info["shop_id"], "product": product, "location": location})
+
+    guidance = product_information(db, product)["lot_guidance"]
+
+    assert guidance["stock_rotation"] is True
+    assert guidance["expiry"] is True
+    assert guidance["available_lot_count"] == 2
+    assert guidance["recommendation_reason"] == "expiry"
+    assert guidance["recommended_lot"]["id"] == earlier
+    assert guidance["recommended_lot"]["expiry_date"].isoformat() == "2027-04-01"
+
+
+def test_showcase_guidance_uses_oldest_arrival_when_no_lots_expire(product_db):
+    db, product = product_db
+    db.execute(text("UPDATE stock_batches SET expiry_date=NULL,received_at='2026-01-01' WHERE product_id=:product"),
+               {"product": product})
+    older = uuid4()
+    location = db.execute(text("SELECT id FROM stock_locations WHERE shop_id=:shop LIMIT 1"),
+                          {"shop": db.info["shop_id"]}).scalar_one()
+    db.execute(text("""INSERT INTO stock_batches(id,shop_id,product_id,received_quantity,remaining_quantity,
+        unit,location_id,received_at) VALUES(:id,:shop,:product,4,3,'pcs',:location,'2025-01-01')"""),
+        {"id": older, "shop": db.info["shop_id"], "product": product, "location": location})
+
+    guidance = product_information(db, product)["lot_guidance"]
+
+    assert guidance["recommendation_reason"] == "arrival_date"
+    assert guidance["recommended_lot"]["id"] == older
+    assert guidance["recommended_lot"]["received_at"].date().isoformat() == "2025-01-01"
+
+
 def test_product_information_is_shop_scoped(product_db):
     db, product = product_db
     db.info["shop_id"] = uuid4()

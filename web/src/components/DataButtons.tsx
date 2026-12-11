@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { commitImport, downloadExport, previewImport, type ExportModule, type ImportPreview } from '../api'
-import { Modal } from './ui'
+import { Icon, Modal } from './ui'
 
 type ImportModule = 'products' | 'customers' | 'suppliers'
 
@@ -24,10 +24,10 @@ export default function DataButtons({ exports, importModule, onImported }: { exp
 
   return <div className="data-buttons">
     {exports.map(item => <span className="data-button-group" key={item.module}>
-      <button type="button" className="small-action" disabled={busy} onClick={() => void run(() => downloadExport(item.module, 'csv'))}>Export {item.label} CSV</button>
-      <button type="button" className="small-action" disabled={busy} onClick={() => void run(() => downloadExport(item.module, 'xlsx'))}>Excel</button>
+      <button type="button" className="small-action data-icon-button" aria-label={`Export ${item.label} as CSV`} title={`Export ${item.label} as CSV`} disabled={busy} onClick={() => void run(() => downloadExport(item.module, 'csv'))}><Icon name="download" /></button>
+      <button type="button" className="small-action data-icon-button" aria-label={`Export ${item.label} as Excel`} title={`Export ${item.label} as Excel`} disabled={busy} onClick={() => void run(() => downloadExport(item.module, 'xlsx'))}><Icon name="file-spreadsheet" /></button>
     </span>)}
-    {importModule && <><button type="button" className="small-action" disabled={busy} onClick={() => file.current?.click()}>Import CSV / Excel</button>
+    {importModule && <><button type="button" className="small-action data-icon-button" aria-label="Import CSV or Excel file" title="Import CSV or Excel file" disabled={busy} onClick={() => file.current?.click()}><Icon name="upload" /></button>
       <input ref={file} type="file" hidden accept=".csv,.xlsx,.xlsm" aria-label={`Import ${importModule} file`} onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} /></>}
     {error && <p className="error-card" role="alert">{error}</p>}
     {message && <p className="success-card" role="status">{message}</p>}

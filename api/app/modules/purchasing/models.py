@@ -58,6 +58,7 @@ class PurchaseBillLine(Base):
     unit_cost: Mapped[float] = mapped_column(Numeric(14, 4))
     discount: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
     tax: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    tax_rate_snapshot: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
     line_total: Mapped[float] = mapped_column(Numeric(14, 2))
     received_quantity: Mapped[float] = mapped_column(Numeric(14, 3), default=0)
 

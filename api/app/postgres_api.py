@@ -11,6 +11,7 @@ import io
 import json
 import os
 import uuid
+import unicodedata
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal
@@ -21,6 +22,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
 from pydantic import AliasChoices, BaseModel, Field
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .db import DEFAULT_SHOP_ID, get_db
@@ -34,6 +36,72 @@ router = APIRouter()
 
 def _shop(db: Session) -> uuid.UUID:
     return db.info["shop_id"]
+
+
+def _identity_text(value: Any) -> str:
+    return " ".join(unicodedata.normalize("NFKC", str(value or "")).casefold().split())
+
+
+def _identity_decimal(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    number = Decimal(str(value))
+    return format(number.normalize(), "f")
+
+
+def _product_identity_key(name: Any, brand: Any, size_value: Any, size_unit: Any,
+                          variant: Any, base_unit: Any) -> str:
+    identity = [
+        _identity_text(name),
+        _identity_text(brand),
+        _identity_decimal(size_value),
+        _identity_text(size_unit),
+        _identity_text(variant),
+        _identity_text(base_unit),
+    ]
+    return hashlib.sha256(json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _assert_product_identity_available(db: Session, *, name: str, brand: str,
+                                       size_value: Any, size_unit: str | None,
+                                       variant: str | None, base_unit: str,
+                                       exclude_id: uuid.UUID | None = None) -> str:
+    clean_name, clean_brand = name.strip(), (brand or "").strip()
+    if not clean_name:
+        raise HTTPException(422, "product name is required")
+    if not clean_brand:
+        raise HTTPException(422, "Brand / Company is required")
+    key = _product_identity_key(clean_name, clean_brand, size_value, size_unit, variant, base_unit)
+    sql = """SELECT id,name,brand,size_value,size_unit,variant,base_unit,identity_key
+             FROM products WHERE shop_id=:shop AND (identity_key=:key OR identity_key IS NULL)"""
+    params: dict[str, Any] = {"shop": _shop(db), "key": key}
+    if exclude_id is not None:
+        sql += " AND id<>:exclude_id"
+        params["exclude_id"] = exclude_id
+    for existing in _all(db, sql, **params):
+        existing_key = existing["identity_key"] or _product_identity_key(
+            existing["name"], existing["brand"], existing["size_value"],
+            existing["size_unit"], existing["variant"], existing["base_unit"])
+        if existing_key == key:
+            detail = f"{clean_name} ({clean_brand}) already exists with the same size, variant and unit. Use the existing product instead."
+            raise HTTPException(409, detail)
+    return key
+
+
+def _brand_has_operational_history(db: Session, product_id: uuid.UUID) -> bool:
+    row = _one(db, """SELECT (
+        EXISTS(SELECT 1 FROM stock_movements WHERE shop_id=:shop AND product_id=:id) OR
+        EXISTS(SELECT 1 FROM stock_batches WHERE shop_id=:shop AND product_id=:id) OR
+        EXISTS(SELECT 1 FROM inventory_balances WHERE shop_id=:shop AND product_id=:id AND quantity<>0) OR
+        EXISTS(SELECT 1 FROM sales_bill_lines WHERE shop_id=:shop AND product_id=:id) OR
+        EXISTS(SELECT 1 FROM purchase_bill_lines WHERE shop_id=:shop AND product_id=:id) OR
+        EXISTS(SELECT 1 FROM customer_requests WHERE shop_id=:shop AND resolved_product_id=:id) OR
+        EXISTS(SELECT 1 FROM supplier_products WHERE shop_id=:shop AND product_id=:id) OR
+        EXISTS(SELECT 1 FROM product_price_history WHERE shop_id=:shop AND product_id=:id) OR
+        EXISTS(SELECT 1 FROM price_observations WHERE shop_id=:shop AND product_id=:id) OR
+        EXISTS(SELECT 1 FROM price_proposals WHERE shop_id=:shop AND product_id=:id)
+    ) AS has_history""", shop=_shop(db), id=product_id)
+    return bool(row and row["has_history"])
 
 
 def _reorder_level(db: Session, product_id: uuid.UUID) -> Decimal:
@@ -82,8 +150,7 @@ def _locations(db: Session) -> dict[str, uuid.UUID]:
 
 class ProductIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    brand: str | None = None
-    manufacturer_name: str | None = None
+    brand: str = Field(min_length=1, max_length=200)
     variant: str | None = None
     product_code: str | None = None
     category_id: uuid.UUID | None = None
@@ -99,8 +166,7 @@ class ProductIn(BaseModel):
 
 class ProductPatch(BaseModel):
     name: str | None = None
-    brand: str | None = None
-    manufacturer_name: str | None = None
+    brand: str | None = Field(default=None, max_length=200)
     variant: str | None = None
     product_code: str | None = None
     category_id: uuid.UUID | None = None
@@ -974,8 +1040,7 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
                   "reply_ta": "Credit limit maathitten.", "reply_en": "Customer credit limit updated."}
     elif payload.get("type") in ("add_customer", "add_supplier", "add_item"):
         if payload["type"] == "add_item":
-            product = _one(db, "INSERT INTO products(shop_id,name,base_unit) VALUES(:shop,:name,'pcs') RETURNING id,name", shop=shop, name=payload["name"])
-            result = {"ok": True, "item": {"id": product["id"], "name": product["name"]}, "reply_en": f"Added {product['name']} to products."}
+            raise HTTPException(409, "Adding a product requires its Brand / Company. Use Stock → Add product to create this item.")
         else:
             table = "customers" if payload["type"] == "add_customer" else "suppliers"
             contact = _one(db, f"INSERT INTO {table}(shop_id,name,phone) VALUES(:shop,:name,:phone) RETURNING id,name", shop=shop, name=payload["name"], phone=payload.get("phone"))
@@ -1003,7 +1068,7 @@ def products(q: str = "", db: Session = Depends(get_db)):
     return _all(db, """SELECT p.*, COALESCE(a.aliases,'[]'::jsonb) AS aliases
         FROM products p LEFT JOIN LATERAL (SELECT jsonb_agg(pa.alias ORDER BY pa.alias) AS aliases
         FROM product_aliases pa WHERE pa.shop_id=p.shop_id AND pa.product_id=p.id) a ON true
-        WHERE p.shop_id=:shop AND p.status='active' AND (:q='' OR p.name ILIKE :pattern OR p.product_code ILIKE :pattern)
+        WHERE p.shop_id=:shop AND p.status='active' AND (:q='' OR p.name ILIKE :pattern OR p.brand ILIKE :pattern OR p.product_code ILIKE :pattern)
         ORDER BY p.name,p.id""", shop=_shop(db), q=q.strip(), pattern=f"%{q.strip()}%")
 
 
@@ -1041,7 +1106,7 @@ def _product_label(product: dict) -> str:
 
 @router.get("/items")
 def legacy_items(q: str = "", db: Session = Depends(get_db)):
-    ids = _all(db, "SELECT id FROM products WHERE shop_id=:shop AND status='active' AND (:q='' OR name ILIKE :pattern OR product_code ILIKE :pattern) ORDER BY name,id",
+    ids = _all(db, "SELECT id FROM products WHERE shop_id=:shop AND status='active' AND (:q='' OR name ILIKE :pattern OR brand ILIKE :pattern OR product_code ILIKE :pattern) ORDER BY name,id",
                 shop=_shop(db), q=q.strip(), pattern=f"%{q.strip()}%")
     return [_legacy_item(db, row["id"]) for row in ids]
 
@@ -1051,7 +1116,7 @@ def legacy_create_item(body: dict, db: Session = Depends(get_db)):
     try:
         size_value, size_unit = _parse_legacy_size(body.get("size"))
         incoming = ProductIn(name=body["name"], brand=body.get("brand"), product_code=body.get("product_code"),
-            size_value=body.get("size_value", size_value), size_unit=body.get("size_unit", size_unit), base_unit=body.get("unit", "pcs"),
+            variant=body.get("variant"), size_value=body.get("size_value", size_value), size_unit=body.get("size_unit", size_unit), base_unit=body.get("unit", "pcs"),
             reorder_level=body.get("reorder_level", 0), current_selling_price=body.get("price_inr"), tax_rate=body.get("tax_rate"), aliases=body.get("aliases", []))
         starting = {location: Decimal(str(body.get(location, 0) or 0)) for location in ("showcase", "godown")}
         if any(not qty.is_finite() or qty < 0 for qty in starting.values()):
@@ -1088,7 +1153,7 @@ def legacy_item_update(item_id: uuid.UUID, body: dict, db: Session = Depends(get
     current = _one(db, "SELECT * FROM products WHERE shop_id=:shop AND id=:id", shop=_shop(db), id=item_id)
     if not current:
         raise HTTPException(404, "item not found")
-    changes = {key: body[key] for key in ("name", "brand", "manufacturer_name", "variant", "product_code",
+    changes = {key: body[key] for key in ("name", "brand", "variant", "product_code",
         "category_id", "size_value", "size_unit", "reorder_level", "description", "aliases", "status", "tax_rate") if key in body}
     if "unit" in body:
         changes["base_unit"] = body["unit"]
@@ -1161,20 +1226,38 @@ def _format_size(value: Decimal | None, unit: str | None) -> str | None:
 
 def _create_product(body: ProductIn, db: Session, commit: bool = True):
     shop = _shop(db)
+    name = body.name.strip()
+    brand = (body.brand or "").strip()
+    base_unit = (body.base_unit or "pcs").strip() or "pcs"
+    size_unit = (body.size_unit or "").strip() or None
+    variant = (body.variant or "").strip() or None
+    if not name:
+        raise HTTPException(422, "product name is required")
+    if not brand:
+        raise HTTPException(422, "Brand / Company is required")
+    identity_key = _assert_product_identity_available(db, name=name, brand=brand,
+        size_value=body.size_value, size_unit=size_unit, variant=variant,
+        base_unit=base_unit)
     try:
-        row = _one(db, """INSERT INTO products(shop_id,name,brand,manufacturer_name,variant,product_code,
+        row = _one(db, """INSERT INTO products(shop_id,name,brand,identity_key,variant,product_code,
             category_id,size_value,size_unit,base_unit,description,current_selling_price,tax_rate)
-            VALUES(:shop,:name,:brand,:manufacturer,:variant,:code,:category,:size,:size_unit,:unit,:description,:price,:tax)
-            RETURNING *""", shop=shop, name=body.name.strip(), brand=body.brand, tax=body.tax_rate,
-            manufacturer=body.manufacturer_name, variant=body.variant, code=body.product_code,
-            category=body.category_id, size=body.size_value, size_unit=body.size_unit,
-            unit=body.base_unit, description=body.description, price=body.current_selling_price)
+            VALUES(:shop,:name,:brand,:identity_key,:variant,:code,:category,:size,:size_unit,:unit,:description,:price,:tax)
+            RETURNING *""", shop=shop, name=name, brand=brand, identity_key=identity_key, tax=body.tax_rate,
+            variant=variant, code=(body.product_code or "").strip() or None,
+            category=body.category_id, size=body.size_value, size_unit=size_unit,
+            unit=base_unit, description=body.description, price=body.current_selling_price)
         _set_reorder_level(db, row["id"], body.reorder_level)
-        for alias in dict.fromkeys(a.strip() for a in body.aliases if a.strip()):
+        seen_aliases: set[str] = set()
+        for alias in body.aliases:
+            alias = alias.strip()
+            normalized_alias = _identity_text(alias)
+            if not alias or not normalized_alias or normalized_alias in seen_aliases:
+                continue
+            seen_aliases.add(normalized_alias)
             db.execute(text("""INSERT INTO product_aliases(shop_id,product_id,alias,normalized_alias)
                              VALUES(:shop,:product,:alias,:normalized)"""),
                        {"shop": shop, "product": row["id"], "alias": alias,
-                        "normalized": " ".join(alias.casefold().split())})
+                        "normalized": normalized_alias})
         if body.current_selling_price is not None:
             db.execute(text("INSERT INTO product_price_history(shop_id,product_id,old_price,new_price,effective_at,source) VALUES(:shop,:id,NULL,:price,now(),'initial')"),
                        {"shop": shop, "id": row["id"], "price": body.current_selling_price})
@@ -1182,6 +1265,9 @@ def _create_product(body: ProductIn, db: Session, commit: bool = True):
         if commit:
             db.commit()
         return row
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "A product with this identity or product code already exists.") from exc
     except Exception:
         db.rollback()
         raise
@@ -1205,26 +1291,52 @@ def _update_product(product_id: uuid.UUID, body: ProductPatch | ProductIn, db: S
     if changes.get("name", old["name"]) is None or changes.get("base_unit", old["base_unit"]) is None:
         raise HTTPException(422, "name and base_unit cannot be null")
     requested_reorder = changes.pop("reorder_level", None)
-    full_data = {"name": old["name"], "brand": old["brand"], "manufacturer_name": old["manufacturer_name"],
+    full_data = {"name": old["name"], "brand": old["brand"],
         "variant": old["variant"], "product_code": old["product_code"], "category_id": old["category_id"],
         "size_value": old["size_value"], "size_unit": old["size_unit"], "base_unit": old["base_unit"],
         "reorder_level": _reorder_level(db, product_id), "description": old["description"],
         "current_selling_price": old["current_selling_price"], "tax_rate": old["tax_rate"], "aliases": [a["alias"] for a in _all(db,
             "SELECT alias FROM product_aliases WHERE shop_id=:shop AND product_id=:id", shop=shop, id=product_id)]}
     full_data.update(changes)
+    full_data["name"] = (full_data.get("name") or "").strip()
+    full_data["brand"] = (full_data.get("brand") or "").strip() or None
+    full_data["base_unit"] = (full_data.get("base_unit") or "pcs").strip() or "pcs"
+    full_data["size_unit"] = (full_data.get("size_unit") or "").strip() or None
+    full_data["variant"] = (full_data.get("variant") or "").strip() or None
+    full_data["product_code"] = (full_data.get("product_code") or "").strip() or None
     full_data["status"] = status
     if aliases is not None:
         full_data["aliases"] = aliases
-    full = ProductIn(**full_data)
+    full = ProductPatch(**full_data)
+    clean_brand = (full.brand or "").strip()
+    identity_key = None
+    if clean_brand:
+        if old["brand"] and _identity_text(clean_brand) != _identity_text(old["brand"]) and _brand_has_operational_history(db, product_id):
+            raise HTTPException(409, "Brand / Company cannot be changed after stock or transaction history exists. Create a separate product to preserve history.")
+        identity_key = _assert_product_identity_available(db, name=full.name, brand=clean_brand,
+            size_value=full.size_value, size_unit=full.size_unit, variant=full.variant,
+            base_unit=full.base_unit, exclude_id=product_id)
+    elif "brand" in changes:
+        raise HTTPException(422, "Brand / Company cannot be blank")
     values = full.model_dump(exclude={"aliases", "reorder_level"})
+    values["identity_key"] = identity_key
     values["status"] = status
-    row = _one(db, """UPDATE products SET name=:name,brand=:brand,manufacturer_name=:manufacturer_name,
-        variant=:variant,product_code=:product_code,category_id=:category_id,size_value=:size_value,
-        size_unit=:size_unit,base_unit=:base_unit,description=:description,status=:status,
-        current_selling_price=:current_selling_price,tax_rate=:tax_rate,updated_at=now()
-        WHERE shop_id=:shop AND id=:id RETURNING *""", shop=shop, id=product_id, **values)
+    try:
+        row = _one(db, """UPDATE products SET name=:name,brand=:brand,identity_key=:identity_key,
+            variant=:variant,product_code=:product_code,category_id=:category_id,size_value=:size_value,
+            size_unit=:size_unit,base_unit=:base_unit,description=:description,status=:status,
+            current_selling_price=:current_selling_price,tax_rate=:tax_rate,updated_at=now()
+            WHERE shop_id=:shop AND id=:id RETURNING *""", shop=shop, id=product_id, **values)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "A product with this identity or product code already exists.") from exc
     if not row:
         raise HTTPException(404, "product not found")
+    if not old["brand"] and clean_brand:
+        db.execute(text("UPDATE sales_bill_lines SET brand_snapshot=:brand WHERE shop_id=:shop AND product_id=:id AND brand_snapshot IS NULL"),
+                   {"brand": clean_brand, "shop": shop, "id": product_id})
+        db.execute(text("UPDATE purchase_bill_lines SET brand_snapshot=:brand WHERE shop_id=:shop AND product_id=:id AND brand_snapshot IS NULL"),
+                   {"brand": clean_brand, "shop": shop, "id": product_id})
     if requested_reorder is not None:
         _set_reorder_level(db, product_id, requested_reorder)
     if old["current_selling_price"] != full.current_selling_price and full.current_selling_price is not None:
@@ -1233,11 +1345,17 @@ def _update_product(product_id: uuid.UUID, body: ProductPatch | ProductIn, db: S
             {"shop": shop, "product": product_id, "old": old["current_selling_price"], "new": full.current_selling_price})
     if aliases is not None or "aliases" in body.model_fields_set:
         db.execute(text("DELETE FROM product_aliases WHERE shop_id=:shop AND product_id=:id"), {"shop": shop, "id": product_id})
-        for alias in dict.fromkeys(a.strip() for a in full.aliases if a.strip()):
+        seen_aliases: set[str] = set()
+        for alias in full.aliases:
+            alias = alias.strip()
+            normalized_alias = _identity_text(alias)
+            if not alias or not normalized_alias or normalized_alias in seen_aliases:
+                continue
+            seen_aliases.add(normalized_alias)
             db.execute(text("""INSERT INTO product_aliases(shop_id,product_id,alias,normalized_alias)
                              VALUES(:shop,:id,:alias,:normalized)"""),
                        {"shop": shop, "id": product_id, "alias": alias,
-                        "normalized": " ".join(alias.casefold().split())})
+                        "normalized": normalized_alias})
     _audit(db, "product.updated", "product", product_id, f"Updated product {row['name']}", before=old, after=row)
     if commit:
         db.commit()
@@ -1282,7 +1400,7 @@ def catalogue_products(q: str = "", category_id: uuid.UUID | None = None,
           ON rt.shop_id=p.shop_id AND rt.product_id=p.id
         WHERE p.shop_id=:shop AND (:status='all' OR p.status=:status)
         AND (CAST(:category AS uuid) IS NULL OR p.category_id=:category)
-        AND (:q='' OR p.name ILIKE :pattern OR p.product_code ILIKE :pattern) ORDER BY p.name""",
+        AND (:q='' OR p.name ILIKE :pattern OR p.brand ILIKE :pattern OR p.product_code ILIKE :pattern) ORDER BY p.name""",
         shop=_shop(db), status=status, category=category_id, q=q.strip(), pattern=f"%{q.strip()}%")
 
 
@@ -1626,6 +1744,7 @@ def inventory_attention(db: Session = Depends(get_db)):
 def inventory_list(q: str = "", db: Session = Depends(get_db)):
     rows = _inventory(db)
     return [row for row in rows if not q.strip() or q.casefold() in row["name"].casefold() or
+            q.casefold() in (row.get("brand") or "").casefold() or
             (row.get("product_code") and q.casefold() in row["product_code"].casefold())]
 
 
@@ -1669,13 +1788,13 @@ def _inventory(db: Session, attention: bool = False):
 def inventory_movements(product_id: uuid.UUID | None = None, item_id: uuid.UUID | None = None,
                          limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):
     selected = product_id or item_id
-    rows = _all(db, """SELECT m.*,p.name AS product_name,src.name AS source_location,dst.name AS target_location
+    rows = _all(db, """SELECT m.*,p.name AS product_name,p.brand AS product_brand,src.name AS source_location,dst.name AS target_location
         FROM stock_movements m JOIN products p ON p.shop_id=m.shop_id AND p.id=m.product_id
         LEFT JOIN stock_locations src ON src.shop_id=m.shop_id AND src.id=m.from_location_id
         LEFT JOIN stock_locations dst ON dst.shop_id=m.shop_id AND dst.id=m.to_location_id
         WHERE m.shop_id=:shop AND (CAST(:product AS uuid) IS NULL OR m.product_id=:product)
         ORDER BY m.created_at DESC,m.id DESC LIMIT :limit""", shop=_shop(db), product=selected, limit=limit)
-    return [{"id": r["id"], "item_id": r["product_id"], "item": r["product_name"],
+    return [{"id": r["id"], "item_id": r["product_id"], "item": r["product_name"], "brand": r["product_brand"],
              "from": r["source_location"].lower() if r["source_location"] else None,
              "to": r["target_location"].lower() if r["target_location"] else None,
              "qty": r["quantity"], "reason": r["movement_type"], "created_at": r["created_at"]} for r in rows]
@@ -1715,7 +1834,8 @@ def receive_stock(product_id: uuid.UUID, quantity: Decimal = Query(gt=0), locati
 def _receive_stock(product_id: uuid.UUID, quantity: Decimal, location: str, db: Session,
                    commit: bool = True, idempotency_key: str | None = None, lot_number: str | None = None,
                    unit_cost: Decimal | None = None, expiry_date: date | None = None,
-                   supplier_id: uuid.UUID | None = None):
+                   supplier_id: uuid.UUID | None = None,
+                   purchase_bill_line_id: uuid.UUID | None = None):
     if location not in ("showcase", "godown"):
         raise HTTPException(422, "location must be showcase or godown")
     loc = _locations(db)[location]
@@ -1729,6 +1849,7 @@ def _receive_stock(product_id: uuid.UUID, quantity: Decimal, location: str, db: 
     receipt = inventory_service.receive_stock(db, product_id=product_id, location_id=loc,
         quantity=quantity, unit=product["base_unit"], idempotency_key=idempotency_key or str(uuid.uuid4()),
         lot_number=lot_number, unit_cost=unit_cost, expiry_date=expiry_date, supplier_id=supplier_id,
+        purchase_bill_line_id=purchase_bill_line_id,
         transactional=False)
     callback_ids = []
     if not receipt.get("replayed") and previous == 0:
@@ -1770,13 +1891,15 @@ class ReceiveBody(BaseModel):
     unit_cost: Decimal | None = Field(default=None, ge=0)
     expiry_date: date | None = None
     supplier_id: uuid.UUID | None = None
+    purchase_bill_line_id: uuid.UUID | None = None
 
 
 @router.post("/receive")
 def legacy_receive(body: ReceiveBody, db: Session = Depends(get_db)):
     result = _receive_stock(body.product_id, body.quantity, body.location, db,
                             idempotency_key=body.idempotency_key, lot_number=body.lot_number,
-                            unit_cost=body.unit_cost, expiry_date=body.expiry_date, supplier_id=body.supplier_id)
+                            unit_cost=body.unit_cost, expiry_date=body.expiry_date, supplier_id=body.supplier_id,
+                            purchase_bill_line_id=body.purchase_bill_line_id)
     balances = result["balances"]
     return {"item_id": body.product_id, "balances": {**balances, "total": balances["showcase"]+balances["godown"]},
             "callbacks": result["callbacks"]}
@@ -1818,9 +1941,11 @@ def _sales_bill(db: Session, bill_id: uuid.UUID) -> dict:
                 shop=_shop(db), bill=bill_id)
     bill["lines"] = [{"id": r["id"], "item_id": r["product_id"], "product_id": r["product_id"],
                        "item_name": r["product_name_snapshot"], "item_size": None,
-                       "label": r["product_name_snapshot"], "unit": r["unit"], "qty": r["quantity"],
+                       "label": r["product_name_snapshot"], "brand_snapshot": r["brand_snapshot"],
+                       "unit": r["unit"], "qty": r["quantity"],
                        "quantity": r["quantity"], "unit_price_inr": r["selling_price_snapshot"],
-                       "amount_inr": r["line_total"], "line_total": r["line_total"]} for r in rows]
+                       "amount_inr": r["line_total"], "line_total": r["line_total"],
+                       "tax": r["tax"], "tax_rate_snapshot": r["tax_rate_snapshot"]} for r in rows]
     bill.update({"status": "completed" if bill["bill_status"] == "posted" else bill["bill_status"],
                  "customer": bill["customer_name"], "total_inr": bill["grand_total"],
                  "completed_at": bill["bill_date"] if bill["bill_status"] == "posted" else None})
@@ -1868,7 +1993,7 @@ def create_purchase_bill(body: PurchaseIn, db: Session = Depends(get_db)):
     prepared = []
     subtotal = discount_total = tax_total = Decimal("0.00")
     for line in body.lines:
-        product = _one(db, "SELECT id,name,size_value,size_unit FROM products WHERE shop_id=:shop AND id=:id AND status='active'", shop=shop, id=line.product_id)
+        product = _one(db, "SELECT id,name,brand,size_value,size_unit FROM products WHERE shop_id=:shop AND id=:id AND status='active'", shop=shop, id=line.product_id)
         if not product:
             raise HTTPException(404, "product not found")
         gross = (line.quantity * line.unit_cost).quantize(Decimal("0.01"))
@@ -1879,7 +2004,7 @@ def create_purchase_bill(body: PurchaseIn, db: Session = Depends(get_db)):
         subtotal += gross
         discount_total += line.discount
         tax_total += tax
-        prepared.append((product, line, tax, total))
+        prepared.append((product, line, tax, total, line.tax_percent))
     try:
         bill = _one(db, """INSERT INTO purchase_bills(shop_id,supplier_id,bill_number,bill_date,due_date,
             subtotal,discount_total,tax_total,grand_total,payment_terms_snapshot)
@@ -1888,13 +2013,14 @@ def create_purchase_bill(body: PurchaseIn, db: Session = Depends(get_db)):
             due_date=body.due_date, subtotal=subtotal, discount=discount_total, tax=tax_total,
             total=subtotal-discount_total+tax_total, terms=body.payment_terms_snapshot)
         result_lines = []
-        for product, line, tax, total in prepared:
+        for product, line, tax, total, tax_rate in prepared:
             result_lines.append(_one(db, """INSERT INTO purchase_bill_lines(shop_id,purchase_bill_id,product_id,
-                description_snapshot,quantity,unit,unit_cost,discount,tax,line_total)
-                VALUES(:shop,:bill,:product,:description,:quantity,:unit,:cost,:discount,:tax,:total) RETURNING *""",
-                shop=shop, bill=bill["id"], product=product["id"], description=line.description or _product_label(product),
+                product_name_snapshot,brand_snapshot,description_snapshot,quantity,unit,unit_cost,discount,tax,tax_rate_snapshot,line_total)
+                VALUES(:shop,:bill,:product,:product_name,:brand,:description,:quantity,:unit,:cost,:discount,:tax,:tax_rate,:total) RETURNING *""",
+                shop=shop, bill=bill["id"], product=product["id"], product_name=product["name"],
+                brand=product["brand"], description=line.description or _product_label(product),
                 quantity=line.quantity, unit=line.unit, cost=line.unit_cost, discount=line.discount,
-                tax=tax, total=total))
+                tax=tax, tax_rate=tax_rate, total=total))
         _audit(db, "purchase_bill.drafted", "purchase_bill", bill["id"], "Created purchase bill draft", after=bill)
         db.commit()
         bill["lines"] = result_lines
@@ -1915,37 +2041,12 @@ def post_purchase_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
         return get_purchase_bill(bill_id, db)
     if bill["status"] != "draft":
         raise HTTPException(409, "only draft purchase bills can be posted")
-    godown = _locations(db)["godown"]
-    lines = _all(db, "SELECT * FROM purchase_bill_lines WHERE shop_id=:shop AND purchase_bill_id=:bill FOR UPDATE", shop=shop, bill=bill_id)
-    callback_ids = []
     db.execute(text("UPDATE purchase_bills SET status='posted' WHERE shop_id=:shop AND id=:id"),
                {"shop": shop, "id": bill_id})
-    for line in lines:
-        product = _one(db, "SELECT base_unit FROM products WHERE shop_id=:shop AND id=:id", shop=shop, id=line["product_id"])
-        previous_total = _one(db, "SELECT COALESCE(sum(quantity),0) AS quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:id",
-                              shop=shop, id=line["product_id"])["quantity"]
-        remaining = Decimal(line["quantity"]) - Decimal(line["received_quantity"])
-        if remaining > 0:
-            if line["unit"] != product["base_unit"]:
-                raise HTTPException(409, "purchase line unit must match the product base unit before receiving stock")
-            inventory_service.receive_stock(db, product_id=line["product_id"], location_id=godown,
-                quantity=remaining, unit=line["unit"], supplier_id=bill["supplier_id"],
-                purchase_bill_line_id=line["id"], unit_cost=line["unit_cost"],
-                idempotency_key=f"purchase.post:{bill_id}:{line['id']}", transactional=False)
-        if previous_total == 0 and remaining > 0:
-            waiting = _all(db, "SELECT id,status FROM customer_requests WHERE shop_id=:shop AND resolved_product_id=:product AND status='waiting' FOR UPDATE",
-                           shop=shop, product=line["product_id"])
-            for request in waiting:
-                db.execute(text("UPDATE customer_requests SET status='available',fulfilled_at=now() WHERE shop_id=:shop AND id=:id"),
-                           {"shop": shop, "id": request["id"]})
-                _audit(db, "customer_request.available", "customer_request", request["id"], "Requested item received from supplier",
-                       before={"status": request["status"]}, after={"status": "available"})
-                callback_ids.append(request["id"])
     result = _one(db, "SELECT * FROM purchase_bills WHERE shop_id=:shop AND id=:id", shop=shop, id=bill_id)
-    _audit(db, "purchase_bill.posted", "purchase_bill", bill_id, "Posted purchase bill and received stock", after=result)
+    _audit(db, "purchase_bill.posted", "purchase_bill", bill_id, "Posted supplier purchase bill; stock awaits physical receipt", after=result)
     db.commit()
-    result["callbacks"] = [request_detail(request_id, db) for request_id in callback_ids]
-    return result
+    return get_purchase_bill(bill_id, db)
 
 
 @router.post("/sample-data")
@@ -1993,9 +2094,11 @@ def load_sample_store(db: Session = Depends(get_db)):
         for i, name in enumerate(product_names):
             price = Decimal(80 + (i * 37) % 920)
             reorder = Decimal(3 if name in attention else 0)
-            product = _one(db, """INSERT INTO products(shop_id,name,brand,base_unit,current_selling_price)
-                VALUES(:shop,:name,:brand,'pcs',:price) RETURNING id""", shop=shop, name=name,
-                brand="Munshi Select" if i % 2 == 0 else "OEM", price=price)
+            sample_brand = "Munshi Select" if i % 2 == 0 else "OEM"
+            sample_identity = _product_identity_key(name, sample_brand, None, None, None, "pcs")
+            product = _one(db, """INSERT INTO products(shop_id,name,brand,identity_key,base_unit,current_selling_price)
+                VALUES(:shop,:name,:brand,:identity_key,'pcs',:price) RETURNING id""", shop=shop, name=name,
+                brand=sample_brand, identity_key=sample_identity, price=price)
             _set_reorder_level(db, product["id"], reorder)
             alias = name.replace(" ", " ").casefold()
             db.execute(text("INSERT INTO product_aliases(shop_id,product_id,alias,normalized_alias,language) VALUES(:shop,:product,:alias,:normalized,'en')"),
@@ -2192,18 +2295,40 @@ async def preview_import(module: str, request: Request, file_name: str = Query(d
     if len(records) > 5000:
         raise HTTPException(422, "imports are limited to 5000 rows")
     headers = set(records[0]) if records else set()
-    required = {"name", "base_unit"} if module == "products" else {"name"}
+    required = {"name", "base_unit", "brand"} if module == "products" else {"name"}
     if not required.issubset(headers):
         raise HTTPException(422, f"missing required columns: {', '.join(sorted(required-headers))}")
     table = {"products": "products", "customers": "customers", "suppliers": "suppliers"}[module]
     rows = []
     seen_names: set[str] = set()
+    seen_product_identities: set[str] = set()
     for index, raw in enumerate(records, 2):
         normalized = {str(k).strip(): (str(v).strip() if v is not None and str(v).strip() else None) for k, v in raw.items() if k}
         errors = []
         name = normalized.get("name")
         if not name:
             errors.append("name is required")
+        elif module == "products":
+            brand = (normalized.get("brand") or "").strip()
+            if not brand:
+                errors.append("brand is required")
+            else:
+                try:
+                    size_value = Decimal(normalized["size_value"]) if normalized.get("size_value") else None
+                    identity_key = _product_identity_key(name, brand, size_value,
+                        normalized.get("size_unit"), normalized.get("variant"), normalized.get("base_unit") or "pcs")
+                    if identity_key in seen_product_identities:
+                        errors.append("duplicate product identity in this upload")
+                    else:
+                        seen_product_identities.add(identity_key)
+                        try:
+                            _assert_product_identity_available(db, name=name, brand=brand,
+                                size_value=size_value, size_unit=normalized.get("size_unit"),
+                                variant=normalized.get("variant"), base_unit=normalized.get("base_unit") or "pcs")
+                        except HTTPException as exc:
+                            errors.append(str(exc.detail))
+                except Exception:
+                    errors.append("size_value must be numeric")
         else:
             normalized_name = name.casefold()
             if normalized_name in seen_names or _one(db, f"SELECT id FROM {table} WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=_shop(db), name=name):
@@ -2256,25 +2381,20 @@ def commit_import(job_id: uuid.UUID, db: Session = Depends(get_db)):
         for row in rows:
             values = row["normalized_data"]
             module = job["module"]
-            if _one(db, f"SELECT id FROM {module} WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=shop, name=values["name"]):
-                raise HTTPException(409, f"row {row['row_number']}: name now exists; create a new preview")
             if module == "products":
-                entity = _one(db, """INSERT INTO products(shop_id,name,base_unit,brand,product_code,size_value,size_unit,
-                    description,current_selling_price,tax_rate) VALUES(:shop,:name,:unit,:brand,:code,:size,:size_unit,:description,:price,:tax) RETURNING id""",
-                    tax=Decimal(values["tax_rate"]) if values.get("tax_rate") else None,
-                    shop=shop, name=values["name"], unit=values.get("base_unit") or "pcs", brand=values.get("brand"),
-                    code=values.get("product_code"), size=Decimal(values["size_value"]) if values.get("size_value") else None,
-                    size_unit=values.get("size_unit"), description=values.get("description"),
-                    price=Decimal(values["current_selling_price"]) if values.get("current_selling_price") else None)
-                _set_reorder_level(db, entity["id"], Decimal(values.get("reorder_level") or 0))
-                for alias in dict.fromkeys(a.strip() for a in (values.get("aliases") or "").split("|") if a.strip()):
-                    db.execute(text("INSERT INTO product_aliases(shop_id,product_id,alias,normalized_alias,source) VALUES(:shop,:product,:alias,:normalized,'import')"),
-                               {"shop": shop, "product": entity["id"], "alias": alias,
-                                "normalized": " ".join(alias.casefold().split())})
-                if values.get("current_selling_price"):
-                    db.execute(text("INSERT INTO product_price_history(shop_id,product_id,old_price,new_price,effective_at,source) VALUES(:shop,:product,NULL,:price,now(),'import')"),
-                               {"shop": shop, "product": entity["id"], "price": Decimal(values["current_selling_price"])})
+                aliases = [a.strip() for a in (values.get("aliases") or "").split("|") if a.strip()]
+                imported = ProductIn(name=values["name"], brand=values["brand"],
+                    base_unit=values.get("base_unit") or "pcs", product_code=values.get("product_code"),
+                    size_value=Decimal(values["size_value"]) if values.get("size_value") else None,
+                    size_unit=values.get("size_unit"), variant=values.get("variant"),
+                    description=values.get("description"),
+                    current_selling_price=Decimal(values["current_selling_price"]) if values.get("current_selling_price") else None,
+                    tax_rate=Decimal(values["tax_rate"]) if values.get("tax_rate") else None,
+                    reorder_level=Decimal(values.get("reorder_level") or 0), aliases=aliases)
+                entity = _create_product(imported, db, commit=False)
             else:
+                if _one(db, f"SELECT id FROM {module} WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=shop, name=values["name"]):
+                    raise HTTPException(409, f"row {row['row_number']}: name now exists; create a new preview")
                 entity = _one(db, f"INSERT INTO {module}(shop_id,name,phone,email,address) VALUES(:shop,:name,:phone,:email,:address) RETURNING id",
                     shop=shop, name=values["name"], phone=values.get("phone"), email=values.get("email"), address=values.get("address"))
             db.execute(text("""UPDATE import_rows SET validation_status='committed',committed_entity_type=:type,
@@ -2292,7 +2412,7 @@ def commit_import(job_id: uuid.UUID, db: Session = Depends(get_db)):
 
 
 def _contact_export(db: Session, module: str):
-    fields = {"products": ("name", "base_unit", "brand", "product_code", "size_value", "size_unit", "description", "current_selling_price", "tax_rate", "reorder_level", "aliases"),
+    fields = {"products": ("name", "base_unit", "brand", "product_code", "size_value", "size_unit", "variant", "description", "current_selling_price", "tax_rate", "reorder_level", "aliases"),
               "customers": ("name", "phone", "email", "address", "customer_type", "notes"),
               "suppliers": ("name", "contact_person", "phone", "email", "address", "payment_terms", "notes")}[module]
     selected = tuple(field for field in fields if field != "aliases")
@@ -2315,7 +2435,7 @@ def _contact_export(db: Session, module: str):
 
 # Read-only exports of shop records; each query is filtered by shop.
 REPORT_EXPORTS = {
-    "inventory": ("""SELECT p.name,p.product_code,p.base_unit,COALESCE(sc.quantity,0) AS showcase,
+    "inventory": ("""SELECT p.name,p.brand,p.product_code,p.base_unit,COALESCE(sc.quantity,0) AS showcase,
         COALESCE(gd.quantity,0) AS godown,COALESCE(sc.quantity,0)+COALESCE(gd.quantity,0) AS total,
         COALESCE(rt.minimum_quantity,0) AS reorder_level,p.current_selling_price,p.tax_rate
         FROM products p
@@ -2325,7 +2445,7 @@ REPORT_EXPORTS = {
           AND gd.location_id=(SELECT id FROM stock_locations WHERE shop_id=p.shop_id AND name='Godown')
         LEFT JOIN inventory_reorder_thresholds rt ON rt.shop_id=p.shop_id AND rt.product_id=p.id
         WHERE p.shop_id=:shop AND p.status='active' ORDER BY p.name"""),
-    "lots": ("""SELECT p.name AS product,b.supplier_lot_number AS lot,l.name AS location,s.name AS supplier,
+    "lots": ("""SELECT p.name AS product,p.brand AS brand,b.id AS internal_lot_id,l.name AS location,s.name AS supplier,
         b.received_at,b.received_quantity,b.remaining_quantity,b.unit,b.unit_cost_snapshot AS unit_cost,b.expiry_date
         FROM stock_batches b JOIN products p ON p.shop_id=b.shop_id AND p.id=b.product_id
         JOIN stock_locations l ON l.shop_id=b.shop_id AND l.id=b.location_id

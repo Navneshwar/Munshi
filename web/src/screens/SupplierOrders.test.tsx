@@ -16,13 +16,17 @@ describe('Supplier orders', () => {
     })
   })
 
-  it('previews the returned draft and waits for an explicit WhatsApp click', async () => {
+  it('previews the returned draft and waits for explicit WhatsApp send confirmation', async () => {
     render(<SupplierOrders orders={[order(2, 'Ravi')]} />)
     fireEvent.click(screen.getByRole('button', { name: 'Send on WhatsApp' }))
 
     expect(await screen.findByText(/Vanakkam Ravi, order:/)).toBeTruthy()
-    const link = screen.getByRole('link', { name: 'Open WhatsApp' })
+    const link = screen.getByRole('link', { name: 'Send on WhatsApp' })
     expect(link.getAttribute('href')).toBe('https://wa.me/919000000001?text=sample')
+    expect((screen.getByRole('button', { name: 'I sent it' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(link)
+    fireEvent.click(screen.getByRole('button', { name: 'I sent it' }))
+    expect(screen.getByRole('button', { name: 'Marked sent' })).toBeTruthy()
     expect(link.getAttribute('target')).toBe('_blank')
   })
 

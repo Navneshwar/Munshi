@@ -66,3 +66,13 @@ def test_purchase_duplicate_supplier_bill_number_conflicts(db):
     service.create(db, payload)
     with pytest.raises(actions.Conflict, match="supplier bill number already exists"):
         service.create(db, payload)
+
+def test_purchase_percentage_tax_is_calculated_and_rate_is_snapshotted(db):
+    supplier, item, payload = _payload(db)
+    payload["lines"][0].pop("tax")
+    payload["lines"][0]["tax_percent"] = Decimal("18.00")
+
+    draft = service.create(db, payload)
+
+    assert draft["lines"][0]["tax"] == Decimal("6.39")
+    assert draft["lines"][0]["tax_rate_snapshot"] == Decimal("18.00")

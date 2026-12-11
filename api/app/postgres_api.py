@@ -1022,7 +1022,18 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
                   "reply_ta": f"Bill mudinjiduchu. Total ₹{bill_result['total_inr']}.",
                   "reply_en": f"Bill completed. Total ₹{bill_result['total_inr']}."}
     elif payload.get("type") == "purchase":
-        purchase = purchasing_service.post(db, uuid.UUID(payload["purchase_id"]), transactional=False)
+        purchase_id = uuid.UUID(payload["purchase_id"])
+        purchase = purchasing_service.post(db, purchase_id, transactional=False)
+        line = next((item for item in purchase["lines"]
+                     if str(item["product_id"]) == str(payload["product_id"])), None)
+        if not line:
+            raise HTTPException(409, "purchase proposal no longer matches its bill line")
+        inventory_service.receive_stock(db, product_id=uuid.UUID(payload["product_id"]),
+            location_id=_locations(db)["godown"], quantity=Decimal(str(payload["quantity"])),
+            unit=line["unit"], supplier_id=uuid.UUID(payload["supplier_id"]),
+            purchase_bill_line_id=uuid.UUID(str(line["id"])), unit_cost=Decimal(str(line["unit_cost"])),
+            idempotency_key=f"voice-purchase-receipt:{proposal_id}", transactional=False)
+        purchase = purchasing_service.get_bill(db, purchase_id)
         result = {"ok": True, "intent": "receive_stock", "purchase": purchase,
                   "reply_ta": "Stock receive panni Godown-la add pannitten.",
                   "reply_en": f"Purchase received into Godown. Total ₹{purchase['grand_total']}."}

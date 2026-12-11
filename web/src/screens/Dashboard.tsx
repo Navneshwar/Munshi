@@ -98,7 +98,7 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
 
   return <section className={screen}>
     <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-      <div><h1 className="m-0 text-[30px] leading-tight font-bold tracking-[-1.05px] sm:text-[34px]">{greeting()}</h1><p className="mt-1.5 mb-0 text-sm text-muted sm:text-[15px]">Here’s what’s happening at {shopName || 'your shop'} today.</p></div>
+      <div><h1 className="m-0 text-[30px] leading-tight font-bold tracking-[-1.05px] sm:text-[34px]">{greeting()}</h1><p className="mt-1.5 mb-0 text-sm text-muted sm:text-[15px]">Today at {shopName || 'your shop'}: sales, waiting customers and what to reorder.</p></div>
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex min-h-11 items-center gap-2.5 rounded-lg border border-line bg-white px-3.5 text-sm font-semibold text-muted"><Icon name="calendar" size={17} className="text-pine" />{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</div>
         <button className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold text-pine hover:bg-canvas disabled:opacity-50" disabled={busy} onClick={() => void refresh()}>Refresh</button>
@@ -106,7 +106,7 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
     </div>
     {busy && !briefing && <p className={`${card} p-5 text-sm text-muted`}>Loading your shop overview…</p>}
     {error && <div className="mb-5 rounded-lg bg-[#fbf0df] p-3 text-sm font-medium text-[#724616]" role="alert">{error} <button className={`${textLink} border-0 bg-transparent p-0`} onClick={() => void refresh()}>Try again</button></div>}
-    {finance && !finance.opening_set && <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-mint px-4 py-3 text-left hover:bg-[#e1eee4]" onClick={() => onNavigate('Finance')}><span><strong className="block">Set up your business capital</strong><small className="text-muted">Enter the starting corpus to begin tracking money in, money out, and profit/loss.</small></span><span className="font-semibold text-pine">Set up capital →</span></button>}
+    {finance && !finance.opening_set && <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-mint px-4 py-3 text-left hover:bg-[#e1eee4]" onClick={() => onNavigate('Finance')}><span><strong className="block">Set up your business capital</strong><small className="text-muted">Enter the cash the business started with, so Munshi can track money in, money out and profit.</small></span><span className="font-semibold text-pine">Set up capital</span></button>}
     {briefing && <>
       <Balance onOpen={onOpenBalance} />
       <div className="mb-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-3.5" aria-label="Shop overview metrics">

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { getMe } from '../api'
+import Landing from './Landing'
 import {
   hasSession, initAuth, onSessionChange, resendConfirmation, sendLink, sendReset, signInPassword, signOut, signUpPassword, updatePassword,
 } from '../auth'
@@ -48,6 +49,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const [sent, setSent] = useState<Sent | null>(null)
   const [wait, setWait] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [landing, setLanding] = useState(!/type=recovery/.test(window.location.hash))
   const viewRef = useRef(view)
   viewRef.current = view
 
@@ -141,6 +143,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       <button className="login-link" onClick={() => go(sent.kind === 'confirm' ? 'create' : 'password')}>Use a different email</button>
     </Shell>
   }
+
+  if (landing && view !== 'reset') return <Landing onSignIn={() => { go('password'); setLanding(false) }} onCreate={() => { go('create'); setLanding(false) }} />
 
   const needsPassword = view === 'password' || view === 'create' || view === 'reset'
   const button = { password: 'Sign in', link: 'Email me a link', create: 'Create account', forgot: 'Email me a reset link', reset: 'Save password' }[view]

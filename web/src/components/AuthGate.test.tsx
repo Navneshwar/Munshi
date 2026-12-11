@@ -9,6 +9,11 @@ const auth = vi.hoisted(() => ({
 vi.mock('../auth', () => auth)
 vi.mock('../api', () => ({ getMe: vi.fn().mockResolvedValue({ auth: true, role: 'owner', email: 'a@x.com' }) }))
 
+// Signed-out visitors see the landing page first; its "I already have an account" button opens the sign-in form.
+const openSignIn = async () => {
+  render(<AuthGate><p>the app</p></AuthGate>)
+  fireEvent.click(await screen.findByRole('button', { name: 'I already have an account' }))
+}
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 
 describe('AuthGate', () => {
@@ -23,8 +28,22 @@ describe('AuthGate', () => {
     expect(await screen.findByText('the app')).toBeTruthy()
   })
 
-  it('signs in with email and password', async () => {
+  it('shows the landing page before the sign-in form, and its buttons open sign-in or sign-up', async () => {
     render(<AuthGate><p>the app</p></AuthGate>)
+    expect(await screen.findByRole('heading', { name: 'Say it at the counter. Munshi writes it down.' })).toBeTruthy()
+    expect(screen.queryByLabelText('Email')).toBeNull()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Create a free account' })[0])
+    expect(await screen.findByText('Create your account')).toBeTruthy()
+  })
+
+  it('the landing Sign in button opens the password form', async () => {
+    render(<AuthGate><p>the app</p></AuthGate>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByText('Welcome back')).toBeTruthy()
+  })
+
+  it('signs in with email and password', async () => {
+    await openSignIn()
     await screen.findByText('Welcome back')
     type('Email', ' owner@x.com '); type('Password', 'hunter2hunter2')
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
@@ -33,7 +52,7 @@ describe('AuthGate', () => {
 
   it('explains a wrong password in plain words', async () => {
     auth.signInPassword.mockRejectedValue(new Error('Invalid login credentials'))
-    render(<AuthGate><p>the app</p></AuthGate>)
+    await openSignIn()
     await screen.findByText('Welcome back')
     type('Email', 'a@x.com'); type('Password', 'wrongwrong')
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
@@ -41,7 +60,7 @@ describe('AuthGate', () => {
   })
 
   it('sends a sign-in link from the email link tab', async () => {
-    render(<AuthGate><p>the app</p></AuthGate>)
+    await openSignIn()
     fireEvent.click(await screen.findByRole('tab', { name: 'Email link' }))
     type('Email', 'owner@x.com')
     fireEvent.click(screen.getByRole('button', { name: 'Email me a link' }))
@@ -51,7 +70,7 @@ describe('AuthGate', () => {
   })
 
   it('creates an account only with a long enough password, then asks to confirm the email', async () => {
-    render(<AuthGate><p>the app</p></AuthGate>)
+    await openSignIn()
     fireEvent.click(await screen.findByRole('button', { name: 'Create an account' }))
     type('Email', 'new@x.com'); type('Password', 'short')
     fireEvent.submit(screen.getByRole('button', { name: 'Create account' }).closest('form')!)
@@ -64,7 +83,7 @@ describe('AuthGate', () => {
 
   it('shows a friendly message when the email limit is hit', async () => {
     auth.sendReset.mockRejectedValue(new Error('email rate limit exceeded'))
-    render(<AuthGate><p>the app</p></AuthGate>)
+    await openSignIn()
     fireEvent.click(await screen.findByRole('button', { name: 'Forgot password?' }))
     type('Email', 'a@x.com')
     fireEvent.click(screen.getByRole('button', { name: 'Email me a reset link' }))
@@ -73,7 +92,7 @@ describe('AuthGate', () => {
 
   it('ignores the INITIAL_SESSION event Supabase sends on subscribe, so clicks are not undone', async () => {
     auth.onSessionChange.mockImplementation(((callback: (event: string, signedIn: boolean) => void) => { callback('INITIAL_SESSION', false); return () => {} }) as never)
-    render(<AuthGate><p>the app</p></AuthGate>)
+    await openSignIn()
     fireEvent.click(await screen.findByRole('tab', { name: 'Email link' }))
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(screen.getByRole('tab', { name: 'Email link' }).getAttribute('aria-selected')).toBe('true')
@@ -86,7 +105,7 @@ describe('AuthGate', () => {
   it('enters the app on SIGNED_IN and returns to the login on SIGNED_OUT', async () => {
     let fire: (event: string, signedIn: boolean) => void = () => {}
     auth.onSessionChange.mockImplementation(((callback: typeof fire) => { fire = callback; return () => {} }) as never)
-    render(<AuthGate><p>the app</p></AuthGate>)
+    await openSignIn()
     await screen.findByText('Welcome back')
     await act(async () => { fire('SIGNED_IN', true) })
     expect(await screen.findByText('the app')).toBeTruthy()
@@ -95,7 +114,7 @@ describe('AuthGate', () => {
   })
 
   it('Show and Hide toggle the password field', async () => {
-    render(<AuthGate><p>the app</p></AuthGate>)
+    await openSignIn()
     await screen.findByText('Welcome back')
     const field = screen.getByLabelText('Password') as HTMLInputElement
     expect(field.type).toBe('password')
@@ -106,7 +125,7 @@ describe('AuthGate', () => {
   })
 
   it('moves between tabs and back links', async () => {
-    render(<AuthGate><p>the app</p></AuthGate>)
+    await openSignIn()
     fireEvent.click(await screen.findByRole('tab', { name: 'Email link' }))
     expect(screen.queryByLabelText('Password')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Password' }))
@@ -120,7 +139,7 @@ describe('AuthGate', () => {
   })
 
   it('Send again waits 60 seconds, and Use a different email returns to the form', async () => {
-    render(<AuthGate><p>the app</p></AuthGate>)
+    await openSignIn()
     fireEvent.click(await screen.findByRole('button', { name: 'Forgot password?' }))
     type('Email', 'a@x.com')
     fireEvent.click(screen.getByRole('button', { name: 'Email me a reset link' }))
@@ -132,7 +151,7 @@ describe('AuthGate', () => {
 
   it('resends the confirmation email for a new account', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    render(<AuthGate><p>the app</p></AuthGate>)
+    await openSignIn()
     fireEvent.click(await screen.findByRole('button', { name: 'Create an account' }))
     type('Email', 'new@x.com'); type('Password', 'long-enough-password')
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }))

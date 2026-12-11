@@ -1,5 +1,6 @@
 """Every reply Munshi speaks: Tanglish (spoken) + English (shown underneath).
 The Tamil lines must be checked by a fluent speaker before the demo."""
+from decimal import Decimal
 
 
 def _r(ta: str, en: str) -> dict:
@@ -47,18 +48,27 @@ def move_done(showcase: int, godown: int) -> dict:
               f"Done. Showcase {showcase}, godown {godown}.")
 
 
-def not_enough(location: str, have: int) -> dict:
-    return _r(f"{location}-la {have} thaan irukku.", f"Only {have} in the {location}.")
+def not_enough(location: str, have: Decimal) -> dict:
+    have = Decimal(str(have)).normalize()
+    return _r(f"{location}-la {have:f} thaan irukku.",
+              f"Only {have:f} in the {location}.")
 
 
-def shortage(godown: int) -> dict:
-    return _r(f"Seri. Godown-la {godown} irukku.", f"Noted. {godown} left in the godown.")
+def shortage(godown: Decimal) -> dict:
+    godown = Decimal(str(godown)).normalize()
+    return _r(f"Seri. Godown-la {godown:f} irukku.",
+              f"Noted. {godown:f} left in the godown.")
 
 
-def stock_answer(showcase: int, godown: int) -> dict:
+def stock_answer(showcase: Decimal, godown: Decimal) -> dict:
+    showcase = Decimal(str(showcase)).normalize()
+    godown = Decimal(str(godown)).normalize()
     total = showcase + godown
-    return _r(f"Showcase-la {showcase}, godown-la {godown}, mottham {total}.",
-              f"Showcase {showcase}, godown {godown}, total {total}.")
+
+    return _r(
+        f"Showcase-la {showcase:f}, godown-la {godown:f}, mottham {total:f}.",
+        f"Showcase {showcase:f}, godown {godown:f}, total {total:f}.",
+    )
 
 
 def which_one() -> dict:

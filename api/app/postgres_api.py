@@ -5,17 +5,17 @@ PostgreSQL requests use this module so queries target the approved DDL.
 """
 from __future__ import annotations
 
-import hashlib
 import csv
+import hashlib
 import io
 import json
 import os
-import uuid
 import unicodedata
+import uuid
 from datetime import date, datetime, timezone
-from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
@@ -27,9 +27,9 @@ from sqlalchemy.orm import Session
 
 from .db import DEFAULT_SHOP_ID, get_db
 from .modules.billing import service as billing_service
-from .sample_history import add_history as add_sample_history
 from .modules.inventory import service as inventory_service
 from .modules.purchasing import service as purchasing_service
+from .sample_history import add_history as add_sample_history
 
 router = APIRouter()
 
@@ -340,7 +340,7 @@ def _turn(db: Session, session_id: uuid.UUID, direction: str, transcript: str, i
         "intent": intent, "status": status, "slots": json.dumps(slots or {}, default=str)})
 
 
-def _find_product(db: Session, phrase: str | None, requested_size: str | None = None):
+def _find_product(db: Session, phrase: str | None, requested_size: str | None = None, requested_brand: str | None = None):
     if not phrase:
         return None, []
     from rapidfuzz import fuzz
@@ -356,12 +356,21 @@ def _find_product(db: Session, phrase: str | None, requested_size: str | None = 
           AND (:has_size=false OR (p.size_value=:size_value AND lower(p.size_unit)=lower(:size_unit)))
         ORDER BY p.name,p.id""", shop=_shop(db), has_size=bool(requested_size),
         size_value=size_value, size_unit=size_unit)
+    if requested_brand:
+        wanted_brand = requested_brand.strip().casefold()
+        products = [p for p in products if str(p.get("brand") or "").strip().casefold() == wanted_brand]
     exact = [p for p in products if normalized == " ".join(p["name"].casefold().split()) or
              normalized in {" ".join(a.casefold().split()) for a in p["aliases"]}]
     if len(exact) == 1:
         return exact[0], []
     if len(exact) > 1:
         return None, exact
+    # Do not let fuzzy matching select one of several same-name products from
+    # different brands. The caller must ask the owner to specify the brand.
+    if not requested_brand:
+        name_matches = [p for p in products if normalized == " ".join(str(p["name"]).casefold().split())]
+        if len({str(p.get("brand") or "").casefold() for p in name_matches}) > 1:
+            return None, name_matches
     short_query = len(normalized.split()) == 1 and len(normalized) <= 4
     def score(candidate: str) -> float:
         return max(fuzz.token_set_ratio(normalized, candidate.casefold()),
@@ -482,7 +491,7 @@ def _item_resolves(db: Session, parsed: dict) -> bool:
     """True when the spoken item phrase is recognised by the catalogue (one product or candidates)."""
     if not parsed.get("item"):
         return False
-    product, candidates = _find_product(db, parsed["item"], parsed.get("size"))
+    product, candidates = _find_product(db, parsed["item"], parsed.get("size"), parsed.get("brand"))
     return product is not None or bool(candidates)
 
 
@@ -534,6 +543,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
 
     names = [x["name"] for x in _all(db, "SELECT name FROM customers WHERE shop_id=:shop AND status='active'", shop=_shop(db))]
     suppliers = [x["name"] for x in _all(db, "SELECT name FROM suppliers WHERE shop_id=:shop AND status='active'", shop=_shop(db))]
+    brands = [x["brand"] for x in _all(db, "SELECT DISTINCT brand FROM products WHERE shop_id=:shop AND status='active' AND brand IS NOT NULL AND btrim(brand)<>'' ORDER BY brand", shop=_shop(db))]
     pending = _pending_proposal(db)
     text_input = body.text.strip()
 
@@ -556,6 +566,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         pending=pending is not None,
         customers=names,
         suppliers=suppliers,
+        brands=brands,
         session_id=str(session_id),
         prior_statuses=prior_statuses,
     )
@@ -589,7 +600,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         }
 
     # 3. Interpret THIS utterance on its own first; old context is applied afterwards.
-    parsed = parser_rules.parse(text_input, pending is not None, names, suppliers)
+    parsed = parser_rules.parse(text_input, pending is not None, names, suppliers, brands)
     if parsed["intent"] == "unknown" and len(operations) == 1:
         slots = voice_legacy_adapter.slots_for_operation(operations[0])
         if slots is not None and slots["intent"] != "unknown":
@@ -598,7 +609,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
             # Understood, but conditional/dependent/unsupported: say so instead of guessing.
             return {**replies.not_supported_yet(), "intent": "unknown"}
     if parsed["intent"] == "unknown" and parser_llm.provider():
-        parsed = parser_llm.parse(text_input, pending is not None, names, suppliers) or parsed
+        parsed = parser_llm.parse(text_input, pending is not None, names, suppliers, brands) or parsed
     if isinstance(parsed.get("qty"), float) and parsed["qty"].is_integer():
         parsed["qty"] = int(parsed["qty"])
 
@@ -739,13 +750,17 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         if intent == "receive_stock" and (not parsed.get("qty") or parsed.get("unit_cost") is None):
             return {"intent": intent, "reply_ta": "Evlo stock vandhudhu, oru unit cost evlo?", "reply_en": "How much stock arrived, and what is the cost per unit?",
                     "_clarification_slots": parsed}
-        product, candidates = (None, []) if body.item_id else _find_product(db, parsed.get("item"), parsed.get("size"))
+        product, candidates = (None, []) if body.item_id else _find_product(db, parsed.get("item"), parsed.get("size"), parsed.get("brand"))
         chosen_id = body.item_id or (uuid.UUID(parsed["item_id"]) if parsed.get("item_id") else None)
         if chosen_id:
             product = _one(db, "SELECT * FROM products WHERE shop_id=:shop AND id=:id AND status='active'", shop=_shop(db), id=chosen_id)
+            if product and parsed.get("brand") and str(product.get("brand") or "").casefold() != str(parsed["brand"]).casefold():
+                return {**replies.which_one(), "intent": intent,
+                        "candidates": [{"item_id": product["id"], "label": f"{product['name']} ({product.get('brand') or 'Brand not recorded'})"}],
+                        "_clarification_slots": parsed}
         if candidates:
             return {**replies.which_one(), "intent": intent,
-                    "candidates": [{"item_id": x["id"], "label": x["name"]} for x in candidates],
+                    "candidates": [{"item_id": x["id"], "label": f"{x['name']} ({x.get('brand') or 'Brand not recorded'})"} for x in candidates],
                     "_clarification_slots": parsed}
 
         if intent == "ask_stock" and not parsed.get("item") and not chosen_id:
@@ -813,7 +828,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
             if value["location_id"] == loc["showcase"]: b["showcase"] = value["quantity"]
             if value["location_id"] == loc["godown"]: b["godown"] = value["quantity"]
         if intent == "ask_stock":
-            return {**replies.stock_answer(int(b["showcase"]), int(b["godown"])),
+            return {**replies.stock_answer(b["showcase"], b["godown"]),
                     "intent": intent, "item": _legacy_item(db, product["id"])}
         if intent == "shortage":
             prop = _save_voice_proposal(db, "shortage", "product", product["id"], {"type": "shortage", "product_id": str(product["id"])})
@@ -826,7 +841,7 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
             if not qty or not parsed.get("from") or not parsed.get("to"):
                 return replies.did_not_hear()
             if b[parsed["from"]] < qty:
-                return replies.not_enough(parsed["from"], int(b[parsed["from"]]))
+                return replies.not_enough(parsed["from"], b[parsed["from"]])
             prop = _save_voice_proposal(db, "stock_transfer", "product", product["id"],
                 {"type": "move", "product_id": str(product["id"]), "quantity": qty,
                  "from": parsed["from"], "to": parsed["to"]})
@@ -1405,12 +1420,12 @@ def catalogue_products(q: str = "", category_id: uuid.UUID | None = None,
 
 
 @router.get("/catalogue/products/resolve")
-def resolve_product(q: str = Query(min_length=1, max_length=300), db: Session = Depends(get_db)):
-    product, candidates = _find_product(db, q)
+def resolve_product(q: str = Query(min_length=1, max_length=300), brand: str | None = Query(default=None, max_length=200), db: Session = Depends(get_db)):
+    product, candidates = _find_product(db, q, requested_brand=brand)
     if product:
         return {"status": "matched", "product": _legacy_item(db, product["id"])}
     return {"status": "ambiguous" if candidates else "not_found",
-            "candidates": [{"id": x["id"], "name": x["name"]} for x in candidates]}
+            "candidates": [{"id": x["id"], "name": x["name"], "brand": x.get("brand")} for x in candidates]}
 
 
 @router.get("/catalogue/products/{product_id}")

@@ -119,6 +119,7 @@ def orchestrate(
     pending: bool = False,
     customers: list[str] | None = None,
     suppliers: list[str] | None = None,
+    brands: list[str] | None = None,
     session_id: str | None = None,
     utterance_id: str | None = None,
     language_code: str | None = None,
@@ -168,12 +169,14 @@ def orchestrate(
 
     customers = customers or []
     suppliers = suppliers or []
+    brands = brands or []
     warnings: list[str] = []
 
     common_args = {
         "pending": pending,
         "customers": customers,
         "suppliers": suppliers,
+        "brands": brands,
         "session_id": session_id,
         "utterance_id": utterance_id,
         "language_code": language_code,

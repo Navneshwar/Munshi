@@ -124,6 +124,7 @@ class EntityReference(StrictModel):
 
 class OperationTarget(StrictModel):
     product_name: str | None = Field(default=None, max_length=200)
+    brand: str | None = Field(default=None, max_length=150)
     variant: str | None = Field(default=None, max_length=100)
     product_reference: EntityReference | None = None
     customer: EntityReference | None = None

@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -84,6 +83,7 @@ def slots_for_operation(operation: Operation) -> dict[str, Any] | None:
     return {
         "intent": operation.action.value,
         "item": operation.target.product_name,
+        "brand": operation.target.brand,
         "item_id": _entity_id(operation.target.product_reference),
         "size": operation.target.variant,
         "qty": _legacy_quantity(operation),
@@ -128,6 +128,7 @@ def _convert(operation: Operation) -> tuple[dict[str, Any] | None, str | None]:
     payload = {
         "intent": operation.action.value,
         "item": operation.target.product_name,
+        "brand": operation.target.brand,
         "item_id": _entity_id(product_reference),
         "size": operation.target.variant,
         "qty": quantity,

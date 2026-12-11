@@ -65,6 +65,7 @@ def _provenance(data: dict, transcript: str) -> list[FieldProvenance]:
     fields = (
         "intent",
         "item",
+        "brand",
         "size",
         "qty",
         "unit",
@@ -97,6 +98,7 @@ def interpret(
     *,
     pending: bool = False,
     customers: list[str] | None = None,
+    brands: list[str] | None = None,
     suppliers: list[str] | None = None,
     session_id: str | None = None,
     utterance_id: str | None = None,
@@ -111,6 +113,7 @@ def interpret(
         raise ValueError("Utterance text cannot be empty")
 
     customers = customers or []
+    brands = brands or []
     suppliers = suppliers or []
 
     # parser_rules imports the same normalise function it uses internally.
@@ -121,6 +124,7 @@ def interpret(
         pending=pending,
         customers=customers,
         suppliers=suppliers,
+        brands=brands,
     )
 
     action_value = parsed.get("intent", "unknown")
@@ -134,6 +138,7 @@ def interpret(
 
     target = OperationTarget(
         product_name=item,
+        brand=_optional_text(parsed.get("brand")),
         variant=size,
         product_reference=(
             EntityReference(

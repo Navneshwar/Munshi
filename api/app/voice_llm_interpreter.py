@@ -42,6 +42,7 @@ Return ONLY a JSON object with this structure:
       "id": "op1",
       "action": "move",
       "item": "anchor bolt",
+      "brand": null,
       "size": "8mm",
       "customer": null,
       "supplier": null,
@@ -93,6 +94,7 @@ Allowed operators: eq, ne, gt, gte, lt, lte.
 Dependencies must refer to another operation ID in this same response.
 Use dependencies only when one operation explicitly depends on another.
 
+Brand/company must be selected only from the supplied active brand catalogue and must match its canonical spelling exactly; otherwise use null. Never infer or invent a brand.
 Customer and supplier names must match the supplied lists exactly.
 If a name is unclear, use null.
 
@@ -202,6 +204,7 @@ def _operation(
     transcript: str,
     customers: list[str],
     suppliers: list[str],
+    brands: list[str],
 ) -> Operation:
     try:
         action = OperationAction(raw.get("action", "unknown"))
@@ -210,6 +213,8 @@ def _operation(
 
     item = _text(raw.get("item"))
     size = _text(raw.get("size"), 100)
+    raw_brand = _text(raw.get("brand"), 150)
+    brand = next((name for name in brands if raw_brand and name.casefold() == raw_brand.casefold()), None)
 
     customer = _text(raw.get("customer"))
     supplier = _text(raw.get("supplier"))
@@ -235,6 +240,7 @@ def _operation(
     provenance_fields = [
         "action",
         "item",
+        "brand",
         "size",
         "quantity",
         "customer",
@@ -248,6 +254,7 @@ def _operation(
         action=action,
         target=OperationTarget(
             product_name=item,
+            brand=brand,
             variant=size,
             product_reference=(
                 EntityReference(
@@ -293,6 +300,7 @@ def interpret(
     pending: bool = False,
     customers: list[str] | None = None,
     suppliers: list[str] | None = None,
+    brands: list[str] | None = None,
     session_id: str | None = None,
     utterance_id: str | None = None,
     language_code: str | None = None,
@@ -310,6 +318,7 @@ def interpret(
 
     customers = customers or []
     suppliers = suppliers or []
+    brands = brands or []
 
     data = parser_llm._chat(
         PROMPT,
@@ -318,6 +327,7 @@ def interpret(
             "pending": pending,
             "customers": customers,
             "suppliers": suppliers,
+            "brands": brands,
             "instructions": (
                 "Interpret every independent operation in the utterance. "
                 "Do not execute anything."
@@ -340,6 +350,7 @@ def interpret(
                 original,
                 customers,
                 suppliers,
+                brands,
             )
             for index, raw in enumerate(raw_operations, start=1)
             if isinstance(raw, dict)

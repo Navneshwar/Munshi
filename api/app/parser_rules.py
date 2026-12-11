@@ -136,7 +136,26 @@ def _intent(low: str, supplier: str | None, pending: bool) -> str:
     return "unknown"
 
 
-def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers: list[str] = ()) -> dict:
+def _known_brand(text: str, brands: list[str]) -> str | None:
+    """Return the exact canonical catalogue brand spoken in the utterance."""
+    folded = normalise(text).casefold()
+    matches = []
+    for brand in brands:
+        if not isinstance(brand, str) or not brand.strip():
+            continue
+        canonical = brand.strip()
+        phrase = normalise(canonical).casefold()
+        if phrase and re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", folded):
+            matches.append(canonical)
+    # Prefer the most specific (longest) catalogue phrase. A tie is ambiguous.
+    if not matches:
+        return None
+    longest = max(len(normalise(value)) for value in matches)
+    best = [value for value in matches if len(normalise(value)) == longest]
+    return best[0] if len({normalise(value).casefold() for value in best}) == 1 else None
+
+
+def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers: list[str] = (), brands: list[str] = ()) -> dict:
     norm = normalise(text)
     low = norm.lower()
     customer = _known_name(norm, list(customers))
@@ -144,6 +163,9 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
     intent = _intent(low, supplier, pending)
 
     size, rest = find_size(norm)
+    brand = _known_brand(rest, list(brands))
+    if brand:
+        rest = re.sub(rf"(?<![A-Za-z0-9]){re.escape(brand)}(?![A-Za-z0-9])", " ", rest, flags=re.IGNORECASE)
     frm, to = find_locations(norm)
     if intent == "move" or (frm and to and intent != "refused"):
         if frm and to:
@@ -186,6 +208,7 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
     return {
         "intent": intent,
         "item": item,
+        "brand": brand,
         "size": size,
         "qty": int(qty_match.group(1)) if qty_match else None,
         "unit": unit,

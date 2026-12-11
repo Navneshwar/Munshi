@@ -22,6 +22,7 @@ from .voice_schema import (
 CRITICAL_FIELDS = {
     "action",
     "target.product_name",
+    "target.brand",
     "target.variant",
     "target.customer",
     "target.supplier",
@@ -41,6 +42,7 @@ CRITICAL_FIELDS = {
 MERGE_FIELDS = (
     "action",
     "target.product_name",
+    "target.brand",
     "target.variant",
     "target.product_reference",
     "target.customer",

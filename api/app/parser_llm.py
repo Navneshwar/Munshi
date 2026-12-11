@@ -16,11 +16,11 @@ INTENTS = {"refused", "move", "shortage", "ask_stock", "ask_balance", "set_credi
 log = logging.getLogger(__name__)
 
 PROMPT = """You read one sentence a Tamil hardware-shop owner said (Tamil, English or Tanglish).
-Return only JSON with keys: intent, item, size, qty, unit, unit_cost, amount_inr, method, policy_type, from, to, customer, supplier.
+Return only JSON with keys: intent, item, brand, size, qty, unit, unit_cost, amount_inr, method, policy_type, from, to, customer, supplier.
 intent is one of: refused (customer asked, we did not have it, "illa"), move (move stock between godown and showcase),
 shortage (finished in showcase), ask_stock, ask_balance (ask what a known customer owes or what is owed to a known supplier), set_credit_policy (change the weekly or monthly limit for a known customer), briefing (what to order today), send_order (send order to a supplier),
 sale (record a sale), receive_stock (supplier delivered stock to the shop), record_payment (customer paid the shop or the shop paid a supplier), add_item, add_customer, add_supplier, yes, no, forget, unknown. "no" only if pending is true.
-item: item words in English without size or quantity. size like "3/4 inch" or "10 mm" (mukkal=3/4, arai=1/2, kaal=1/4).
+item: item words in English without brand, size or quantity. brand: canonical brand/company name only from the supplied active brands list; otherwise null. size like "3/4 inch" or "10 mm" (mukkal=3/4, arai=1/2, kaal=1/4).
 qty: integer (onnu 1, rendu 2, moonu 3, naalu 4, anju 5, aaru 6, ezhu 7, ettu 8, ombodhu 9, pathu 10, aimbadhu 50).
 unit: the counting unit the owner said with the quantity (pcs, box, packet, can, dozen ...), lower case, exactly as spoken; null if none was said. Never convert one unit into another.
 A "box" that is part of a product name (fuse box) is not the unit. unit_cost: per-unit purchase cost only if clearly stated, otherwise null.
@@ -104,9 +104,9 @@ def _chat(system: str, payload: dict) -> dict | None:
     return None
 
 
-def parse(text: str, pending: bool, customers: list[str], suppliers: list[str]) -> dict | None:
-    data = _chat(PROMPT, {"sentence": text, "pending": pending, "customers": customers, "suppliers": suppliers})
-    return clean(data, pending, customers, suppliers) if data is not None else None
+def parse(text: str, pending: bool, customers: list[str], suppliers: list[str], brands: list[str] = ()) -> dict | None:
+    data = _chat(PROMPT, {"sentence": text, "pending": pending, "customers": customers, "suppliers": suppliers, "brands": list(brands)})
+    return clean(data, pending, customers, suppliers, brands) if data is not None else None
 
 
 PICK_PROMPT = """A Tamil hardware-shop owner said one sentence (Tamil, English or Tanglish). Speech recognition
@@ -126,7 +126,7 @@ def pick_item(text: str, items: list) -> object | None:
     return next((i for i in items if i.id == item_id and not isinstance(item_id, bool)), None)
 
 
-def clean(data: dict, pending: bool, customers: list[str], suppliers: list[str]) -> dict | None:
+def clean(data: dict, pending: bool, customers: list[str], suppliers: list[str], brands: list[str] = ()) -> dict | None:
     """Model output is untrusted: keep only allowed values, everything else becomes None."""
     if not isinstance(data, dict) or data.get("intent") not in INTENTS:
         return None
@@ -159,6 +159,7 @@ def clean(data: dict, pending: bool, customers: list[str], suppliers: list[str])
     return {
         "intent": intent,
         "item": text("item"),
+        "brand": next((name for name in brands if text("brand") and name.casefold() == text("brand").casefold()), None),
         "size": text("size"),
         "qty": qty if isinstance(qty, int) and not isinstance(qty, bool) and qty > 0 else None,
         "unit": canonical_unit(text("unit")) if text("unit") and len(text("unit")) <= 20 else None,

@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
-// Supabase Auth in the browser: email code or Google. The API checks the access token on every call.
+// Supabase Auth in the browser: emailed sign-in link or Google. The API checks the access token on every call.
 let client: SupabaseClient | null = null
 
 export const authEnabled = () => client !== null
@@ -26,12 +26,8 @@ export const hasSession = async () => Boolean((await client?.auth.getSession())?
 export const onSessionChange = (callback: (signedIn: boolean) => void) =>
   client!.auth.onAuthStateChange((_event, session) => callback(Boolean(session))).data.subscription.unsubscribe
 
-export async function sendCode(email: string) {
-  const { error } = await client!.auth.signInWithOtp({ email, options: { shouldCreateUser: true } })
-  if (error) throw new Error(error.message)
-}
-export async function verifyCode(email: string, token: string) {
-  const { error } = await client!.auth.verifyOtp({ email, token, type: 'email' })
+export async function sendLink(email: string) {
+  const { error } = await client!.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: window.location.origin } })
   if (error) throw new Error(error.message)
 }
 export async function signInWithGoogle() {

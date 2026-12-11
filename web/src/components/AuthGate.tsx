@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { getMe } from '../api'
-import { hasSession, initAuth, onSessionChange, sendCode, signInWithGoogle, signOut, verifyCode } from '../auth'
+import { hasSession, initAuth, onSessionChange, sendLink, signInWithGoogle, signOut } from '../auth'
 
 type State = 'loading' | 'open' | 'login' | 'in' | 'error'
 
@@ -8,8 +8,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>('loading')
   const [problem, setProblem] = useState('')
   const [email, setEmail] = useState('')
-  const [code, setCode] = useState('')
-  const [codeSent, setCodeSent] = useState(false)
+  const [linkSent, setLinkSent] = useState(false)
   const [busy, setBusy] = useState(false)
 
   async function check() {
@@ -30,7 +29,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const listening = state === 'login' || state === 'in'
   useEffect(() => {
     if (!listening) return
-    return onSessionChange(signedIn => { if (signedIn) void check(); else { setCodeSent(false); setCode(''); setState('login') } })
+    return onSessionChange(signedIn => { if (signedIn) void check(); else { setLinkSent(false); setState('login') } })
   }, [listening])
 
   async function run(action: () => Promise<void>) {
@@ -41,10 +40,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    void run(async () => {
-      if (codeSent) await verifyCode(email.trim(), code.trim())
-      else { await sendCode(email.trim()); setCodeSent(true) }
-    })
+    void run(async () => { await sendLink(email.trim()); setLinkSent(true) })
   }
 
   if (state === 'open' || state === 'in') return <>{children}</>
@@ -56,10 +52,10 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">WELCOME</span><h2>Sign in to Munshi</h2></div></div>
     <button className="primary-action" disabled={busy} onClick={() => void run(signInWithGoogle)}>Continue with Google</button>
     <form className="receive-form contact-form" onSubmit={submit}>
-      <label>Email<input type="email" required autoComplete="email" value={email} disabled={codeSent} onChange={event => setEmail(event.target.value)} /></label>
-      {codeSent && <label>Code from your email<input inputMode="numeric" autoComplete="one-time-code" required value={code} onChange={event => setCode(event.target.value)} /></label>}
-      <button className="primary-action" disabled={busy}>{busy ? 'Please wait…' : codeSent ? 'Sign in' : 'Email me a code'}</button>
-      {codeSent && <button type="button" className="small-action" onClick={() => { setCodeSent(false); setCode('') }}>Use a different email</button>}
+      <label>Email<input type="email" required autoComplete="email" value={email} disabled={linkSent} onChange={event => setEmail(event.target.value)} /></label>
+      {linkSent
+        ? <><p className="success-card" role="status">We emailed you a sign-in link. Open it on this device.</p><button type="button" className="small-action" onClick={() => setLinkSent(false)}>Use a different email</button></>
+        : <button className="primary-action" disabled={busy}>{busy ? 'Please wait…' : 'Email me a sign-in link'}</button>}
     </form>
     {problem && <p className="error-card" role="alert">{problem}</p>}
   </section>

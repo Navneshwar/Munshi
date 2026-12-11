@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AuthGate from './AuthGate'
 
@@ -69,5 +69,88 @@ describe('AuthGate', () => {
     type('Email', 'a@x.com')
     fireEvent.click(screen.getByRole('button', { name: 'Email me a reset link' }))
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Too many emails'))
+  })
+
+  it('Show and Hide toggle the password field', async () => {
+    render(<AuthGate><p>the app</p></AuthGate>)
+    await screen.findByText('Welcome back')
+    const field = screen.getByLabelText('Password') as HTMLInputElement
+    expect(field.type).toBe('password')
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }))
+    expect(field.type).toBe('text')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide' }))
+    expect(field.type).toBe('password')
+  })
+
+  it('moves between tabs and back links', async () => {
+    render(<AuthGate><p>the app</p></AuthGate>)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Email link' }))
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Password' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Forgot password?' }))
+    expect(screen.getByText('Reset your password')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }))
+    expect(screen.getByText('Create your account')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sign in' }))
+    expect(screen.getByText('Welcome back')).toBeTruthy()
+  })
+
+  it('Send again waits 60 seconds, and Use a different email returns to the form', async () => {
+    render(<AuthGate><p>the app</p></AuthGate>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Forgot password?' }))
+    type('Email', 'a@x.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a reset link' }))
+    const again = await screen.findByRole('button', { name: /Send again in \d+s/ }) as HTMLButtonElement
+    expect(again.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Use a different email' }))
+    expect(await screen.findByText('Welcome back')).toBeTruthy()
+  })
+
+  it('resends the confirmation email for a new account', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    render(<AuthGate><p>the app</p></AuthGate>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Create an account' }))
+    type('Email', 'new@x.com'); type('Password', 'long-enough-password')
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    await screen.findByText('Confirm your email')
+    for (let i = 0; i < 61; i++) await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    fireEvent.click(await screen.findByRole('button', { name: 'Send again' }))
+    await waitFor(() => expect(auth.resendConfirmation).toHaveBeenCalledWith('new@x.com'))
+    vi.useRealTimers()
+  })
+
+  it('saves a new password from a reset link, then enters the app', async () => {
+    window.location.hash = '#access_token=t&type=recovery'
+    auth.hasSession.mockResolvedValue(true)
+    auth.updatePassword.mockResolvedValue(undefined)
+    render(<AuthGate><p>the app</p></AuthGate>)
+    await screen.findByText('Set a new password')
+    expect(screen.queryByLabelText('Email')).toBeNull()
+    type('New password', 'brand-new-password')
+    fireEvent.click(screen.getByRole('button', { name: 'Save password' }))
+    await waitFor(() => expect(auth.updatePassword).toHaveBeenCalledWith('brand-new-password'))
+    expect(await screen.findByText('the app')).toBeTruthy()
+    window.location.hash = ''
+  })
+
+  it('the error screen offers Try again and Sign out', async () => {
+    auth.hasSession.mockResolvedValue(true)
+    const api = await import('../api')
+    vi.mocked(api.getMe).mockRejectedValueOnce(new Error('This account is not part of the shop. Ask the owner to invite your email.'))
+    render(<AuthGate><p>the app</p></AuthGate>)
+    expect(await screen.findByText(/not part of the shop/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('the app')).toBeTruthy()
+  })
+
+  it('Sign out on the error screen signs out', async () => {
+    auth.hasSession.mockResolvedValue(true)
+    auth.signOut.mockResolvedValue(undefined)
+    const api = await import('../api')
+    vi.mocked(api.getMe).mockRejectedValueOnce(new Error('nope'))
+    render(<AuthGate><p>the app</p></AuthGate>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+    await waitFor(() => expect(auth.signOut).toHaveBeenCalled())
   })
 })

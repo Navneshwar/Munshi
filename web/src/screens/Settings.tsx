@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { getHealth, getSettings, loadSampleData, updateSettings, type Health, type ShopSettings } from '../api'
+import { getHealth, getMe, getSettings, getTeam, inviteStaff, loadSampleData, removeStaff, updateSettings, type Health, type Me, type ShopSettings, type TeamMember } from '../api'
+import { authEnabled, signOut } from '../auth'
 import { speechRecognitionSupported } from '../voice/stt'
 
 export default function Settings({ onBack }: { onBack: () => void }) {
@@ -10,6 +11,9 @@ export default function Settings({ onBack }: { onBack: () => void }) {
   const [message, setMessage] = useState('')
   const [shop, setShop] = useState<ShopSettings | null>(null)
   const [savingSettings, setSavingSettings] = useState(false)
+  const [me, setMe] = useState<Me | null>(null)
+  const [team, setTeam] = useState<TeamMember[]>([])
+  const [inviteEmail, setInviteEmail] = useState('')
 
   async function refresh() {
     setLoading(true)
@@ -19,7 +23,26 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     finally { setLoading(false) }
   }
 
-  useEffect(() => { void refresh() }, [])
+  async function refreshTeam() {
+    if (!authEnabled()) return
+    try { const account = await getMe(); setMe(account); setTeam(account.role === 'owner' ? await getTeam() : []) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load your account.') }
+  }
+
+  async function invite(event: FormEvent) {
+    event.preventDefault()
+    setError(''); setMessage('')
+    try { await inviteStaff(inviteEmail.trim()); setInviteEmail(''); setMessage('Invitation saved. They can now sign in with that email.'); await refreshTeam() }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not invite that person.') }
+  }
+
+  async function remove(id: string) {
+    setError(''); setMessage('')
+    try { await removeStaff(id); await refreshTeam() }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not remove that person.') }
+  }
+
+  useEffect(() => { void refresh(); void refreshTeam() }, [])
 
   async function loadSample() {
     setSavingSample(true)
@@ -49,6 +72,15 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     <div className="screen-heading"><div><span className="eyebrow">PREFERENCES & STATUS</span><h2>Settings</h2></div><button className="refresh" onClick={onBack}>Back to shop</button></div>
 
     <section className="data-section"><h3>Shop details</h3>{shop ? <form className="receive-form contact-form" onSubmit={event => void saveShop(event)}><label>Shop name<input value={shop.shop_name} onChange={event => setShop({ ...shop, shop_name: event.target.value })} /></label><p className="settings-description">The current database stores the shop name only. Contact details, language and unit preferences are not available to save yet.</p><button className="primary-action" disabled={savingSettings}>{savingSettings ? 'Saving…' : 'Save shop name'}</button></form> : loading && <p className="status-card">Loading shop details…</p>}</section>
+
+    {me?.auth && <section className="data-section"><h3>Account</h3>
+      <div className="data-row"><strong>{me.email}</strong><span>{me.role === 'owner' ? 'Owner' : 'Staff: records and bills only'}</span></div>
+      {me.role === 'owner' && <>
+        {team.filter(member => member.status !== 'disabled').map(member => <div className="data-row" key={member.id}><strong>{member.email}</strong><span>{member.role === 'owner' ? 'Owner' : member.status === 'invited' ? 'Staff (invited)' : 'Staff'}</span>{member.role !== 'owner' && <button className="small-action" onClick={() => void remove(member.id)}>Remove</button>}</div>)}
+        <form className="receive-form contact-form" onSubmit={event => void invite(event)}><label>Invite staff by email<input type="email" required value={inviteEmail} onChange={event => setInviteEmail(event.target.value)} /></label><button className="primary-action">Invite</button></form>
+      </>}
+      <button className="small-action" onClick={() => void signOut()}>Sign out</button>
+    </section>}
 
     <section className="data-section"><h3>Voice on this device</h3>
       <div className="data-row"><strong>Speech input</strong><span>{speechRecognitionSupported() ? 'Browser speech recognition is available. Tamil is tried first, with English as a fallback.' : 'Browser speech recognition is unavailable. Use Type instead.'}</span></div>

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ...auth_api import require_owner
 from ...db import get_db
 from . import service
 
@@ -85,7 +86,7 @@ def transfer_stock(body: TransferStockIn,
         idempotency_key=idempotency_key)
 
 
-@router.put("/products/{product_id}/reorder-threshold")
+@router.put("/products/{product_id}/reorder-threshold", dependencies=[Depends(require_owner)])
 def set_reorder_threshold(product_id: UUID, body: ReorderThresholdIn,
                           idempotency_key: str = Header(min_length=1, max_length=100),
                           db: Session = Depends(get_db)):

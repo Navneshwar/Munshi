@@ -71,6 +71,29 @@ describe('AuthGate', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Too many emails'))
   })
 
+  it('ignores the INITIAL_SESSION event Supabase sends on subscribe, so clicks are not undone', async () => {
+    auth.onSessionChange.mockImplementation(((callback: (event: string, signedIn: boolean) => void) => { callback('INITIAL_SESSION', false); return () => {} }) as never)
+    render(<AuthGate><p>the app</p></AuthGate>)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Email link' }))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(screen.getByRole('tab', { name: 'Email link' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Password' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(screen.getByText('Create your account')).toBeTruthy()
+  })
+
+  it('enters the app on SIGNED_IN and returns to the login on SIGNED_OUT', async () => {
+    let fire: (event: string, signedIn: boolean) => void = () => {}
+    auth.onSessionChange.mockImplementation(((callback: typeof fire) => { fire = callback; return () => {} }) as never)
+    render(<AuthGate><p>the app</p></AuthGate>)
+    await screen.findByText('Welcome back')
+    await act(async () => { fire('SIGNED_IN', true) })
+    expect(await screen.findByText('the app')).toBeTruthy()
+    await act(async () => { fire('SIGNED_OUT', false) })
+    expect(await screen.findByText('Welcome back')).toBeTruthy()
+  })
+
   it('Show and Hide toggle the password field', async () => {
     render(<AuthGate><p>the app</p></AuthGate>)
     await screen.findByText('Welcome back')

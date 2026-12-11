@@ -23,8 +23,11 @@ export async function authHeader(): Promise<Record<string, string>> {
 }
 
 export const hasSession = async () => Boolean((await client?.auth.getSession())?.data.session)
-export const onSessionChange = (callback: (signedIn: boolean) => void) =>
-  client!.auth.onAuthStateChange((_event, session) => callback(Boolean(session))).data.subscription.unsubscribe
+// Supabase calls this once straight away with INITIAL_SESSION; callers must ignore that event.
+export function onSessionChange(callback: (event: string, signedIn: boolean) => void) {
+  const { data } = client!.auth.onAuthStateChange((event, session) => callback(event, Boolean(session)))
+  return () => data.subscription.unsubscribe()
+}
 
 export async function sendLink(email: string) {
   const { error } = await client!.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: window.location.origin } })

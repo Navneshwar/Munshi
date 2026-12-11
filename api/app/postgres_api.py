@@ -2371,6 +2371,12 @@ async def preview_import(module: str, request: Request, file_name: str = Query(d
                     errors.append("price cannot be negative")
             except Exception:
                 errors.append("price must be numeric")
+        if module == "products" and normalized.get("opening_stock"):
+            try:
+                if not 0 <= Decimal(normalized["opening_stock"]) <= 1_000_000:
+                    errors.append("opening_stock must be between 0 and 1,000,000")
+            except Exception:
+                errors.append("opening_stock must be a number")
         if module == "products" and normalized.get("tax_rate"):
             try:
                 if not 0 <= Decimal(normalized["tax_rate"]) <= 100:
@@ -2423,6 +2429,10 @@ def commit_import(job_id: uuid.UUID, db: Session = Depends(get_db)):
                     tax_rate=Decimal(values["tax_rate"]) if values.get("tax_rate") else None,
                     reorder_level=Decimal(values.get("reorder_level") or 0), aliases=aliases)
                 entity = _create_product(imported, db, commit=False)
+                opening = Decimal(values["opening_stock"]) if values.get("opening_stock") else Decimal(0)
+                if opening > 0:  # into the showcase, because bills take stock from there
+                    _receive_stock(entity["id"], opening, "showcase", db, commit=False,
+                                   idempotency_key=f"import:{job_id}:{row['row_number']}")
             else:
                 if _one(db, f"SELECT id FROM {module} WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=shop, name=values["name"]):
                     raise HTTPException(409, f"row {row['row_number']}: name now exists; create a new preview")

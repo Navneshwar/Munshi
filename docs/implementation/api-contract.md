@@ -101,7 +101,7 @@ Purchase draft accepts `{supplier_id, bill_number?, bill_date, due_date?, paymen
 - LLM/rule parsing only proposes intent. Backend validation and confirmation own every write.
 - `/confirm` locks the pending proposal, rechecks relevant stock, records its decision and idempotency result, and commits the operation in one DB transaction.
 - Sales deduct from the Showcase location only. Insufficient Showcase quantity returns `409`; no partial deduction is committed.
-- Purchase posting confirms the order but does not receive physical stock. Repeating a successful post does not create a second supplier payment.
+- Structured purchase posting confirms the order but does not receive physical stock. A voice receive-stock confirmation combines posting with one linked Godown receipt in the same transaction. Repeating either successful operation does not duplicate its payment or receipt.
 - Sample Store returns actual status/counts and refuses to seed a shop with business data; it does not overwrite real shop records.
 - Import preview does not create business entities. Only a valid preview can be committed; duplicate conflicts abort the commit transaction.
 

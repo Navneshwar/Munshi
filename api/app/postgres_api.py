@@ -301,6 +301,42 @@ class ConfirmBody(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=200)
 
 
+class AskBody(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    session_id: uuid.UUID | None = None
+
+
+@router.post("/ask")
+def ask_munshi(body: AskBody, db: Session = Depends(get_db)):
+    from .voice_conversation import answer
+
+    message = body.text.strip()
+    if not message:
+        raise HTTPException(422, "Please enter a question.")
+    actor = str(db.info.get("user_id") or "demo")
+    session_id = body.session_id
+    history = []
+    if session_id:
+        owned = _one(db, """SELECT id FROM conversation_turns WHERE shop_id=:shop AND session_id=:session
+            AND extracted_slots->>'ask_actor'=:actor LIMIT 1""", shop=_shop(db), session=session_id, actor=actor)
+        if not owned:
+            raise HTTPException(404, "Conversation not found.")
+        turns = _all(db, """SELECT direction,transcript FROM conversation_turns
+            WHERE shop_id=:shop AND session_id=:session AND extracted_slots->>'ask_actor'=:actor
+            ORDER BY created_at DESC,id DESC LIMIT 12""", shop=_shop(db), session=session_id, actor=actor)
+        history = [{"role": "user" if t["direction"] == "inbound" else "assistant", "content": t["transcript"]}
+                   for t in reversed(turns)]
+    else:
+        session_id = _one(db, """INSERT INTO conversation_sessions(shop_id,channel,ended_at)
+            VALUES(:shop,'talk',now()) RETURNING id""", shop=_shop(db))["id"]
+    _turn(db, session_id, "inbound", message, slots={"ask_actor": actor})
+    db.commit()
+    result = answer(db, message, history)
+    _turn(db, session_id, "outbound", result["reply_en"], "ask", "answered", {"ask_actor": actor, "sources": result.get("sources", [])})
+    db.commit()
+    return {"heard": message, "session_id": session_id, **result}
+
+
 class CancelBody(BaseModel):
     proposal_id: uuid.UUID
 

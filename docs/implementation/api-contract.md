@@ -12,6 +12,13 @@ This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the
 
 ## Routes
 
+`POST /ask` accepts `{text, session_id?}` for read-only business conversation.
+It returns the usual reply fields plus `session_id` and successful tool `sources`.
+The session is scoped to the authenticated actor and active shop; unknown or
+other-owner sessions return 404. Groq/provider failure returns a truthful
+`unavailable` reply; Operations remains available. Tools cannot mutate records.
+See `docs/features/voice-completion-status.md` for coverage and remaining work.
+
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Database health and configured shop ID. |

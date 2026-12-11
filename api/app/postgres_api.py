@@ -2082,6 +2082,13 @@ def post_purchase_bill(bill_id: uuid.UUID, owner_approved: bool = Query(default=
     return purchasing_service.post(db, bill_id, payment_method=payment_method)
 
 
+@router.post("/purchases/{bill_id}/cancel", dependencies=[Depends(require_owner)])
+def cancel_purchase_bill(bill_id: uuid.UUID, owner_approved: bool = Query(default=False), db: Session = Depends(get_db)):
+    if not owner_approved:
+        raise HTTPException(409, "owner approval is required before cancelling a purchase")
+    return purchasing_service.cancel_draft(db, bill_id)
+
+
 @router.post("/sample-data", dependencies=[Depends(require_owner)])
 @router.post("/settings/sample-store", dependencies=[Depends(require_owner)])
 def load_sample_store(db: Session = Depends(get_db)):

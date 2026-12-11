@@ -132,10 +132,15 @@ def main() -> None:
     assert after_voice_sale["showcase"] == 2 and after_voice_sale["godown"] == 2
 
     purchase_product = expect(client.post("/api/items", json={"name": "Smoke Purchase Product", "brand": "SmokeBrand"}), 201)
+    purchase_draft = expect(client.post("/api/purchases", json={"supplier_id": supplier["id"], "bill_date": date.today().isoformat(),
+        "lines": [{"product_id": purchase_product["id"], "quantity": 1, "unit": "pcs", "unit_cost": 2.5}]}), 201)
+    cancelled_draft = expect(client.post(f"/api/purchases/{purchase_draft['id']}/cancel?owner_approved=true"))
+    assert cancelled_draft["status"] == "cancelled"
     purchase = expect(client.post("/api/purchases", json={"supplier_id": supplier["id"], "bill_date": date.today().isoformat(),
         "payment_terms_snapshot": "cash",
         "lines": [{"product_id": purchase_product["id"], "quantity": 5, "unit": "pcs", "unit_cost": 2.5}]}), 201)
     posted_purchase = expect(client.post(f"/api/purchases/{purchase['id']}/post?owner_approved=true&payment_method=bank%20transfer"))
+    expect(client.post(f"/api/purchases/{purchase['id']}/cancel?owner_approved=true"), 409)
     expect(client.post(f"/api/purchases/{purchase['id']}/post?owner_approved=true"))
     assert posted_purchase["lines"][0]["received_quantity"] == 0
     supplier_payment_history = expect(client.get(f"/api/payments/purchase-bills/{purchase['id']}"))

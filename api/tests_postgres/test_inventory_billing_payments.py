@@ -292,6 +292,31 @@ def test_cash_purchase_post_records_and_allocates_supplier_payment(shop_db):
     assert len(payments.purchase_bill_payment_history(db, bill["id"])) == 1
 
 
+def test_purchase_cancellation_is_limited_to_unposted_drafts(shop_db):
+    db, product_id, _, _, _ = shop_db
+    supplier_id = uuid4()
+    db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES (:id,:shop,'Cancellation supplier')"),
+               {"id": supplier_id, "shop": db.info["shop_id"]})
+    db.commit()
+    draft = purchasing.create(db, {"supplier_id": supplier_id,
+        "bill_date": datetime.now(timezone.utc).date(),
+        "lines": [{"product_id": product_id, "quantity": Decimal("1"), "unit_cost": Decimal("5"), "unit": "pcs"}]})
+    db.commit()
+    cancelled = purchasing.cancel_draft(db, draft["id"])
+    assert cancelled["status"] == "cancelled"
+    assert purchasing.cancel_draft(db, draft["id"])["status"] == "cancelled"
+    with pytest.raises(Conflict, match="only draft"):
+        purchasing.post(db, draft["id"])
+    posted = purchasing.create(db, {"supplier_id": supplier_id,
+        "bill_date": datetime.now(timezone.utc).date(),
+        "lines": [{"product_id": product_id, "quantity": Decimal("1"), "unit_cost": Decimal("5"), "unit": "pcs"}]})
+    db.commit()
+    purchasing.post(db, posted["id"])
+    db.commit()
+    with pytest.raises(Conflict, match="only draft"):
+        purchasing.cancel_draft(db, posted["id"])
+
+
 def test_voice_turn_retry_replays_the_same_customer_request(shop_db):
     db, product_id, _, _, _ = shop_db
 

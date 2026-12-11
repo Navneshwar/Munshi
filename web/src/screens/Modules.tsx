@@ -1,5 +1,5 @@
 import { Component, Fragment, useEffect, useRef, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react'
-import { allocatePayment, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchaseBillPayments, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
+import { allocatePayment, cancelPurchase, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchaseBillPayments, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
 import { cancelReminder, completeReminder, createReminder, getReminderHistory, getReminders, snoozeReminder, updateReminder, type Reminder, type ReminderHistory } from '../api'
 import { getAuditEvents, receiveStock, type AuditEvent } from '../api'
 import Pagination from '../components/Pagination'
@@ -95,6 +95,7 @@ class PurchaseScreenBoundary extends Component<{ children: ReactNode }, { hasErr
 }
 
 function Purchases({ initialProductId }: { initialProductId?: RecordId | null }) {
+  const { confirm, notify } = useDialogs()
   const [suppliers, setSuppliers] = useState<SupplierProfile[]>([])
   const [products, setProducts] = useState<StockItem[]>([])
   const [bills, setBills] = useState<PurchaseBill[]>([])
@@ -207,6 +208,21 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
     }
   }
 
+  async function cancelDraft() {
+    if (!bill || busy || bill.status !== 'draft') return
+    const approved = await confirm({ title: 'Cancel this purchase draft?', message: 'This draft has not been posted, so cancelling it will not change stock or supplier balances.', confirmLabel: 'Cancel draft', destructive: true })
+    if (!approved) return
+    setBusy(true); setError('')
+    try {
+      const cancelled = await cancelPurchase(bill.id)
+      const updated = { ...bill, ...cancelled, status: 'cancelled' as const }
+      setBill(updated); setBills(current => current.map(row => String(row.id) === String(updated.id) ? updated : row))
+      setSuccess('Purchase draft cancelled. Stock and supplier balances were unchanged.')
+      notify('Purchase draft cancelled.')
+    } catch (e) { const message = e instanceof Error ? e.message : 'Could not cancel this purchase draft.'; setError(message); notify(message, 'error') }
+    finally { setBusy(false) }
+  }
+
   const filteredBills = bills.filter(row => filter === 'all' || row.status === filter)
   const pageSize = 10
   const currentPage = Math.min(page, Math.max(1, Math.ceil(filteredBills.length / pageSize)))
@@ -258,7 +274,8 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
       <strong>Grand total ₹{bill.grand_total}</strong>
       {bill.status === 'posted' && <section className="data-card"><strong>Supplier payments</strong><p>Paid ₹{purchasePayments.reduce((sum, payment) => sum + Number(payment.allocated_amount), 0).toLocaleString('en-IN')} · Outstanding ₹{Math.max(0, Number(bill.grand_total) - purchasePayments.reduce((sum, payment) => sum + Number(payment.allocated_amount), 0)).toLocaleString('en-IN')}</p>{purchasePayments.length ? purchasePayments.map(payment => <div className="data-row" key={`${payment.id}-${payment.allocated_at}`}><span>{payment.paid_at.slice(0, 10)} · {payment.method}{payment.reference ? ` · ${payment.reference}` : ''}</span><strong>₹{payment.allocated_amount}</strong></div>) : <p className="settings-description">No payments allocated to this bill yet.</p>}</section>}
       <div className="row-actions">
-        {bill.status === 'draft' && <span className="settings-description">Save this bill as a draft, then send the WhatsApp message and confirm it above.</span>}
+        {bill.status === 'draft' && <><span className="settings-description">Save this bill as a draft, then send the WhatsApp message and confirm it above.</span><button type="button" className="secondary" disabled={busy} onClick={() => void cancelDraft()}>Cancel draft</button></>}
+        {bill.status === 'posted' && <span className="settings-description">Posted bills cannot be cancelled here because receipts and supplier payments may already be linked. Corrections for posted bills are not supported yet.</span>}
         <button type="button" className="refresh" disabled={busy} onClick={closeBill}>Back to purchases</button>
       </div>
     </article>}

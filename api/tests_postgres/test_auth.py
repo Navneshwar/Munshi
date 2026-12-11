@@ -111,6 +111,7 @@ def test_staff_can_work_but_not_do_owner_things():
         assert client.request(method, url, headers=staff, json={}).status_code == 403, f"{method} {url}"
     sensitive = [
         ("POST", f"/api/purchases/{uuid.uuid4()}/post?owner_approved=true", {}),
+        ("POST", f"/api/purchases/{uuid.uuid4()}/cancel?owner_approved=true", {}),
         ("POST", f"/api/bills/{uuid.uuid4()}/complete?owner_approved=true", {}),
         ("POST", "/api/receive", {"item_id": str(uuid.uuid4()), "qty": 1, "location": "godown",
                                     "idempotency_key": "staff-receipt", "owner_approved": True}),
@@ -130,6 +131,7 @@ def test_sensitive_actions_require_explicit_owner_approval():
     owner = hdr("approval-owner@x.com")
     client.get("/api/auth/me", headers=owner)
     assert client.post(f"/api/purchases/{uuid.uuid4()}/post?owner_approved=false", headers=owner).status_code == 409
+    assert client.post(f"/api/purchases/{uuid.uuid4()}/cancel?owner_approved=false", headers=owner).status_code == 409
     assert client.post(f"/api/bills/{uuid.uuid4()}/complete?owner_approved=false", headers=owner).status_code == 409
     assert client.post("/api/receive", headers=owner, json={
         "item_id": str(uuid.uuid4()), "qty": 1, "location": "godown", "owner_approved": False,

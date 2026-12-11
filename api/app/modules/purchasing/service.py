@@ -131,6 +131,36 @@ def post(db: Session, bill_id: int, *, transactional: bool = True, payment_metho
     return _view(db, bill)
 
 
+def cancel_draft(db: Session, bill_id: int) -> dict:
+    if db.bind.dialect.name != "postgresql":
+        bill = db.scalar(select(PurchaseBill).where(PurchaseBill.id == bill_id).with_for_update())
+        if bill is None:
+            raise NotFound("purchase bill not found")
+        if bill.status == "cancelled":
+            return _view(db, bill)
+        if bill.status != "draft":
+            raise Conflict("only draft purchase bills can be cancelled")
+        bill.status = "cancelled"
+        db.commit()
+        return _view(db, bill)
+    shop = _shop_id(db)
+    with db.begin():
+        bill = db.execute(text("SELECT status FROM purchase_bills WHERE shop_id=:shop AND id=:id FOR UPDATE"),
+                          {"shop": shop, "id": UUID(str(bill_id))}).mappings().first()
+        if not bill:
+            raise NotFound("purchase bill not found")
+        if bill["status"] == "cancelled":
+            return _get_postgres(db, shop, UUID(str(bill_id)))
+        if bill["status"] != "draft":
+            raise Conflict("only draft purchase bills can be cancelled")
+        db.execute(text("UPDATE purchase_bills SET status='cancelled' WHERE shop_id=:shop AND id=:id"),
+                   {"shop": shop, "id": UUID(str(bill_id))})
+        db.execute(text("""INSERT INTO audit_events(shop_id,event_type,entity_type,entity_id,description)
+            VALUES(:shop,'purchase_bill.cancelled','purchase_bill',:id,'Draft purchase bill cancelled')"""),
+            {"shop": shop, "id": UUID(str(bill_id))})
+    return _get_postgres(db, shop, UUID(str(bill_id)))
+
+
 def _shop_id(db: Session) -> UUID:
     value = db.info.get("shop_id")
     if value is None:

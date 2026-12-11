@@ -141,3 +141,17 @@ describe('Stock filters', () => {
     expect(shown('Wall plug 6 mm') && shown('Bib cock 1/2 inch') && shown('Air horn 12 V')).toBe(true)
   })
 })
+
+describe('Stock for a brand-new shop', () => {
+  it('asks the owner to import a CSV instead of showing demo data', async () => {
+    mocks.getItems.mockReset().mockResolvedValue([])
+    mocks.getInventory.mockReset().mockResolvedValue([])
+    mocks.getInventoryAttention.mockReset().mockResolvedValue([])
+    mocks.getMovements.mockReset().mockResolvedValue([])
+    mocks.getSuppliers.mockReset().mockResolvedValue([])
+    render(<Stock onPurchase={vi.fn()} />)
+    expect(await screen.findByText('Your shop is empty.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Download CSV template' })).toBeTruthy()
+    expect(screen.getByLabelText('Import products file')).toBeTruthy()
+  })
+})

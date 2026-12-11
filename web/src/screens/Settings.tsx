@@ -100,7 +100,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
       </>}
     </section>
 
-    <section className="data-section"><h3>Demo shop</h3><p className="settings-description">Load the fictional sample catalogue and stock when the database is empty. Existing shop data is kept when the sample shop is already loaded.</p>
+    <section className="data-section"><h3>Demo shop</h3><p className="settings-description">Fill your empty shop with a sample catalogue, stock, customers and bill history so you can try Munshi. It only works while your shop has no data of its own, and it never changes data you added.</p>
       <button className="primary-action" disabled={savingSample} onClick={() => void loadSample()}>{savingSample ? 'Loading sample shop…' : 'Load sample shop'}</button>
       {message && <p className="success-card" role="status">{message}</p>}
     </section>

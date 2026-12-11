@@ -2097,10 +2097,8 @@ def load_sample_store(db: Session = Depends(get_db)):
         (SELECT count(*) FROM purchase_bills WHERE shop_id=:shop) AS purchases,
         (SELECT count(*) FROM sales_bills WHERE shop_id=:shop) AS sales,
         (SELECT count(*) FROM customer_requests WHERE shop_id=:shop) AS requests,
-        (SELECT count(*) FROM import_jobs WHERE shop_id=:shop) AS imports,
-        (SELECT count(*) FROM shop_memberships WHERE shop_id=:shop) AS members""", shop=shop)
-    shop_profile = _one(db, "SELECT name FROM shops WHERE id=:shop", shop=shop)
-    if any(counts.values()) or shop_profile["name"] != "Munshi Shop":
+        (SELECT count(*) FROM import_jobs WHERE shop_id=:shop) AS imports""", shop=shop)
+    if any(counts.values()):  # every person's shop starts empty, so only real data blocks the demo
         raise HTTPException(409, "Sample Store only loads into an empty shop; existing shop data was left unchanged")
     product_names = [
         "PVC Pipe", "Fan Belt A42", "Fan Belt A38", "GI Clamp", "CPVC Elbow 3/4 inch", "PVC Elbow 1 inch",

@@ -1149,3 +1149,17 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
   .landing-money { grid-template-columns:.8fr 1.2fr; gap:48px; }
 }
 @media (prefers-reduced-motion: reduce) { .landing-orb, .landing-orb i, .landing-said, .landing-record { animation:none; } }
+
+/* Settings sits at the far right of the header on every screen size (it was squeezed next to the logo). */
+.app-header .header-settings { margin-left:auto; }
+
+/* Tab search: top of the sidebar on desktop, the first item of the scrolling strip on phones. */
+.nav-search { padding:0 2px 12px; }
+.nav-search input { width:100%; min-height:44px; padding:0 12px 0 36px; border:1px solid var(--color-border); border-radius:10px; background:#f7f9f7 no-repeat 11px 50%/16px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23526259' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E"); color:var(--color-ink); font-size:15px; }
+.nav-search input:focus { background-color:#fff; border-color:var(--color-brand); }
+.nav-search-empty { margin:4px 10px; color:var(--color-muted); font-size:14px; }
+@media (max-width:899px) {
+  .nav-search { flex:none; display:flex; align-items:center; padding:0; }
+  .nav-search input { width:150px; min-height:40px; }
+  .nav-search-empty { flex:none; align-self:center; margin:0 8px; white-space:nowrap; }
+}

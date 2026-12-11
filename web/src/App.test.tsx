@@ -734,4 +734,19 @@ describe('main navigation', () => {
   })
 
 
+
+  it('tab search filters by label or everyday word, opens the first match on Enter, and says when nothing matches', async () => {
+    render(<App />)
+    const nav = screen.getByRole('navigation', { name: 'Workspace navigation' })
+    const search = within(nav).getByRole('searchbox', { name: 'Search tabs' })
+    fireEvent.change(search, { target: { value: 'udhaar' } })
+    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['Credit & payments'])
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(window.location.hash).toBe('#payments-credit')
+    expect((search as HTMLInputElement).value).toBe('')
+    fireEvent.change(search, { target: { value: 'zzz' } })
+    expect(within(nav).getByRole('status').textContent).toContain('No tab matches')
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(within(nav).getAllByRole('button').length).toBeGreaterThan(10)
+  })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { getMe } from '../api'
 import {
   hasSession, initAuth, onSessionChange, resendConfirmation, sendLink, sendReset, signInPassword, signOut, signUpPassword, updatePassword,
@@ -48,6 +48,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const [sent, setSent] = useState<Sent | null>(null)
   const [wait, setWait] = useState(0)
   const [busy, setBusy] = useState(false)
+  const viewRef = useRef(view)
+  viewRef.current = view
 
   async function check() {
     // A signed-in person who is not in the shop is refused by the API; show that instead of a broken app.
@@ -71,10 +73,12 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const listening = state === 'login' || state === 'in'
   useEffect(() => {
     if (!listening) return
-    return onSessionChange(signedIn => {
-      if (signedIn) { if (view !== 'reset') void check() } else { setSent(null); setPassword(''); setView('password'); setState('login') }
+    // Only real sign-in and sign-out events count; the first INITIAL_SESSION event must not reset the screen.
+    return onSessionChange((event, signedIn) => {
+      if (event === 'SIGNED_OUT') { setSent(null); setPassword(''); setView('password'); setState('login') }
+      else if (event === 'SIGNED_IN' && signedIn && viewRef.current !== 'reset') void check()
     })
-  }, [listening, view])
+  }, [listening])
   useEffect(() => {
     if (wait <= 0) return
     const timer = setTimeout(() => setWait(wait - 1), 1000)

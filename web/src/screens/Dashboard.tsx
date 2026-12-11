@@ -86,7 +86,7 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
     ['Callbacks ready', String(briefing.callbacks.length), 'Stock has arrived', 'bell'],
     ['Low stock products', String(briefing.low_stock.length), 'Products at or below reorder level', 'layers'],
   ] : []
-  if (finance) metrics.push(['Business capital', finance.opening_set ? money(finance.capital_balance) : 'Setup needed', finance.opening_set ? 'Current running balance' : 'Enter your starting corpus', 'wallet'])
+  if (finance) metrics.push(['Business capital', finance.opening_set ? money(finance.capital_balance) : 'Setup needed', finance.opening_set ? 'Current running balance' : 'Enter the cash you started with', 'wallet'])
   const actions = [
     { title: 'New sale', note: 'Create a bill for the counter', icon: 'plus', page: 'Billing' as const },
     { title: 'Receive purchase', note: 'Record a supplier bill', icon: 'truck', page: 'Purchases' as const },

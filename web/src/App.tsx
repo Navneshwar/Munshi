@@ -121,6 +121,29 @@ const navLabels: Record<Destination, string> = {
   Settings: 'Settings',
 }
 
+// Everyday words people type when looking for a tab; matched with the tab's own label.
+const navKeywords: Partial<Record<Destination, string>> = {
+  Home: 'home briefing today summary',
+  Talk: 'voice speak mic ask',
+  Stock: 'stock godown showcase move shortage',
+  Catalogue: 'items products price',
+  Billing: 'bill sale invoice gst',
+  Purchases: 'purchase supplier bill receive',
+  Requests: 'illa turned away callback waiting',
+  'Payments & credit': 'udhaar credit payment receipt balance',
+  Intelligence: 'business sales report analytics',
+  Finance: 'capital profit loss expense',
+  'Import & export': 'csv excel upload download',
+  'Audit logs': 'history activity log',
+  Settings: 'shop account login',
+}
+
+const matchesNav = (name: Destination, query: string) => {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const text = `${navLabels[name]} ${name} ${navKeywords[name] ?? ''}`.toLowerCase()
+  return words.every(word => text.includes(word))
+}
+
 const slug = (page: Page) => page.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
 const pageFromHash = (): Page =>
@@ -133,6 +156,7 @@ const pageFromHash = (): Page =>
 export default function App() {
   const [active, setActive] = useState<Page>(pageFromHash)
   const [talkOpen, setTalkOpen] = useState(false)
+  const [navQuery, setNavQuery] = useState('')
   const [voiceRevision, setVoiceRevision] = useState(0)
   const [talkRatio, setTalkRatio] = useState(0.5)
   const [purchaseProductId, setPurchaseProductId] = useState<RecordId | null>(null)
@@ -321,7 +345,30 @@ export default function App() {
       </header>
 
       <nav className="side-nav" aria-label="Workspace navigation">
-        {navGroups.map(group => (
+        <div className="nav-search">
+          <input
+            type="search"
+            aria-label="Search tabs"
+            placeholder="Search tabs"
+            value={navQuery}
+            onChange={event => setNavQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Escape') setNavQuery('')
+              if (event.key !== 'Enter') return
+              const first = navGroups.flatMap(group => group.destinations).find(name => matchesNav(name, navQuery))
+              if (!first) return
+              if (first === 'Talk') setTalkOpen(true)
+              else navigate(first)
+              setNavQuery('')
+            }}
+          />
+        </div>
+        {navQuery.trim() && !navGroups.some(group => group.destinations.some(name => matchesNav(name, navQuery))) && (
+          <p className="nav-search-empty" role="status">No tab matches “{navQuery.trim()}”.</p>
+        )}
+        {navGroups.map(group => ({ ...group, destinations: group.destinations.filter(name => matchesNav(name, navQuery)) }))
+          .filter(group => group.destinations.length > 0)
+          .map(group => (
           <section className="side-nav-group" key={group.label}>
             <h2>{group.label}</h2>
 

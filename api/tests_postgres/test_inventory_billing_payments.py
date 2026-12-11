@@ -340,15 +340,7 @@ def test_voice_turn_retry_replays_the_same_customer_request(shop_db):
         assert changed.status_code == 409
         count = db.execute(text("SELECT count(*) FROM customer_requests WHERE shop_id=:shop AND resolved_product_id=:product"),
                            {"shop": db.info["shop_id"], "product": product_id}).scalar_one()
-        assert count == 0  # The new voice safety contract requires owner confirmation.
-        proposal = first.json()["proposal"]
-        confirmed = client.post("/api/confirm", json={"proposal_id": proposal["id"], "idempotency_key": "confirm-demand-retry"})
-        assert confirmed.status_code == 200 and confirmed.json()["ok"] is True
-        repeated = client.post("/api/confirm", json={"proposal_id": proposal["id"], "idempotency_key": "confirm-demand-retry"})
-        assert repeated.status_code == 200 and repeated.json() == confirmed.json()
-        count = db.execute(text("SELECT count(*) FROM customer_requests WHERE shop_id=:shop AND resolved_product_id=:product"),
-                           {"shop": db.info["shop_id"], "product": product_id}).scalar_one()
-        assert count == 1
+        assert count == 1  # turned-away requests save instantly (CLAUDE.md rule 5)
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous)
@@ -572,3 +564,33 @@ def test_walk_in_bill_defaults_to_cash_and_credit_needs_customer(shop_db):
         billing.create_bill_draft(db, customer_id=None, bill_type="credit",
             lines=[{"product_id": product_id, "quantity": Decimal("1")}], idempotency_key="bad-credit")
     db.rollback()
+
+
+def test_voice_turned_away_request_saves_instantly_and_forget_removes_it(shop_db):
+    """CLAUDE.md rule 5: an "illa" is saved at once (with Undo), never behind a confirm."""
+    db, product_id, _, _, _ = shop_db
+
+    def test_db():
+        yield db
+
+    previous = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = test_db
+    try:
+        client = TestClient(app)
+        saved = client.post("/api/interpret", json={"text": "Test fastener kettaaru illa"})
+        assert saved.status_code == 200, saved.text
+        body = saved.json()
+        assert body["saved_request_id"] and not body.get("proposal")
+        status = db.execute(text("SELECT status FROM customer_requests WHERE id=:id"),
+                            {"id": body["saved_request_id"]}).scalar_one()
+        assert status == "waiting"
+
+        forgot = client.post("/api/interpret", json={"text": "forget that"})
+        assert forgot.status_code == 200, forgot.text
+        assert not forgot.json().get("proposal")
+        status = db.execute(text("SELECT status FROM customer_requests WHERE id=:id"),
+                            {"id": body["saved_request_id"]}).scalar_one()
+        assert status == "cancelled"
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous)

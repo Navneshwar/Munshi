@@ -807,13 +807,16 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                              "customer_id": customer["id"], "name": customer["name"],
                              "amount_inr": float(amount), "policy_type": policy_type}}
     if intent == "forget":
-        row = _one(db, """SELECT id,requested_product_text FROM customer_requests WHERE shop_id=:shop AND status IN ('open','waiting')
-            AND requested_at>=now()-interval '10 minutes' ORDER BY requested_at DESC LIMIT 1""",
+        # Turned-away requests never change stock, so forgetting one is instant (CLAUDE.md rule 5).
+        row = _one(db, """WITH target AS (SELECT id FROM customer_requests WHERE shop_id=:shop AND status IN ('open','waiting')
+            AND requested_at>=now()-interval '10 minutes' ORDER BY requested_at DESC LIMIT 1 FOR UPDATE)
+            UPDATE customer_requests r SET status='cancelled' FROM target WHERE r.shop_id=:shop AND r.id=target.id
+            RETURNING r.id,r.requested_product_text""",
             shop=_shop(db))
         if not row:
             return {"intent": intent, "reply_ta": "Maraka edhuvum illa.", "reply_en": "Nothing recent to forget."}
-        from .voice_mutations import propose_operations
-        return propose_operations(db, {"operations": [{"action": "request_update", "record_id": str(row["id"]), "parameters": {"status": "cancelled"}}]}, commit=False)
+        _audit(db, "customer_request.cancelled", "customer_request", row["id"], "Forgot recent request")
+        return {"intent": intent, "reply_ta": "Seri, note-a maranthutten.", "reply_en": "OK, removed the recent request."}
     if intent in ("ask_stock", "shortage", "move", "sale", "receive_stock", "refused"):
         if intent == "move" and (not parsed.get("qty") or not parsed.get("from") or not parsed.get("to")):
             return {"intent": intent, "reply_ta": "Evlo, enga irundhu enga-ku maathanum?", "reply_en": "How many should I move, and between which locations?",
@@ -888,10 +891,13 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                     "unit": product["base_unit"], "amount_inr": float(draft["grand_total"]), "name": supplier["name"]}}
         if intent == "refused":
             customer = _one(db, "SELECT id,name FROM customers WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=_shop(db), name=parsed.get("customer") or "")
-            from .voice_mutations import propose_operations
-            return propose_operations(db, {"operations": [{"action": "request_create", "parameters": {
-                "customer_id": str(customer["id"]) if customer else None, "requested_product_text": product["name"],
-                "resolved_product_id": str(product["id"]), "quantity": parsed.get("qty"), "unit": product["base_unit"]}}]}, commit=False)
+            # Saved instantly with Undo, no confirm: it never changes stock (CLAUDE.md rule 5).
+            request_row = _one(db, "INSERT INTO customer_requests(shop_id,customer_id,requested_product_text,resolved_product_id,quantity,unit,status) VALUES(:shop,:customer,:name,:product,:qty,:unit,'waiting') RETURNING *",
+                 shop=_shop(db), customer=customer["id"] if customer else None, name=product["name"], product=product["id"],
+                 qty=Decimal(str(parsed["qty"])) if parsed.get("qty") is not None else None, unit=product["base_unit"])
+            _audit(db, "customer_request.created", "customer_request", request_row["id"], "Recorded turned-away customer demand", after=request_row)
+            return {**replies.refused_saved(customer["name"] if customer else None, product["name"]),
+                    "ok": True, "saved_request_id": request_row["id"]}
         loc = _locations(db)
         balances = _all(db, "SELECT location_id,quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:id",
                         shop=_shop(db), id=product["id"])

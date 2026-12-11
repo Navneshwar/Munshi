@@ -1,12 +1,14 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ...actions import Conflict, NotFound
 from ..analytics.service import buckets, resolve_period
+from ..inventory.allocation import stock_allocation_policy
 
 
 def product_information(db: Session, product_id: UUID, days: int = 30, start: date | None = None,
@@ -107,12 +109,20 @@ def product_information(db: Session, product_id: UUID, days: int = 30, start: da
           AND remaining_quantity > 0 AND unit_cost_snapshot IS NOT NULL"""),
         {"shop": shop, "product": product_id}).mappings().one()
 
-    showcase_lots = db.execute(text("""SELECT b.id,b.expiry_date,b.received_at,b.remaining_quantity,b.unit
+    allocation_policy = stock_allocation_policy()
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    guidance_order = {
+        "fefo": "(b.expiry_date IS NULL),b.expiry_date,b.received_at,b.id",
+        "fifo": "b.received_at,b.id",
+        "lifo": "b.received_at DESC,b.id DESC",
+    }[allocation_policy]
+    showcase_lots = db.execute(text(f"""SELECT b.id,b.expiry_date,b.received_at,b.remaining_quantity,b.unit
         FROM stock_batches b JOIN stock_locations l ON l.shop_id=b.shop_id AND l.id=b.location_id
         WHERE b.shop_id=:shop AND b.product_id=:product AND l.status='active'
           AND lower(l.name)='showcase' AND b.status='active' AND b.remaining_quantity>0
-        ORDER BY (b.expiry_date IS NULL),b.expiry_date,b.received_at,b.id"""),
-        {"shop": shop, "product": product_id}).mappings().all()
+          AND (b.expiry_date IS NULL OR b.expiry_date>=:today)
+        ORDER BY {guidance_order}"""),
+        {"shop": shop, "product": product_id, "today": today}).mappings().all()
     recommended_lot = showcase_lots[0] if showcase_lots else None
     recommendation_reason = ("expiry" if recommended_lot and recommended_lot["expiry_date"]
                              else "arrival_date" if recommended_lot and len(showcase_lots) > 1 else None)
@@ -124,6 +134,7 @@ def product_information(db: Session, product_id: UUID, days: int = 30, start: da
         aliases=[dict(row) for row in aliases], price_history=[dict(row) for row in prices],
         locations=[dict(row) for row in locations], batches=[dict(row) for row in batches],
         lot_guidance={
+            "policy": allocation_policy,
             "stock_rotation": len(showcase_lots) > 1,
             "expiry": recommendation_reason == "expiry",
             "available_lot_count": len(showcase_lots),

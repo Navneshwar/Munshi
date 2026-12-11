@@ -1,7 +1,6 @@
 """Draft and confirm sales bills against the target PostgreSQL schema."""
 import hashlib
 import json
-import os
 import uuid
 from contextlib import nullcontext
 from datetime import datetime
@@ -12,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ...actions import Conflict, NotFound
-from ...modules.inventory.allocation import Batch, plan_sale_allocation
+from ...modules.inventory.allocation import Batch, plan_sale_allocation, stock_allocation_policy
 
 CENT = Decimal("0.01")
 
@@ -172,7 +171,7 @@ def complete_bill(db: Session, bill_id: uuid.UUID, idempotency_key: str, *, tran
                 {"shop": shop, "product": line["product_id"], "location": showcase, "today": today}).mappings().all()
             batches = [Batch(row["id"], Decimal(row["remaining_quantity"]), row["received_at"],
                              row["expiry_date"], row["status"]) for row in raw_batches]
-            allocation_policy = os.getenv("MUNSHI_STOCK_ALLOCATION_POLICY", "lifo").lower()
+            allocation_policy = stock_allocation_policy()
             allocations = plan_sale_allocation(batches, Decimal(line["quantity"]), today, allocation_policy)
             costs = {row["id"]: row["unit_cost_snapshot"] for row in raw_batches}
             for batch_id, quantity in allocations:

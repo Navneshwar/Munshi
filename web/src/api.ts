@@ -57,7 +57,7 @@ export type ProductInformation = CatalogueProduct & {
   aliases: { alias: string; language: string | null; source: string }[]
   locations: { id: RecordId; name: string; quantity: number }[]
   batches: { id: RecordId; supplier: string | null; lot_number?: string | null; received_at: string; expiry_date: string | null; received_quantity: number; remaining_quantity: number; unit: string; unit_cost_snapshot: number | null; status: string; location: string }[]
-  lot_guidance: { stock_rotation: boolean; expiry: boolean; available_lot_count: number; recommendation_reason: 'expiry' | 'arrival_date' | null; recommended_lot: { id: RecordId; expiry_date: string | null; received_at: string; remaining_quantity: number; unit: string } | null }
+  lot_guidance: { policy: 'fefo' | 'fifo' | 'lifo'; stock_rotation: boolean; expiry: boolean; available_lot_count: number; recommendation_reason: 'expiry' | 'arrival_date' | null; recommended_lot: { id: RecordId; expiry_date: string | null; received_at: string; remaining_quantity: number; unit: string } | null }
   suppliers: { id: RecordId; name: string; supplier_product_name: string | null; quoted_price: number | null; currency_code: string; moq: number | null; lead_time_days: number | null; last_verified_at: string | null }[]
   purchase_history: { bill_id: RecordId; bill_number: string | null; bill_date: string; status: string; supplier_id: RecordId; supplier: string; quantity: number; unit: string; unit_cost: number; received_quantity: number }[]
   price_history: { old_price: number | null; new_price: number; effective_at: string; source: string | null }[]

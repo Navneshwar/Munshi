@@ -31,3 +31,22 @@ All HTTP routes are mounted below `/api` and reached through the web Nginx proxy
 - Error statuses: `422` invalid input, `404` unknown shop-scoped record, `409` state/uniqueness/stock conflict.
 
 For board screen mapping, required refreshes and frontend integration notes, see [frontend handoff](../implementation/frontend-handoff.md).
+
+
+## Authentication (Supabase Auth, off unless `AUTH_ENABLED=true`)
+
+Every `/api` route except `GET /api/health` (minimal body without a session) and `GET /api/auth/config` needs
+`Authorization: Bearer <Supabase access token>`. No token or a bad one returns 401; a signed-in person who is not
+in the shop returns 403. The first login on a shop with no owner becomes the owner (limited by `AUTH_OWNER_EMAIL`
+when set); everyone else must be invited.
+
+| Route | Who | Purpose |
+|---|---|---|
+| `GET /api/auth/config` | public | `enabled`, `supabase_url`, `supabase_anon_key` for the web login |
+| `GET /api/auth/me` | member | email, role (`owner` or `staff`) |
+| `GET /api/team` | owner | members and status |
+| `POST /api/team/invite` `{email}` | owner | invite staff; they join at first sign-in with that email |
+| `DELETE /api/team/{user_id}` | owner | disable a staff member (the owner cannot be removed) |
+
+Owner only (staff get 403): shop settings, sample data, CSV/XLSX import and export, deleting customers or suppliers,
+editing items or products, selling-price changes, credit policy (also by voice confirm), reorder thresholds, team routes.

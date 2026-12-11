@@ -18,6 +18,17 @@ services:
         sync: false
       - key: GOOGLE_TTS_API_KEY
         sync: false
+      # Login: set AUTH_ENABLED=true in the dashboard once the Supabase values below are filled in.
+      - key: AUTH_ENABLED
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_JWT_SECRET
+        sync: false
+      - key: AUTH_OWNER_EMAIL
+        sync: false
 
   - type: web
     name: munshi-web

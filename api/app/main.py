@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import actions, briefing, management, parser_llm, replies, sample_data
+from . import auth
 from .db import engine, get_db
 from .models import Item
 from .modules.catalogue.routes import router as catalogue_router
@@ -24,7 +25,7 @@ from .modules.analytics.routes import router as analytics_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")  # shows the "munshi" sentence log
 
-app = FastAPI(title="Munshi API")
+app = FastAPI(title="Munshi API", **({"docs_url": None, "redoc_url": None, "openapi_url": None} if auth.enabled() else {}))
 api = APIRouter(prefix="/api")
 
 
@@ -462,6 +463,9 @@ if engine.dialect.name == "postgresql":
     # prototype handlers below remain wired only for the isolated test suite.
     from .postgres_api import router as postgres_router
 
+    from .auth_api import router as auth_router
+
+    app.include_router(auth_router, prefix="/api")
     app.include_router(postgres_router, prefix="/api")
     app.include_router(payments_router, prefix="/api")
     app.include_router(credit_router, prefix="/api")
@@ -469,7 +473,7 @@ if engine.dialect.name == "postgresql":
     app.include_router(audit_router, prefix="/api")
     app.include_router(product_intelligence_router, prefix="/api")
     app.include_router(analytics_router, prefix="/api")
-    app.add_api_route("/api/stt", stt, methods=["POST"])
+    app.add_api_route("/api/stt", stt, methods=["POST"], dependencies=[Depends(get_db)])
 else:
     app.include_router(api)
     app.include_router(catalogue_router, prefix="/api")

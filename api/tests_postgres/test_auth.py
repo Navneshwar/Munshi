@@ -1,0 +1,114 @@
+import time
+import uuid
+
+import jwt
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from app.db import DEFAULT_SHOP_ID, SessionLocal
+from app.main import app
+
+SECRET = "test-secret-with-at-least-32-characters-long"
+URL = "https://example.supabase.co"
+PUBLIC = {"/api/health", "/api/auth/config"}
+
+
+@pytest.fixture(autouse=True)
+def auth_on(monkeypatch):
+    for k, v in {"AUTH_ENABLED": "true", "SUPABASE_JWT_SECRET": SECRET, "SUPABASE_URL": URL}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("AUTH_OWNER_EMAIL", raising=False)
+    db = SessionLocal()
+    with db.begin():  # throwaway database only: start each test with no members
+        db.execute(text("DELETE FROM audit_events WHERE actor_id IS NOT NULL"))
+        db.execute(text("DELETE FROM shop_memberships"))
+        db.execute(text("DELETE FROM users"))
+    db.close()
+    yield
+
+
+def token(email, sub=None, **override):
+    claims = {"sub": sub or f"sub-{email}", "email": email, "aud": "authenticated", "iss": f"{URL}/auth/v1",
+              "exp": int(time.time()) + 600}
+    claims.update(override)
+    return jwt.encode({k: v for k, v in claims.items() if v is not None}, SECRET, "HS256")
+
+
+def hdr(email, **kw):
+    return {"Authorization": f"Bearer {token(email, **kw)}"}
+
+
+client = TestClient(app)
+
+
+def test_every_route_needs_a_session_except_public_ones():
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        if not path.startswith("/api") or path in PUBLIC:
+            continue
+        for method in route.methods - {"HEAD", "OPTIONS"}:
+            url = path.replace("{request_id}", "1")
+            for name in route.param_convertors if hasattr(route, "param_convertors") else {}:
+                url = url.replace("{" + name + "}", str(uuid.uuid4()))
+            assert client.request(method, url).status_code == 401, f"{method} {path} is open"
+
+
+def test_public_routes():
+    assert client.get("/api/health").json() == {"ok": True}  # no shop id or key status without a session
+    assert "keys" in client.get("/api/health", headers=hdr("owner@x.com")).json()
+    assert client.get("/api/auth/config").json()["enabled"] is True
+
+
+@pytest.mark.parametrize("bad", [
+    lambda: token("a@x.com", exp=int(time.time()) - 10),
+    lambda: token("a@x.com", aud="other"),
+    lambda: token("a@x.com", iss="https://evil.example/auth/v1"),
+    lambda: jwt.encode({"aud": "authenticated", "iss": f"{URL}/auth/v1", "exp": int(time.time()) + 60}, SECRET, "HS256"),
+    lambda: jwt.encode({"sub": "s", "aud": "authenticated"}, "wrong-secret-wrong-secret-wrong-secret", "HS256"),
+    lambda: jwt.api_jwt.PyJWT().encode({"sub": "s", "aud": "authenticated", "exp": int(time.time()) + 60}, None, "none"),
+    lambda: "garbage",
+])
+def test_bad_tokens_are_rejected(bad):
+    assert client.get("/api/products", headers={"Authorization": f"Bearer {bad()}"}).status_code == 401
+
+
+def test_first_login_is_owner_then_strangers_are_refused():
+    assert client.get("/api/auth/me", headers=hdr("owner@x.com")).json()["role"] == "owner"
+    assert client.get("/api/products", headers=hdr("owner@x.com")).status_code == 200
+    assert client.get("/api/products", headers=hdr("stranger@x.com")).status_code == 403
+
+
+def test_owner_email_restricts_who_can_become_owner(monkeypatch):
+    monkeypatch.setenv("AUTH_OWNER_EMAIL", "boss@x.com")
+    assert client.get("/api/auth/me", headers=hdr("other@x.com")).status_code == 403
+    assert client.get("/api/auth/me", headers=hdr("Boss@x.com")).json()["role"] == "owner"
+
+
+def test_unverified_email_cannot_log_in():
+    r = client.get("/api/auth/me", headers=hdr("a@x.com", user_metadata={"email_verified": False}))
+    assert r.status_code == 403
+
+
+def test_staff_can_work_but_not_do_owner_things():
+    owner = hdr("owner@x.com")
+    client.get("/api/auth/me", headers=owner)
+    assert client.post("/api/team/invite", json={"email": "Staff@x.com"}, headers=owner).json()["status"] == "invited"
+    staff = hdr("staff@x.com")
+    assert client.get("/api/auth/me", headers=staff).json()["role"] == "staff"
+    assert client.get("/api/products", headers=staff).status_code == 200
+    for method, url in [("PATCH", "/api/settings"), ("POST", "/api/sample-data"), ("GET", "/api/data/exports/products"),
+                        ("GET", "/api/team"), ("POST", "/api/team/invite"),
+                        ("DELETE", f"/api/customers/{uuid.uuid4()}"), ("PATCH", f"/api/items/{uuid.uuid4()}"),
+                        ("POST", f"/api/catalogue/products/{uuid.uuid4()}/price"), ("PUT", f"/api/credit/customers/{uuid.uuid4()}/policy")]:
+        assert client.request(method, url, headers=staff, json={}).status_code == 403, f"{method} {url}"
+
+
+def test_removed_staff_is_locked_out_and_owner_cannot_be_removed():
+    owner = hdr("owner@x.com")
+    owner_id = client.get("/api/auth/me", headers=owner).json()["user_id"]
+    client.post("/api/team/invite", json={"email": "staff@x.com"}, headers=owner)
+    staff_id = client.get("/api/auth/me", headers=hdr("staff@x.com")).json()["user_id"]
+    assert client.delete(f"/api/team/{owner_id}", headers=owner).status_code == 409
+    assert client.delete(f"/api/team/{staff_id}", headers=owner).status_code == 200
+    assert client.get("/api/products", headers=hdr("staff@x.com")).status_code == 403

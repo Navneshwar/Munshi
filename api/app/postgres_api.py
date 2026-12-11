@@ -25,7 +25,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .db import DEFAULT_SHOP_ID, get_db
+from . import auth
+from .auth_api import require_owner
+from .db import DEFAULT_SHOP_ID, SessionLocal, get_db
 from .modules.billing import service as billing_service
 from .modules.inventory import service as inventory_service
 from .modules.purchasing import service as purchasing_service
@@ -304,8 +306,23 @@ class CancelBody(BaseModel):
 
 
 @router.get("/health")
-def health(db: Session = Depends(get_db)):
-    db.execute(text("SELECT 1"))
+def health(request: Request):
+    # Public for Render and uptime monitors; the shop id and key status only go to signed-in members.
+    db = SessionLocal()
+    try:
+        db.execute(text("SELECT 1"))
+        db.info["shop_id"] = DEFAULT_SHOP_ID
+        if auth.enabled():
+            try:
+                auth.authenticate(db, request)
+            except HTTPException:
+                return {"ok": True}
+        return _health_details(db)
+    finally:
+        db.close()
+
+
+def _health_details(db: Session) -> dict:
     from . import parser_llm
 
     stt_provider = os.environ.get("VOICE_STT_PROVIDER", "sarvam").strip().lower()
@@ -1045,6 +1062,7 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
         result = {"ok": True, "intent": "record_payment", "payment": payment,
                   "reply_ta": "Payment note pannitten.", "reply_en": "Payment recorded."}
     elif payload.get("type") == "credit_policy":
+        auth.require_owner_role(db)
         from .modules.credit import service as credit_service
 
         policy = credit_service.set_policy(db, customer_id=uuid.UUID(payload["customer_id"]),
@@ -1163,7 +1181,7 @@ def legacy_item_detail(item_id: uuid.UUID, db: Session = Depends(get_db)):
     return _legacy_item(db, item_id)
 
 
-@router.patch("/items/{item_id}")
+@router.patch("/items/{item_id}", dependencies=[Depends(require_owner)])
 def legacy_item_update(item_id: uuid.UUID, body: dict, db: Session = Depends(get_db)):
     current = _one(db, "SELECT * FROM products WHERE shop_id=:shop AND id=:id", shop=_shop(db), id=item_id)
     if not current:
@@ -1377,7 +1395,7 @@ def _update_product(product_id: uuid.UUID, body: ProductPatch | ProductIn, db: S
     return row
 
 
-@router.patch("/products/{product_id}")
+@router.patch("/products/{product_id}", dependencies=[Depends(require_owner)])
 def update_product(product_id: uuid.UUID, body: ProductPatch | ProductIn, db: Session = Depends(get_db)):
     return _update_product(product_id, body, db)
 
@@ -1400,7 +1418,7 @@ def create_catalogue_product(body: ProductIn, db: Session = Depends(get_db)):
     return create_product(body, db)
 
 
-@router.patch("/catalogue/products/{product_id}")
+@router.patch("/catalogue/products/{product_id}", dependencies=[Depends(require_owner)])
 def update_catalogue_product(product_id: uuid.UUID, body: ProductPatch, db: Session = Depends(get_db)):
     return update_product(product_id, body, db)
 
@@ -1439,7 +1457,7 @@ def catalogue_product_price_history(product_id: uuid.UUID, db: Session = Depends
                 shop=_shop(db), id=product_id)
 
 
-@router.post("/catalogue/products/{product_id}/price")
+@router.post("/catalogue/products/{product_id}/price", dependencies=[Depends(require_owner)])
 def change_product_price(product_id: uuid.UUID, body: PriceIn, db: Session = Depends(get_db)):
     shop = _shop(db)
     old = _one(db, "SELECT current_selling_price FROM products WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=product_id)
@@ -1615,7 +1633,7 @@ def update_supplier(contact_id: uuid.UUID, body: ContactPatch, db: Session = Dep
     return _update_contact(db, "supplier", contact_id, body)
 
 
-@router.delete("/customers/{contact_id}")
+@router.delete("/customers/{contact_id}", dependencies=[Depends(require_owner)])
 def disable_customer(contact_id: uuid.UUID, db: Session = Depends(get_db)):
     row = _one(db, "UPDATE customers SET status='inactive',updated_at=now() WHERE shop_id=:shop AND id=:id RETURNING id", shop=_shop(db), id=contact_id)
     if not row:
@@ -1625,7 +1643,7 @@ def disable_customer(contact_id: uuid.UUID, db: Session = Depends(get_db)):
     return {"disabled": True, "kind": "customer", "id": row["id"]}
 
 
-@router.delete("/suppliers/{contact_id}")
+@router.delete("/suppliers/{contact_id}", dependencies=[Depends(require_owner)])
 def disable_supplier(contact_id: uuid.UUID, db: Session = Depends(get_db)):
     row = _one(db, "UPDATE suppliers SET status='inactive',updated_at=now() WHERE shop_id=:shop AND id=:id RETURNING id", shop=_shop(db), id=contact_id)
     if not row:
@@ -2064,8 +2082,8 @@ def post_purchase_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
     return get_purchase_bill(bill_id, db)
 
 
-@router.post("/sample-data")
-@router.post("/settings/sample-store")
+@router.post("/sample-data", dependencies=[Depends(require_owner)])
+@router.post("/settings/sample-store", dependencies=[Depends(require_owner)])
 def load_sample_store(db: Session = Depends(get_db)):
     shop = _shop(db)
     prior = _one(db, "SELECT metadata FROM audit_events WHERE shop_id=:shop AND event_type='sample_store.loaded' ORDER BY created_at LIMIT 1", shop=shop)
@@ -2270,7 +2288,7 @@ def get_insights(days: int = Query(default=7, ge=1, le=365), db: Session = Depen
         "called_back_value_inr": counts["callback_value"], "most_asked": most, "shortages": shortages, "deliveries": deliveries}
 
 
-@router.patch("/settings")
+@router.patch("/settings", dependencies=[Depends(require_owner)])
 def update_settings(body: SettingsBody, db: Session = Depends(get_db)):
     changes = body.model_dump(exclude_unset=True)
     if not changes:
@@ -2287,7 +2305,7 @@ def update_settings(body: SettingsBody, db: Session = Depends(get_db)):
     return get_settings(db)
 
 
-@router.post("/data/imports/{module}/preview")
+@router.post("/data/imports/{module}/preview", dependencies=[Depends(require_owner)])
 async def preview_import(module: str, request: Request, file_name: str = Query(default="upload.csv", max_length=255),
                         db: Session = Depends(get_db)):
     if module not in ("products", "customers", "suppliers"):
@@ -2381,7 +2399,7 @@ async def preview_import(module: str, request: Request, file_name: str = Query(d
                       "errors": errors} for n, _, values, errors in rows]}
 
 
-@router.post("/data/imports/{job_id}/commit")
+@router.post("/data/imports/{job_id}/commit", dependencies=[Depends(require_owner)])
 def commit_import(job_id: uuid.UUID, db: Session = Depends(get_db)):
     shop = _shop(db)
     job = _one(db, "SELECT * FROM import_jobs WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=job_id)
@@ -2485,7 +2503,7 @@ REPORT_EXPORTS = {
 }
 
 
-@router.get("/data/exports/{module}")
+@router.get("/data/exports/{module}", dependencies=[Depends(require_owner)])
 def export_data(module: str, format: str = Query(default="csv", pattern="^(csv|xlsx)$"), db: Session = Depends(get_db)):
     if module in REPORT_EXPORTS:
         rows = _all(db, REPORT_EXPORTS[module], shop=_shop(db))

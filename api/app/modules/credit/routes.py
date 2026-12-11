@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ...auth_api import require_owner
 from ...db import get_db
 from . import service
 
@@ -23,7 +24,7 @@ def customer_credit(customer_id: UUID, db: Session = Depends(get_db)):
     return service.customer_credit(db, customer_id)
 
 
-@router.put("/customers/{customer_id}/policy")
+@router.put("/customers/{customer_id}/policy", dependencies=[Depends(require_owner)])
 def set_customer_policy(customer_id: UUID, body: CreditPolicyIn,
                         idempotency_key: str = Header(min_length=1, max_length=100),
                         db: Session = Depends(get_db)):

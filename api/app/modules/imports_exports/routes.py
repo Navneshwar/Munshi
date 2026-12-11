@@ -2,10 +2,11 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
+from ...auth_api import require_owner
 from ...db import get_db
 from . import service
 
-router = APIRouter(prefix="/data", tags=["CSV import/export"])
+router = APIRouter(prefix="/data", tags=["CSV import/export"], dependencies=[Depends(require_owner)])
 
 
 @router.post("/imports/{module}/preview")

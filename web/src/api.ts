@@ -1,3 +1,5 @@
+import { authEnabled, authHeader, signOut } from './auth'
+
 export type RecordId = string | number
 export type Reply = {
   reply_ta: string
@@ -72,9 +74,10 @@ export function parseApiDate(value: string): Date {
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   let response: Response
-  try { response = await fetch(`/api/${path}`, { ...options, headers: { 'Content-Type': 'application/json', ...options?.headers } }) }
+  try { response = await fetch(`/api/${path}`, { ...options, headers: { 'Content-Type': 'application/json', ...(await authHeader()), ...options?.headers } }) }
   catch { throw new Error('Could not reach Munshi. Check your connection and try again.') }
   const data: unknown = await response.json().catch(() => ({}))
+  if (response.status === 401 && authEnabled()) void signOut() // expired session: back to the login screen
   if (!response.ok) {
     const body = data as { detail?: string }
     const statusMessage = body.detail || (response.status === 404 ? 'That record was not found.' : response.status === 409 ? 'This action is no longer available. Refresh and try again.' : response.status === 422 ? 'Please check the information and try again.' : `Request failed (${response.status}).`)
@@ -83,6 +86,12 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return data as T
 }
 
+export type Me = { auth: boolean; role: 'owner' | 'staff'; email: string | null }
+export type TeamMember = { id: string; email: string | null; role: 'owner' | 'staff'; status: 'active' | 'invited' | 'disabled' }
+export const getMe = () => request<Me>('auth/me')
+export const getTeam = () => request<TeamMember[]>('team')
+export const inviteStaff = (email: string) => request<{ email: string; status: string }>('team/invite', { method: 'POST', body: JSON.stringify({ email }) })
+export const removeStaff = (id: string) => request<{ ok: boolean }>(`team/${id}`, { method: 'DELETE' })
 export const getHealth = () => request<Health>('health')
 export const getSettings = () => request<ShopSettings>('settings')
 export const updateSettings = (data: Pick<ShopSettings, 'shop_name'>) => request<ShopSettings>('settings', { method: 'PATCH', body: JSON.stringify(data) })
@@ -92,7 +101,7 @@ export const interpret = (text: string, itemId?: RecordId, alternatives?: string
 export async function transcribeAudio(audio: Blob): Promise<{ text: string }> {
   let response: Response
   try {
-    response = await fetch('/api/stt', { method: 'POST', headers: { 'Content-Type': audio.type || 'audio/webm' }, body: audio })
+    response = await fetch('/api/stt', { method: 'POST', headers: { 'Content-Type': audio.type || 'audio/webm', ...(await authHeader()) }, body: audio })
   } catch {
     throw new Error('Could not reach the speech service. Check your connection and try again.')
   }
@@ -192,7 +201,7 @@ export const getProductInformation = (id: RecordId, range?: { start: string; end
   request<ProductInformation>(`products/${id}/intelligence?${range ? `start=${range.start}&end=${range.end}` : 'days=30'}`)
 export async function previewImport(module: 'products' | 'customers' | 'suppliers', file: File): Promise<ImportPreview> {
   let response: Response
-  try { response = await fetch(`/api/data/imports/${module}/preview?file_name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }) }
+  try { response = await fetch(`/api/data/imports/${module}/preview?file_name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', ...(await authHeader()) }, body: file }) }
   catch { throw new Error('Could not reach Munshi. Check your connection and try again.') }
   const data = await response.json().catch(() => ({})) as { detail?: string }
   if (!response.ok) throw new Error(data.detail || `Import preview failed (${response.status}).`)
@@ -201,7 +210,7 @@ export async function previewImport(module: 'products' | 'customers' | 'supplier
 export const commitImport = (id: RecordId) => request<{ id: RecordId; status: 'committed'; counts: Record<string, number> }>(`data/imports/${id}/commit`, { method: 'POST' })
 export async function downloadExport(module: ExportModule, format: 'csv' | 'xlsx') {
   let response: Response
-  try { response = await fetch(`/api/data/exports/${module}?format=${format}`) }
+  try { response = await fetch(`/api/data/exports/${module}?format=${format}`, { headers: await authHeader() }) }
   catch { throw new Error('Could not reach Munshi. Check your connection and try again.') }
   if (!response.ok) { const data = await response.json().catch(() => ({})) as { detail?: string }; throw new Error(data.detail || `Export failed (${response.status}).`) }
   const blob = await response.blob()

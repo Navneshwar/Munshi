@@ -2,8 +2,12 @@ import os
 import uuid
 from datetime import datetime, timezone
 
+from fastapi import Request
 from sqlalchemy import URL, create_engine, text
+
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+from . import auth
 
 if os.environ.get("DATABASE_URL"):
     DATABASE_URL = os.environ["DATABASE_URL"]
@@ -34,7 +38,7 @@ def now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def get_db():
+def get_db(request: Request):
     db = SessionLocal()
     try:
         if engine.dialect.name == "postgresql":
@@ -49,6 +53,8 @@ def get_db():
             """), {"id": DEFAULT_SHOP_ID})
             db.commit()
         db.info["shop_id"] = DEFAULT_SHOP_ID
+        if auth.enabled() and engine.dialect.name == "postgresql":
+            db.info.update(auth.authenticate(db, request))
         yield db
     finally:
         db.close()

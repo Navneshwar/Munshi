@@ -312,3 +312,87 @@ def reconcile_inventory(db: Session) -> list[dict]:
 def _finish_idempotency(db: Session, shop: UUID, key: str, result: UUID) -> None:
     db.execute(text("UPDATE idempotency_records SET status='completed',result_ref=:result WHERE shop_id=:shop AND idempotency_key=:key"),
                {"result": str(result), "shop": shop, "key": key})
+
+
+def correct_receipt(db: Session, receipt_id: UUID, *, quantity: Decimal, reason: str,
+                    idempotency_key: str, owner_approved: bool, transactional: bool = True) -> dict:
+    """Set an untouched receipt's intended total; retain its original movement."""
+    from ...auth import require_owner_role
+    require_owner_role(db)
+    if not owner_approved:
+        raise Conflict("owner approval is required to correct a receipt")
+    quantity = Decimal(quantity)
+    if not quantity.is_finite() or quantity < 0 or quantity >= Decimal('100000000000') or quantity != quantity.quantize(Decimal('0.001')):
+        raise ValueError("receipt total must be nonnegative with at most 3 decimal places")
+    if not reason.strip() or len(reason) > 1000:
+        raise ValueError("a correction reason of 1 to 1000 characters is required")
+    shop = _shop_id(db)
+    payload = {"receipt_id": receipt_id, "quantity": quantity, "reason": reason.strip()}
+    with (db.begin() if transactional else nullcontext()):
+        replay = _idempotency(db, shop, idempotency_key, "inventory.correct_receipt", payload)
+        if replay:
+            return {"movement_id": replay, "receipt_id": receipt_id, "quantity": quantity, "replayed": True}
+        receipt = db.execute(text("""SELECT * FROM stock_movements
+            WHERE shop_id=:shop AND id=:id AND movement_type='receipt'"""),
+            {"shop": shop, "id": receipt_id}).mappings().first()
+        if not receipt or not receipt['batch_id'] or not receipt['to_location_id']:
+            raise NotFound("original receipt not found in this shop")
+        linked_line = db.execute(text("SELECT purchase_bill_line_id FROM stock_batches WHERE shop_id=:shop AND id=:id"),
+            {"shop": shop, "id": receipt['batch_id']}).scalar_one_or_none()
+        line = None
+        if linked_line:
+            # Receipt posting locks purchase lines before balances as well.
+            line = db.execute(text("""SELECT l.id,l.quantity,l.received_quantity,b.status FROM purchase_bill_lines l
+                JOIN purchase_bills b ON b.shop_id=l.shop_id AND b.id=l.purchase_bill_id
+                WHERE l.shop_id=:shop AND l.id=:id FOR UPDATE OF l,b"""),
+                {"shop": shop, "id": linked_line}).mappings().one()
+        # Match the balance-before-batch lock order used by sales and transfers.
+        balance = db.execute(text("""SELECT quantity FROM inventory_balances WHERE shop_id=:shop
+            AND product_id=:product AND location_id=:location FOR UPDATE"""),
+            {"shop": shop, "product": receipt['product_id'], "location": receipt['to_location_id']}).scalar_one_or_none()
+        batch = db.execute(text("SELECT * FROM stock_batches WHERE shop_id=:shop AND id=:id FOR UPDATE"),
+            {"shop": shop, "id": receipt['batch_id']}).mappings().first()
+        if not batch or batch['status'] != 'active':
+            raise Conflict("receipt batch is no longer active")
+        downstream = db.execute(text("""SELECT EXISTS(SELECT 1 FROM stock_movements
+            WHERE shop_id=:shop AND batch_id=:batch AND from_location_id IS NOT NULL
+              AND movement_type <> 'sale' AND source_type IS DISTINCT FROM 'receipt_correction')"""),
+            {"shop": shop, "batch": batch['id']}).scalar_one()
+        if downstream or batch['location_id'] != receipt['to_location_id']:
+            raise Conflict("receipt stock was moved or adjusted; resolve downstream operations before correcting it")
+        prior = Decimal(batch['received_quantity'])
+        delta = quantity - prior
+        if delta == 0:
+            raise Conflict("receipt already has this quantity")
+        if balance is None or Decimal(balance) + delta < 0 or Decimal(batch['remaining_quantity']) + delta < 0:
+            raise Conflict("correction would make stock negative")
+        if line:
+            received = Decimal(line['received_quantity']) + delta
+            if line['status'] != 'posted' or received < 0 or received > Decimal(line['quantity']):
+                raise Conflict("corrected receipt must fit the posted purchase line quantity")
+            db.execute(text("UPDATE purchase_bill_lines SET received_quantity=:qty WHERE shop_id=:shop AND id=:id"),
+                {"qty": received, "shop": shop, "id": line['id']})
+        # A fully reversed batch retains its positive historical received quantity,
+        # as required by the schema; zero remaining and reversed status exclude it.
+        db.execute(text("""UPDATE stock_batches SET received_quantity=:received,
+            remaining_quantity=remaining_quantity+:delta,status=:status WHERE shop_id=:shop AND id=:id"""),
+            {"received": quantity or prior, "delta": delta, "status": 'active' if quantity else 'reversed',
+             "shop": shop, "id": batch['id']})
+        db.execute(text("""UPDATE inventory_balances SET quantity=quantity+:delta,updated_at=now()
+            WHERE shop_id=:shop AND product_id=:product AND location_id=:location"""),
+            {"delta": delta, "shop": shop, "product": receipt['product_id'], "location": batch['location_id']})
+        movement = uuid.uuid4()
+        db.execute(text("""INSERT INTO stock_movements(id,shop_id,product_id,batch_id,from_location_id,
+            to_location_id,movement_type,quantity,unit,source_type,source_id,reason,actor_id)
+            VALUES (:id,:shop,:product,:batch,:src,:dst,:type,:qty,:unit,'receipt_correction',:receipt,:reason,:actor)"""),
+            {"id": movement, "shop": shop, "product": receipt['product_id'], "batch": batch['id'],
+             "src": batch['location_id'] if delta < 0 else None, "dst": batch['location_id'] if delta > 0 else None,
+             "type": 'adjustment' if quantity else 'reversal', "qty": abs(delta), "unit": batch['unit'],
+             "receipt": receipt_id, "reason": reason.strip(), "actor": db.info.get('user_id')})
+        db.execute(text("""INSERT INTO audit_events(id,shop_id,actor_id,event_type,entity_type,entity_id,description)
+            VALUES (:id,:shop,:actor,'inventory.receipt_corrected','stock_movement',:receipt,:description)"""),
+            {"id": uuid.uuid4(), "shop": shop, "actor": db.info.get('user_id'), "receipt": receipt_id,
+             "description": f"Receipt total {prior} -> {quantity}; stock change {delta}: {reason.strip()}"})
+        _finish_idempotency(db, shop, idempotency_key, movement)
+    return {"movement_id": movement, "receipt_id": receipt_id, "quantity": quantity,
+            "previous_quantity": prior, "delta": delta, "replayed": False}

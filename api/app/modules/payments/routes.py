@@ -37,6 +37,18 @@ class AllocationsIn(BaseModel):
     owner_approved: bool
 
 
+class ReversalIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+    owner_approved: bool
+
+
+@router.post("/{payment_id}/reverse", dependencies=[Depends(require_owner)])
+def reverse_payment(payment_id: UUID, body: ReversalIn,
+                    idempotency_key: str = Header(min_length=1, max_length=100), db: Session = Depends(get_db)):
+    from .reversals import reverse_unallocated
+    return reverse_unallocated(db, payment_id, **body.model_dump(), idempotency_key=idempotency_key)
+
+
 @router.get("")
 def payments(counterparty_type: Literal["customer", "supplier"] | None = None,
              counterparty_id: UUID | None = None,

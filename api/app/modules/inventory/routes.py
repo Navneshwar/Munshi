@@ -40,6 +40,19 @@ class ReorderThresholdIn(BaseModel):
     owner_approved: bool
 
 
+class ReceiptCorrectionIn(BaseModel):
+    quantity: Decimal = Field(ge=0, max_digits=14, decimal_places=3)
+    reason: str = Field(min_length=1, max_length=1000)
+    owner_approved: bool
+
+
+@router.post("/receipts/{receipt_id}/correct", dependencies=[Depends(require_owner)])
+def correct_receipt(receipt_id: UUID, body: ReceiptCorrectionIn,
+                    idempotency_key: str = Header(min_length=1, max_length=100),
+                    db: Session = Depends(get_db)):
+    return service.correct_receipt(db, receipt_id, **body.model_dump(), idempotency_key=idempotency_key)
+
+
 @router.get("")
 def inventory(q: str = Query(default="", max_length=200), db: Session = Depends(get_db)):
     return service.list_inventory(db, q)

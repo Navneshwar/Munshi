@@ -126,4 +126,13 @@ Expired lots are excluded from both sale allocation and the recommendation.
 
 ## Deliberate scope limits
 
+### Receipt correction and conservative reversals
+
+- `POST /inventory/receipts/{receipt_id}/correct`: `{quantity, reason, owner_approved}` plus `Idempotency-Key`. Quantity is the intended total, not an increment; zero fully reverses an untouched receipt. Existing sales remain allocated; a correction cannot remove consumed stock. Transferred/otherwise adjusted batches are rejected. Linked purchase received quantities are reconciled, while supplier invoices and payments remain unchanged. Original receipt evidence is retained alongside compensating movements.
+- `POST /bills/{bill_id}/void`: `{reason, owner_approved}` plus `Idempotency-Key`. Currently restricted to unpaid posted credit bills without payment allocations. Restores exact original lots and excludes the reversed bill from outstanding balances and completed sales. Paid/cash bills require a refund workflow and are rejected without changes.
+- `POST /payments/{payment_id}/reverse`: `{reason, owner_approved}` plus `Idempotency-Key`. Currently reverses an entire posted, unallocated payment. Original amount and audit history remain; reversed payments cannot be allocated. Allocated payments and partial reversals remain unsupported.
+- Voice adapters: `receipt_correct`, `bill_void`, `payment_reverse`, with existing proposal/owner approval and retry safeguards. Receipt proposals snapshot current batch quantities for stale-change detection; ambiguous corrections still ask for an exact receipt. `receipts` is a read-only discovery tool.
+
+These are conservative operations, not a complete refunds implementation. Partial/allocated payment reversal, paid refunds and transferred-lot correction still require implementation and end-to-end acceptance.
+
 Authentication and role enforcement are opt-in through `AUTH_ENABLED`; the unauthenticated default-shop mode is for local/demo use. Automatic credit-ledger posting, purchase returns/adjustments and multi-shop identity resolution are not implemented. Payment and credit changes use explicit approval and do not occur automatically when a sale is completed.

@@ -90,11 +90,11 @@ def test_monthly_and_all_time_pnl_respect_opening_date_and_shop_scope(finance_db
     db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES(:id,:shop,'Local supplier')"),
                {"id": supplier_id, "shop": shop_id})
     db.execute(text("""INSERT INTO payments
-        (shop_id,counterparty_type,customer_id,direction,amount,method,paid_at)
-        VALUES(:shop,'customer',:customer,'in',200,'cash','2026-12-08T12:00:00Z'),
-              (:shop,'supplier',:supplier,'out',30,'cash','2026-12-09T12:00:00Z'),
-              (:shop,'customer',:customer,'in',500,'cash','2026-10-15T12:00:00Z'),
-              (:other,'customer',:other_customer,'in',888,'cash','2026-12-08T12:00:00Z')"""),
+        (shop_id,counterparty_type,customer_id,supplier_id,direction,amount,method,paid_at)
+        VALUES(:shop,'customer',:customer,NULL,'in',200,'cash','2026-12-08T12:00:00Z'),
+              (:shop,'supplier',NULL,:supplier,'out',30,'cash','2026-12-09T12:00:00Z'),
+              (:shop,'customer',:customer,NULL,'in',500,'cash','2026-10-15T12:00:00Z'),
+              (:other,'customer',:other_customer,NULL,'in',888,'cash','2026-12-08T12:00:00Z')"""),
         {"shop": shop_id, "customer": customer_id, "supplier": supplier_id,
          "other": other_shop_id, "other_customer": other_customer_id})
     _sale(db, shop_id, "FIN-OLD", "2026-10-15T12:00:00Z", 400, 20)

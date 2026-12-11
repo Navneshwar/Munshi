@@ -131,6 +131,9 @@ export type AttentionItem = StockItem & { showcase_restock: boolean; supplier_re
 export const getInventoryAttention = () => request<AttentionItem[]>('inventory/attention')
 export type Movement = { id: RecordId; item_id: RecordId; item: string; brand?: string | null; from: string | null; to: string | null; qty: number; reason: string; created_at: string }
 export const getMovements = (itemId?: RecordId) => request<Movement[]>(`inventory/movements${itemId ? `?item_id=${itemId}` : ''}`)
+export const voidUnpaidBill = (id: RecordId, reason: string, key: string) => request(`bills/${id}/void`, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ reason, owner_approved: true }) })
+export const reverseUnallocatedPayment = (id: RecordId, reason: string, key: string) => request(`payments/${id}/reverse`, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ reason, owner_approved: true }) })
+export const correctReceipt = (id: RecordId, quantity: number, reason: string, key: string) => request<{ delta?: number; replayed: boolean }>(`inventory/receipts/${id}/correct`, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify({ quantity, reason, owner_approved: true }) })
 export const transferStock = (itemId: RecordId, qty: number, from: 'showcase' | 'godown', to: 'showcase' | 'godown') => request<Reply>('inventory/transfers', { method: 'POST', body: JSON.stringify({ item_id: itemId, qty, from, to }) })
 export const createItem = (data: ItemInput) => request<StockItem>('items', { method: 'POST', body: JSON.stringify(data) })
 export const updateItem = (id: RecordId, data: Partial<ItemInput>) => request<StockItem>(`items/${id}`, { method: 'PATCH', body: JSON.stringify(data) })

@@ -1917,6 +1917,25 @@ def _inventory(db: Session, attention: bool = False):
     return adapted
 
 
+from .modules.inventory.routes import ReceiptCorrectionIn
+from .modules.payments.routes import ReversalIn
+
+
+@router.post("/bills/{bill_id}/void", dependencies=[Depends(require_owner)])
+def void_sales_bill(bill_id: uuid.UUID, body: ReversalIn,
+                    idempotency_key: str = Header(min_length=1, max_length=100),
+                    db: Session = Depends(get_db)):
+    from .modules.billing.reversals import void_unpaid
+    return void_unpaid(db, bill_id, **body.model_dump(), idempotency_key=idempotency_key)
+
+
+@router.post("/inventory/receipts/{receipt_id}/correct", dependencies=[Depends(require_owner)])
+def correct_stock_receipt(receipt_id: uuid.UUID, body: ReceiptCorrectionIn,
+                          idempotency_key: str = Header(min_length=1, max_length=100),
+                          db: Session = Depends(get_db)):
+    return inventory_service.correct_receipt(db, receipt_id, **body.model_dump(), idempotency_key=idempotency_key)
+
+
 @router.get("/inventory/movements")
 def inventory_movements(product_id: uuid.UUID | None = None, item_id: uuid.UUID | None = None,
                          limit: int = Query(default=100, ge=1, le=500), db: Session = Depends(get_db)):

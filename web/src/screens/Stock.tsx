@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { cancel, confirm, createItem, getInventory, getInventoryAttention, getMovements, getSuppliers, parseApiDate, receiveStock, transferStock, updateItem, type AttentionItem, type Movement, type ReceiveResult, type RecordId, type Reply, type StockItem, type SupplierProfile } from '../api'
+import { cancel, confirm, correctReceipt, createItem, getInventory, getInventoryAttention, getMovements, getSuppliers, parseApiDate, receiveStock, transferStock, updateItem, type AttentionItem, type Movement, type ReceiveResult, type RecordId, type Reply, type StockItem, type SupplierProfile } from '../api'
 import DataButtons from '../components/DataButtons'
 import Pagination from '../components/Pagination'
 
@@ -35,6 +35,27 @@ export default function Stock({ onPurchase }: { onPurchase: (productId: RecordId
   const [saved, setSaved] = useState('')
   const transferKey = useRef<{ proposalId: RecordId; key: string } | null>(null)
   const receiveKey = useRef<{ signature: string; key: string } | null>(null)
+  const correctionKey = useRef<{ signature: string; key: string } | null>(null)
+
+  async function saveCorrection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const data = new FormData(form)
+    const id = String(data.get('receipt'))
+    const total = Number(data.get('total'))
+    const reason = String(data.get('reason') || '').trim()
+    if (!id || !Number.isFinite(total) || total < 0 || !reason || data.get('approved') !== 'on') return
+    const signature = JSON.stringify({ id, total, reason })
+    if (correctionKey.current?.signature !== signature) correctionKey.current = { signature, key: crypto.randomUUID() }
+    setBusy(true); setError(''); setSaved('')
+    try {
+      const result = await correctReceipt(id, total, reason, correctionKey.current.key)
+      correctionKey.current = null; form.reset(); setReceipt(null)
+      setSaved(result.replayed ? 'This receipt correction was already saved.' : `Receipt corrected. Stock change: ${result.delta}.`)
+      await refresh()
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not correct the receipt.') }
+    finally { setBusy(false) }
+  }
 
   // Header row only, so nothing made-up can be imported by mistake.
   function downloadTemplate() {
@@ -98,6 +119,7 @@ export default function Stock({ onPurchase }: { onPurchase: (productId: RecordId
     finally { setBusy(false) }
   }
 
+  const receiptRows = movements.filter(row => row.reason === 'receipt')
   const byId = new Map(attention.map(row => [row.id, row]))
   const term = query.trim().toLowerCase()
   const actionKey = (item: StockItem) => byId.get(item.id)?.recommended_action ?? 'none'
@@ -128,6 +150,15 @@ export default function Stock({ onPurchase }: { onPurchase: (productId: RecordId
     {busy && !items.length && <p className="status-card">Loading stock…</p>}{error && <p className="error-card" role="alert">{error}</p>}{!busy && !error && !items.length && <div className="empty-card"><strong>Your shop is empty.</strong><p>Import your item list from a CSV or Excel file and Munshi builds your catalogue from it. Name, brand and unit are needed for each item. Add an opening_stock column to start with the quantity you have on the shelf.</p><div className="row-actions"><DataButtons exports={[]} importModule="products" onImported={() => void refresh()} /><button type="button" className="small-action" onClick={downloadTemplate}>Download CSV template</button></div><p>Want to look around first? Settings has a button that loads a demo shop.</p></div>}{!busy && !error && items.length > 0 && !visibleItems.length && <p className="empty-card">{showAttention && !filtering ? 'Nothing needs action. Stock levels look healthy.' : 'No products match these filters.'}</p>}
     {visibleItems.length > 0 && <div className="stock-table-wrap"><table className="stock-table"><thead><tr><th>ID</th><th>Product</th><th>Showcase</th><th>Godown</th><th>Total</th><th>Need</th><th>Action</th><th>Supplier</th><th>Price</th><th>Actions</th></tr></thead><tbody>{pageItems.map(item => <tr key={item.id} className={item.low ? 'low-row' : ''}><td>{typeof item.id === 'number' ? `P${String(item.id).padStart(3, '0')}` : `P${String(item.id).slice(0, 8).toUpperCase()}`}</td><th scope="row">{item.label} · {item.brand || 'Brand not set'}<small>{item.unit} · reorder at {item.reorder_level}</small></th><td>{item.showcase}</td><td>{item.godown}</td><td><b>{item.total}</b></td><td>{need(item)}</td><td><span className={`action-chip ${action(item)[1]}`}>{action(item)[0]}</span></td><td>{item.supplier || '—'}</td><td>{item.price_inr == null ? 'Unknown' : `₹${item.price_inr}`}</td><td><div className="row-actions"><button className="small-action" onClick={() => onPurchase(item.id)}>Purchase</button><button className="small-action" onClick={() => { setEditing(item); setAdding(false) }}>Edit</button></div></td></tr>)}</tbody></table></div>}
     <Pagination total={visibleItems.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
+    <section className="data-section"><h3>Correct a receipt</h3><p>Enter the intended total, not an additional quantity. Zero reverses an untouched receipt. Sold or transferred stock must be resolved first. Original history is retained. Recent receipts are listed below.</p>
+      <form className="receive-form" onSubmit={event => void saveCorrection(event)}>
+        <label>Original receipt<select name="receipt" required><option value="">Choose a receipt</option>{receiptRows.map(row => <option key={row.id} value={row.id}>{row.item} · {row.to} · {parseApiDate(row.created_at).toLocaleString('en-IN')} · originally {row.qty}</option>)}</select></label>
+        <label>Intended total<input name="total" type="number" required min="0" step="0.001" /></label>
+        <label>Reason<input name="reason" required maxLength={1000} /></label>
+        <label><input name="approved" type="checkbox" required /> I approve replacing this receipt's total and adjusting stock.</label>
+        <button className="primary-action" disabled={busy || !receiptRows.length}>Confirm receipt correction</button>
+      </form>
+    </section>
     <section className="data-section"><h3>Receive stock</h3><p className="settings-description">Each recorded arrival gets its own internal lot. Add an expiry date and cost when known. Customers waiting for the item are listed for a callback.</p><form className="receive-form" onSubmit={event => void receive(event)}><label>Item<select required value={itemId} onChange={event => setItemId(event.target.value)}><option value="">Choose an item</option>{items.map(item => <option key={item.id} value={item.id}>{item.label} · {item.brand || 'Brand not set'}</option>)}</select></label><label>Quantity<input required type="number" min="0.001" step="any" inputMode="decimal" value={quantity} onChange={event => setQuantity(event.target.value)} /></label><label>Location<select value={location} onChange={event => setLocation(event.target.value as 'showcase' | 'godown')}><option value="godown">Godown</option><option value="showcase">Showcase</option></select></label><label>Unit cost ₹ (optional)<input name="cost" type="number" min="0" step="0.0001" /></label><label>Expiry date (optional)<input name="expiry" type="date" /></label><button className="primary-action" disabled={busy || !items.length}>{busy ? 'Saving…' : 'Receive stock'}</button></form></section>
     <section className="data-section"><h3>Move between locations</h3><p className="settings-description">Move stock between the showcase and godown.</p><form className="receive-form" onSubmit={event => void prepareTransfer(event)}><label>Item<select required value={moveItemId} onChange={event => setMoveItemId(event.target.value)}><option value="">Choose an item</option>{items.map(item => <option key={item.id} value={item.id}>{item.label} · {item.brand || 'Brand not set'}</option>)}</select></label><label>Quantity<input required min="1" step="1" type="number" value={moveQty} onChange={event => setMoveQty(event.target.value)} /></label><label>Move from<select value={moveFrom} onChange={event => setMoveFrom(event.target.value as 'showcase' | 'godown')}><option value="godown">Godown → Showcase</option><option value="showcase">Showcase → Godown</option></select></label><button className="primary-action" disabled={busy}>Prepare transfer</button></form></section>
     {proposal && <article className="confirm-card"><p>Move {proposal.qty} {proposal.unit} {proposal.item_label}</p><p className="confirm-route">{proposal.from} → {proposal.to}</p><div className="actions"><button disabled={busy} onClick={() => void resolveTransfer(true)}>Confirm move</button><button className="cancel" disabled={busy} onClick={() => void resolveTransfer(false)}>Cancel</button></div></article>}

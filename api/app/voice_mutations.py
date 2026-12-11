@@ -35,6 +35,17 @@ class ReadParameters(BaseModel):
     arguments: dict = Field(default_factory=dict)
 
 
+class ReceiptCorrectionParameters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    quantity: Decimal = Field(ge=0, max_digits=14, decimal_places=3)
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class ReversalParameters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=1000)
+
+
 class OperationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["product_update", "customer_update", "supplier_update", "customer_deactivate", "supplier_deactivate",
@@ -43,7 +54,7 @@ class OperationRequest(BaseModel):
         "supplier_create", "bill_create", "bill_complete", "bill_cancel", "purchase_create", "purchase_post", "settings_update",
         "inventory_receive", "inventory_transfer", "request_create", "request_undo", "request_called",
         "payment_record", "payment_allocate", "credit_update", "category_create", "import_commit",
-        "purchase_cancel", "finance_opening", "finance_entry", "read"]
+        "purchase_cancel", "finance_opening", "finance_entry", "read", "receipt_correct", "bill_void", "payment_reverse"]
     record_id: UUID | None = None
     parameters: dict = Field(default_factory=dict)
     depends_on: list[int] = Field(default_factory=list, max_length=10)
@@ -64,6 +75,9 @@ def _contracts():
     from .modules.payments import service as payments
     from .modules.credit import service as credit
     from .modules.finance import service as finance
+    from .modules.inventory import service as inventory
+    from .modules.billing.reversals import void_unpaid
+    from .modules.payments.reversals import reverse_unallocated
     from .modules.finance.routes import OpeningCapitalIn, CapitalEntryIn
     import uuid
     class VoiceReceipt(api.ReceiveBody):
@@ -74,6 +88,12 @@ def _contracts():
     # Service methods that normally commit use an isolated Session joined to
     # the approval transaction via SAVEPOINT. They cannot commit its outer transaction.
     return {
+        "bill_void": (ReversalParameters, "sales_bills", lambda db, id, b: void_unpaid(db, id,
+            **b.model_dump(), owner_approved=True, idempotency_key=str(uuid.uuid4()))),
+        "payment_reverse": (ReversalParameters, "payments", lambda db, id, b: reverse_unallocated(db, id,
+            **b.model_dump(), owner_approved=True, idempotency_key=str(uuid.uuid4()))),
+        "receipt_correct": (ReceiptCorrectionParameters, "stock_movements", lambda db, id, b: inventory.correct_receipt(
+            db, id, **b.model_dump(), owner_approved=True, idempotency_key=str(uuid.uuid4()))),
         "product_update": (api.ProductPatch, "products", lambda db, id, b: api._update_product(id, b, db)),
         "product_create": (api.ProductIn, None, lambda db, id, b: api.create_product(b, db)),
         "customer_update": (api.ContactPatch, "customers", lambda db, id, b: api.update_customer(id, b, db)),
@@ -190,6 +210,14 @@ def _validate_operation(db, operation, *, lock=False):
                           shop=api._shop(db), id=operation.record_id)
         if not before:
             raise HTTPException(404, "Record not found in this shop.")
+    if operation.action == "receipt_correct":
+        if before['movement_type'] != 'receipt':
+            raise ValueError("Select the original physical receipt, not a transfer or correction.")
+        batch = api._one(db, "SELECT received_quantity,remaining_quantity,status FROM stock_batches WHERE shop_id=:shop AND id=:id",
+                         shop=api._shop(db), id=before['batch_id'])
+        if not batch:
+            raise ValueError("Receipt batch not found.")
+        before = {**before, "current_batch": batch}
     if operation.action.endswith("_update") and not operation.parameters:
         raise ValueError("Specify the fields to change.")
     if operation.action in {"customer_update", "supplier_update"} and "name" not in operation.parameters:
@@ -231,6 +259,9 @@ def propose_operations(db, raw, *, commit=True):
                 return ", ".join(f"{key.replace('_', ' ')}: {readable(item)}" for key, item in value.items() if key not in {"idempotency_key", "owner_approved"})
             return str(value)
         summaries.append(f"{index + 1}. {operation.action.replace('_', ' ')} — {label}. {readable(operation.parameters)}")
+        if operation.action == "receipt_correct":
+            prior = Decimal(str(before['current_batch']['received_quantity']))
+            summaries[-1] += f" Previous total {prior}; intended total {operation.parameters['quantity']}; stock change {Decimal(str(operation.parameters['quantity'])) - prior:+}."
     payload = {"type": "voice_operations", "actor": str(db.info.get("user_id") or "demo"),
                "language": db.info.get("voice_language", "en"),
                "session_id": db.info.get("_ask_session"),

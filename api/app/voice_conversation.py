@@ -58,6 +58,7 @@ class ToolArguments(BaseModel):
 
 
 TOOLS = {
+    "receipts": "Recent original physical receipts, with receipt IDs and current batch totals. Find and clarify the exact receipt before receipt_correct; sold/transferred batches cannot be corrected.",
     "finance_summary": "Verified capital, operating profit/loss and cost-coverage summary for year/month or all_time. Distinguish capital from revenue and unknown costs from zero.",
     "finance_ledger": "Recent opening capital, contributions, withdrawals and operating expenses.",
     "purchase_bill_payments": "Payment allocation history for a supplier purchase bill. Requires purchase bill record_id.",
@@ -121,6 +122,13 @@ def execute_tool(db, name: str, raw: dict):
     if name in needs_id and args.record_id is None:
         raise ValueError("record_id is required; search first and clarify ambiguous matches.")
     handlers = {
+        "receipts": lambda: api._all(db, """SELECT m.id,p.name,p.brand,m.quantity AS original_quantity,
+            b.received_quantity AS current_quantity,b.remaining_quantity,b.status,l.name AS location,m.created_at
+            FROM stock_movements m JOIN stock_batches b ON b.shop_id=m.shop_id AND b.id=m.batch_id
+            JOIN products p ON p.shop_id=m.shop_id AND p.id=m.product_id
+            JOIN stock_locations l ON l.shop_id=m.shop_id AND l.id=b.location_id
+            WHERE m.shop_id=:shop AND m.movement_type='receipt' AND (:q='' OR p.name ILIKE :pattern)
+            ORDER BY m.created_at DESC,m.id DESC LIMIT 50""", shop=api._shop(db),q=args.query,pattern=f"%{args.query}%"),
         "finance_summary": lambda: finance_routes.finance_summary(year=args.year, month=args.month, all_time=args.all_time, db=db),
         "finance_ledger": lambda: finance.ledger(db, 50),
         "purchase_bill_payments": lambda: payments.purchase_bill_payment_history(db, args.record_id),
@@ -197,7 +205,7 @@ Read tools cannot mutate records. propose_product_change and propose_operations 
 Use propose_operations for supported mutations and ordered batches. Never claim proposals were executed.
 For corrections such as 'no, make it 15', first check recent_operations and clarify the intended prior entry.
 Never issue a fresh receipt/sale for the full corrected quantity after a committed operation.
-There is currently no safe amend/reverse receipt service exposed here. Explain that limitation and ask for clarification instead of creating a compensating transaction.
+Use receipts to identify the exact original receipt, then receipt_correct with the intended total (zero reverses an untouched receipt) and an explicit reason. Never guess the receipt ID. Corrections cannot remove already consumed stock or amend transferred receipts. bill_void supports unpaid credit bills only. payment_reverse supports full unallocated payments only. Paid refunds, allocated/partial payment reversals and transferred receipt amendments remain unsupported; do not fabricate them.
 If arguments are missing, ask a specific question. Never invent a date, amount, unit cost or entity ID.
 Never claim a change was made or that an order was physically received. Never produce an approval.
 Keep answers concise, in plain sentences. Never use Markdown tables, pipes, bold markers or tool names in replies.
@@ -257,8 +265,8 @@ def answer(db, message: str, history: list[dict]):
         if recent:
             latest = recent[0]
             context_note = f"Your most recent voice operation is {latest['status']} (reference {latest['id']}). "
-        return {"reply_ta": "Indha maattram endha entry-ku? Confirm aana receipt-a inga maatha mudiyadhu. Pudhu stock edhuvum add pannala.",
-                "reply_en": context_note + "Which earlier entry should change? I have not added or changed any stock. I will treat the new quantity as the intended total, not an additional receipt. A completed receipt cannot be amended through the available voice correction service; please identify the entry before proceeding."}
+        return {"reply_ta": "Endha receipt-ai maathanum? Receipt-ai therndheduthu moththa quantity sollunga. Innum stock maathala.",
+                "reply_en": context_note + "Which receipt should change? I have not added or changed any stock. Select the receipt in Stock, or give its exact reference and intended total. Corrections require review and approval; sold or transferred receipts need manual resolution."}
     if re.search(r"\b(weather|temperature|rain|vaanilai|mazhai)\b|வானிலை|மழை", message, re.I):
         return {"reply_ta": "Naan unga kadai stock, sales, bill matrum balance pathi udhavi seiven. Vaanilai thagaval enkitte illa.",
                 "reply_en": "I can help with your shop's stock, sales, bills and balances. I don't have a weather service."}

@@ -9,6 +9,16 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # 0005 loads the current target DDL, which already includes this table.
+    # Existing installations still need the original creation path below.
+    if sa.inspect(op.get_bind()).has_table("capital_entries"):
+        required = {'id', 'shop_id', 'entry_type', 'amount', 'reason', 'category', 'occurred_at', 'actor_id', 'created_at'}
+        columns = {column['name'] for column in sa.inspect(op.get_bind()).get_columns('capital_entries')}
+        if not required.issubset(columns):
+            raise RuntimeError('Existing capital_entries does not match the required ledger contract')
+        op.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_capital_entries_shop_opening ON capital_entries(shop_id) WHERE entry_type='opening'")
+        op.execute("CREATE INDEX IF NOT EXISTS ix_capital_entries_shop_occurred ON capital_entries(shop_id,occurred_at)")
+        return
     op.create_table(
         "capital_entries",
         sa.Column("id", sa.Uuid(), primary_key=True, server_default=sa.text("gen_random_uuid()")),

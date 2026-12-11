@@ -152,7 +152,7 @@ def list_payments(db: Session, *, counterparty_type: str | None = None,
         GROUP BY p.id ORDER BY p.paid_at DESC,p.id DESC LIMIT :limit"""),
         {"shop": shop, "type": counterparty_type, "counterparty": counterparty_id,
          "limit": max(1, min(limit, 500))}).mappings().all()
-    return [{**dict(row), "unallocated_amount": Decimal(row["amount"])-Decimal(row["allocated_amount"])}
+    return [{**dict(row), "unallocated_amount": Decimal(row["amount"])-Decimal(row["allocated_amount"]) if row['status'] == 'posted' else Decimal(0)}
             for row in rows]
 
 

@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./components/DialogProvider', async importOriginal => ({ ...(await importOriginal<typeof import('./components/DialogProvider')>()), useDialogs: () => ({ confirm: vi.fn().mockResolvedValue(true), prompt: vi.fn(), notify: vi.fn() }) }))
 
 vi.mock('./api', () => ({
+  getFinanceSummary: vi.fn().mockResolvedValue(null),
   ...{
     getHealth: mocks.getHealth,
     getSettings: mocks.getSettings,
@@ -265,7 +266,7 @@ describe('main navigation', () => {
       'Product information',
       'Purchasing',
       'Inventory',
-      'Payments & credit',
+      'Credit & payments',
       'Import & export',
       'Reminders',
       'Audit Logs',

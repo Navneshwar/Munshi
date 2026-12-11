@@ -308,7 +308,7 @@ def health(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
     from . import parser_llm
 
-    stt_provider = os.environ.get("VOICE_STT_PROVIDER", "groq").strip().lower()
+    stt_provider = os.environ.get("VOICE_STT_PROVIDER", "sarvam").strip().lower()
     stt_keys = {"groq": "GROQ_API_KEY", "sarvam": "SARVAM_API_KEY",
                 "openai": "OPENAI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}
     return {"ok": True, "database": "postgresql", "shop_id": str(_shop(db)),

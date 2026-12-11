@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   getReminders: vi.fn(),
 }))
 
+vi.mock('./components/DialogProvider', async importOriginal => ({ ...(await importOriginal<typeof import('./components/DialogProvider')>()), useDialogs: () => ({ confirm: vi.fn().mockResolvedValue(true), prompt: vi.fn(), notify: vi.fn() }) }))
+
 vi.mock('./api', () => ({
   ...{
     getHealth: mocks.getHealth,
@@ -242,10 +244,10 @@ describe('main navigation', () => {
       }),
     ).toBeTruthy()
 
-    for (const destination of ['Talk', 'Billing', 'Stock', 'Requests']) {
+    for (const destination of ['Talk with Munshi', 'Billing', 'Inventory', 'Requests']) {
       expect(
         within(
-          screen.getByRole('navigation', { name: 'Main navigation' }),
+          screen.getByRole('navigation', { name: 'Workspace navigation' }),
         ).getByRole('button', { name: destination }),
       ).toBeTruthy()
     }
@@ -347,8 +349,8 @@ describe('main navigation', () => {
 
     fireEvent.click(
       within(
-        screen.getByRole('navigation', { name: 'Main navigation' }),
-      ).getByRole('button', { name: 'Stock' }),
+        screen.getByRole('navigation', { name: 'Workspace navigation' }),
+      ).getByRole('button', { name: 'Inventory' }),
     )
 
     expect(
@@ -610,8 +612,8 @@ describe('main navigation', () => {
 
     fireEvent.click(
       within(
-        screen.getByRole('navigation', { name: 'Main navigation' }),
-      ).getByRole('button', { name: 'Talk' }),
+        screen.getByRole('navigation', { name: 'Workspace navigation' }),
+      ).getByRole('button', { name: 'Talk with Munshi' }),
     )
 
     expect(
@@ -626,11 +628,11 @@ describe('main navigation', () => {
 
     expect(
       within(
-        screen.getByRole('navigation', { name: 'Main navigation' }),
+        screen.getByRole('navigation', { name: 'Workspace navigation' }),
       )
-        .getByRole('button', { name: 'Talk' })
-        .getAttribute('aria-current'),
-    ).toBe('page')
+        .getByRole('button', { name: 'Talk with Munshi' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true')
   })
 
   it('keeps Talk closed alongside the Intelligence screen until requested', async () => {

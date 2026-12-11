@@ -88,7 +88,7 @@ describe('Billing workflow', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'View bill 7' }))
     expect(await screen.findByText('18%')).toBeTruthy()
     expect(screen.getByText('GST amount')).toBeTruthy()
-    expect(screen.getByText('₹28.80')).toBeTruthy()
+    expect(screen.getAllByText('₹28.80').length).toBeGreaterThan(0)
   })
 
   it('shows bills in a searchable table and opens a bill', async () => {

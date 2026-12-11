@@ -46,7 +46,7 @@ class Harness:
         return []
 
     @staticmethod
-    def _find(db, phrase, size=None):
+    def _find(db, phrase, size=None, brand=None):
         return (FUSE, []) if phrase and "fuse" in phrase.lower() else (None, [])
 
     def _save(self, db, proposal_type, entity_type, entity_id, payload):

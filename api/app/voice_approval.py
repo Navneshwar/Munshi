@@ -137,8 +137,6 @@ _APPROVE_WORDS = {
     "ஆம்",
     "செய்",
     "செய்யுங்கள்",
-    "பண்ணு",
-    "பண்ணுங்க",
     "செய்துவிடு",
 }
 
@@ -164,6 +162,8 @@ _REJECT_WORDS = {
     # Tanglish
     "vendam",
     "vendaam",
+    "venaam",
+    "venam",
     "illa",
     "illai",
     "vena",
@@ -194,6 +194,9 @@ _APPROVAL_FILLERS = {
     "do",
     "make",
     "happen",
+    "ahead",
+    "sir",
+    "சார்",
 
     # Tanglish
     "pannu",
@@ -246,7 +249,7 @@ def _normalize(text: str) -> str:
     text = text.casefold().strip()
 
     # Remove common punctuation and normalize whitespace.
-    text = re.sub(r"[^\w\s]", " ", text, flags=re.UNICODE)
+    text = re.sub(r"[^\w\s஀-௿]", " ", text, flags=re.UNICODE)  # keep Tamil vowel signs/virama
     text = re.sub(r"\s+", " ", text).strip()
 
     return text
@@ -268,7 +271,7 @@ def classify_response(text: str) -> str | None:
     """
     words = _tokens(text)
 
-    if not words:
+    if not words or "?" in (text or ""):
         return None
 
     word_set = set(words)

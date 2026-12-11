@@ -121,6 +121,8 @@ def test_staff_can_work_but_not_do_owner_things():
                                      "paid_at": "2026-12-11T12:00:00+05:30", "owner_approved": True}),
         ("POST", f"/api/payments/{uuid.uuid4()}/allocations", {"allocations": [{"bill_id": str(uuid.uuid4()), "amount": 1}],
                                                                 "owner_approved": True}),
+        ("POST", f"/api/suppliers/{uuid.uuid4()}/products", {"product_id": str(uuid.uuid4())}),
+        ("POST", f"/api/suppliers/product-mappings/{uuid.uuid4()}/quotes", {"price": 1, "unit": "pcs"}),
     ]
     for method, url, body in sensitive:
         response = client.request(method, url, headers={**staff, "Idempotency-Key": "staff-sensitive"}, json=body)

@@ -1480,7 +1480,7 @@ def supplier_products(supplier_id: uuid.UUID, db: Session = Depends(get_db)):
                 shop=_shop(db), supplier=supplier_id)
 
 
-@router.post("/suppliers/{supplier_id}/products", status_code=201)
+@router.post("/suppliers/{supplier_id}/products", status_code=201, dependencies=[Depends(require_owner)])
 def create_supplier_product(supplier_id: uuid.UUID, body: SupplierProductIn, db: Session = Depends(get_db)):
     shop = _shop(db)
     try:
@@ -1508,7 +1508,7 @@ def get_supplier_quotes(mapping_id: uuid.UUID, db: Session = Depends(get_db)):
                 shop=_shop(db), id=mapping_id)
 
 
-@router.post("/suppliers/product-mappings/{mapping_id}/quotes", status_code=201)
+@router.post("/suppliers/product-mappings/{mapping_id}/quotes", status_code=201, dependencies=[Depends(require_owner)])
 def add_supplier_quote(mapping_id: uuid.UUID, body: PriceIn, db: Session = Depends(get_db)):
     mapping = _one(db, "SELECT * FROM supplier_products WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=_shop(db), id=mapping_id)
     if not mapping:

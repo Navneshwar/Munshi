@@ -38,7 +38,7 @@ describe('AuthGate', () => {
 
   it('the landing Sign in button opens the password form', async () => {
     render(<AuthGate><p>the app</p></AuthGate>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Sign in' }))[0])
     expect(await screen.findByText('Welcome back')).toBeTruthy()
   })
 

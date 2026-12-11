@@ -1,0 +1,120 @@
+/* Landing page (signed-out visitors). One orchestrated moment: the hero voice card.
+   Timing: --scene is one counter moment; the loop is three scenes. Every animated part uses these two
+   values and the same start, so the orb, the spoken words and the saved record never drift apart. */
+.landing {
+  --pine:#21563d; --pine-deep:#163d2b; --mint:#eaf3ec; --mint-mid:#9fcfb0; --ink:#1c2922; --muted:#526259; --amber:#f4b942;
+  --scene:4s; --loop:12s;
+  min-height:100dvh; background:#fff; color:var(--ink); font-family:Inter, ui-sans-serif, system-ui, sans-serif;
+}
+.landing h1, .landing h2, .landing h3 { font-family:"Bricolage Grotesque", Inter, sans-serif; letter-spacing:-.02em; margin:0; }
+.landing [lang="ta"] { font-family:"Noto Sans Tamil", Inter, sans-serif; }
+.landing button:focus-visible, .landing summary:focus-visible { outline:3px solid var(--amber); outline-offset:2px; }
+
+.landing-bar { max-width:1160px; margin:0 auto; padding:16px; display:flex; align-items:center; justify-content:space-between; }
+.landing-brand { display:flex; align-items:center; gap:10px; font-family:"Bricolage Grotesque", Inter, sans-serif; font-weight:800; font-size:24px; }
+.landing-brand img { width:40px; height:40px; }
+.landing-signin, .landing-secondary { min-height:48px; padding:10px 18px; border:1px solid #c9dccf; border-radius:12px; background:#fff; color:var(--pine); font-size:16px; font-weight:700; }
+.landing-signin:hover, .landing-secondary:hover { background:var(--mint); }
+.landing-primary { min-height:52px; padding:12px 22px; border:0; border-radius:12px; background:var(--pine); color:#fff; font-size:17px; font-weight:700; box-shadow:0 6px 18px #21563d33; }
+.landing-primary:hover { background:var(--pine-deep); }
+.landing-link { min-height:44px; border:0; background:none; color:var(--pine); font-size:16px; font-weight:700; text-decoration:underline; text-underline-offset:3px; }
+
+/* Hero */
+.landing-hero { max-width:1160px; margin:0 auto; padding:20px 16px 56px; display:grid; gap:32px; align-items:center; }
+.landing-hero h1 { font-size:clamp(38px, 8vw, 66px); line-height:1.02; font-weight:800; max-width:12ch; }
+.landing-lead { margin:18px 0 0; max-width:50ch; font-size:18px; line-height:1.55; color:var(--muted); }
+.landing-actions { margin-top:26px; display:flex; flex-wrap:wrap; gap:12px; }
+
+.landing-stage { position:relative; margin:0; border-radius:28px; overflow:hidden; background:var(--mint); box-shadow:0 18px 40px #1c29221f; }
+.landing-photo { display:block; width:100%; height:auto; aspect-ratio:3/2; object-fit:cover; }
+.landing-voice { position:absolute; left:12px; right:12px; bottom:12px; display:flex; align-items:center; gap:12px; padding:12px;
+  border-radius:20px; background:#ffffffeb; backdrop-filter:blur(8px); box-shadow:0 8px 24px #1c292226; }
+
+/* The orb "listens" at the start of every scene: same period as a scene, same start as the loop. */
+.landing-orb { position:relative; flex:none; width:56px; height:56px; border-radius:50%; overflow:hidden; clip-path:circle(50%); display:grid; place-items:center; color:#fff;
+  background:radial-gradient(circle at 34% 28%, #d9efe0 0%, #7dbb94 34%, #2f7350 68%, #21563d 100%);
+  animation:landing-listen var(--scene) ease-in-out infinite; }
+.landing-orb i { position:absolute; inset:-25%; border-radius:50%; filter:blur(3px); }
+.landing-orb i:nth-child(1) { background:radial-gradient(ellipse 46% 16% at 46% 58%, #ffffffb3, transparent 72%); animation:landing-drift calc(var(--loop) * 2 / 3) linear infinite; }
+.landing-orb i:nth-child(2) { background:radial-gradient(ellipse 36% 12% at 58% 70%, #eaf3ec99, transparent 72%); animation:landing-drift var(--loop) linear infinite reverse; }
+.landing-orb i:nth-child(3) { background:radial-gradient(circle at 70% 80%, #163d2b59, transparent 50%); animation:landing-drift calc(var(--loop) * 4 / 3) linear infinite; }
+.landing-orb svg { position:relative; width:24px; height:24px; filter:drop-shadow(0 1px 2px #163d2b80); }
+@keyframes landing-listen { 0%, 100% { transform:scale(1); } 8% { transform:scale(1.12); } 16% { transform:scale(1.02); } 24% { transform:scale(1.1); } 34% { transform:scale(1); } }
+@keyframes landing-drift { to { transform:rotate(360deg); } }
+
+/* Scenes stack in one grid cell; each owns a third of the loop. Words appear while the orb listens,
+   the record follows once it settles, and both leave together before the next scene. */
+.landing-scenes { flex:1; min-width:0; display:grid; }
+.landing-scene { grid-area:1/1; display:grid; gap:6px; opacity:0;
+  animation:landing-scene var(--loop) linear infinite; animation-delay:calc(var(--i) * var(--scene)); }
+.landing-said { margin:0; font-size:17px; font-weight:700; line-height:1.3;
+  animation:landing-words var(--loop) ease-out infinite; animation-delay:calc(var(--i) * var(--scene)); }
+.landing-record { display:grid; gap:2px; padding:8px 12px; border-radius:12px; background:var(--pine); color:#fff;
+  animation:landing-saved var(--loop) ease-out infinite; animation-delay:calc(var(--i) * var(--scene)); }
+.landing-record strong { font-size:15px; }
+.landing-record span { color:#cfe4d6; font-size:13px; line-height:1.4; }
+/* 33.33% of the loop = one scene. */
+@keyframes landing-scene { 0% { opacity:0; } 2% { opacity:1; } 31% { opacity:1; } 33.33% { opacity:0; } 100% { opacity:0; } }
+@keyframes landing-words { 0% { opacity:0; transform:translateY(6px); } 5% { opacity:1; transform:none; } 100% { opacity:1; transform:none; } }
+@keyframes landing-saved { 0%, 11% { opacity:0; transform:translateY(8px) scale(.98); } 15% { opacity:1; transform:none; } 100% { opacity:1; transform:none; } }
+
+/* Sections */
+.landing-band { max-width:1160px; margin:0 auto; padding:40px 16px; }
+.landing-band h2, .landing-end h2 { font-size:clamp(28px, 5vw, 40px); font-weight:800; line-height:1.1; max-width:22ch; }
+.landing-band h3 { font-size:20px; font-weight:800; }
+.landing-band p, .landing-end p { margin:10px 0 0; max-width:60ch; font-size:17px; line-height:1.55; color:var(--muted); }
+
+.landing-steps ol { list-style:none; margin:24px 0 0; padding:0; display:grid; gap:14px; }
+.landing-steps li { padding:20px; border-radius:20px; background:var(--mint); }
+.landing-step-number { display:grid; place-items:center; width:36px; height:36px; margin-bottom:12px; border-radius:50%; background:var(--pine); color:#fff; font-weight:800; }
+
+.landing-features { list-style:none; margin:24px 0 0; padding:0; display:grid; gap:12px; }
+.landing-features li { padding:18px; border:1px solid #dfe9e2; border-radius:18px; }
+.landing-features li:nth-child(2) { border-color:var(--amber); }
+
+.landing-money { display:grid; gap:20px; align-items:center; }
+.landing-money img { width:100%; max-width:520px; height:auto; }
+
+.landing-shops ul { list-style:none; margin:20px 0 0; padding:0; display:flex; flex-wrap:wrap; gap:10px; }
+.landing-shops li { padding:10px 16px; border-radius:999px; background:var(--mint); color:var(--pine-deep); font-size:16px; font-weight:700; }
+
+.landing-faq details { max-width:760px; border-bottom:1px solid #dfe9e2; }
+.landing-faq details:first-of-type { margin-top:18px; }
+.landing-faq summary { min-height:56px; display:flex; align-items:center; cursor:pointer; font-size:18px; font-weight:700; list-style:none; }
+.landing-faq summary::-webkit-details-marker { display:none; }
+.landing-faq summary::after { content:"+"; margin-left:auto; padding-left:16px; color:var(--pine); font-size:24px; font-weight:400; }
+.landing-faq details[open] summary::after { content:"−"; }
+.landing-faq details p { margin:0 0 18px; }
+
+.landing-end { max-width:1160px; margin:24px auto 0; padding:44px 16px 56px; border-radius:28px 28px 0 0; background:var(--pine); color:#fff; }
+.landing-end p { color:#cfe4d6; }
+.landing-end .landing-primary { margin-top:22px; background:#fff; color:var(--pine); box-shadow:none; }
+.landing-end .landing-primary:hover { background:var(--mint); }
+.landing-footer { max-width:1160px; margin:0 auto; padding:14px 16px 28px; display:flex; align-items:center; justify-content:space-between; color:var(--muted); font-size:15px; }
+
+/* Phones: the photo is short, so the voice card sits under it (overlapping its edge) instead of covering it. */
+@media (max-width:859px) {
+  .landing-stage { overflow:visible; background:none; box-shadow:none; }
+  .landing-photo { border-radius:24px; aspect-ratio:4/3; box-shadow:0 14px 30px #1c29221f; }
+  .landing-voice { position:relative; left:auto; right:auto; bottom:auto; margin:-34px 10px 0; }
+}
+
+@media (min-width:860px) {
+  .landing-bar { padding:22px 32px; }
+  .landing-hero { grid-template-columns:1fr 1.05fr; padding:40px 32px 80px; gap:56px; }
+  .landing-voice { left:20px; right:20px; bottom:20px; padding:14px 16px; gap:16px; }
+  .landing-orb { width:64px; height:64px; }
+  .landing-band { padding:56px 32px; }
+  .landing-steps ol { grid-template-columns:repeat(3, minmax(0,1fr)); }
+  .landing-features { grid-template-columns:repeat(3, minmax(0,1fr)); }
+  .landing-money { grid-template-columns:1fr 1fr; gap:48px; }
+  .landing-end { padding:64px 48px 72px; }
+  .landing-footer { padding:16px 32px 32px; }
+}
+
+/* Reduced motion: no loop; the first scene is shown complete and still. */
+@media (prefers-reduced-motion: reduce) {
+  .landing-orb, .landing-orb i, .landing-scene, .landing-said, .landing-record { animation:none; }
+  .landing-scene { opacity:0; }
+  .landing-scene:first-child { opacity:1; }
+}

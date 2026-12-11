@@ -73,13 +73,17 @@ def test_bad_tokens_are_rejected(bad):
     assert client.get("/api/products", headers={"Authorization": f"Bearer {bad()}"}).status_code == 401
 
 
-def test_first_login_is_owner_then_strangers_are_refused():
-    assert client.get("/api/auth/me", headers=hdr("owner@x.com")).json()["role"] == "owner"
-    assert client.get("/api/products", headers=hdr("owner@x.com")).status_code == 200
-    assert client.get("/api/products", headers=hdr("stranger@x.com")).status_code == 403
+def test_every_new_person_gets_their_own_empty_shop():
+    a, b = hdr("a@x.com"), hdr("b@x.com")
+    assert client.get("/api/auth/me", headers=a).json()["role"] == "owner"
+    assert client.get("/api/customers", headers=a).json() == []  # no demo data by default
+    assert client.post("/api/customers", json={"name": "Murugan"}, headers=a).status_code == 201
+    assert [c["name"] for c in client.get("/api/customers", headers=a).json()] == ["Murugan"]
+    assert client.get("/api/customers", headers=b).json() == []  # b cannot see a's data
+    assert client.get("/api/auth/me", headers=a).json()["user_id"] != client.get("/api/auth/me", headers=b).json()["user_id"]
 
 
-def test_owner_email_restricts_who_can_become_owner(monkeypatch):
+def test_owner_email_limits_who_can_open_a_shop(monkeypatch):
     monkeypatch.setenv("AUTH_OWNER_EMAIL", "boss@x.com")
     assert client.get("/api/auth/me", headers=hdr("other@x.com")).status_code == 403
     assert client.get("/api/auth/me", headers=hdr("Boss@x.com")).json()["role"] == "owner"
@@ -97,6 +101,9 @@ def test_staff_can_work_but_not_do_owner_things():
     staff = hdr("staff@x.com")
     assert client.get("/api/auth/me", headers=staff).json()["role"] == "staff"
     assert client.get("/api/products", headers=staff).status_code == 200
+    client.post("/api/customers", json={"name": "Shop customer"}, headers=owner)
+    assert [c["name"] for c in client.get("/api/customers", headers=staff).json()] == ["Shop customer"]  # same shop
+    assert client.get("/api/customers", headers=hdr("outsider@x.com")).json() == []
     for method, url in [("PATCH", "/api/settings"), ("POST", "/api/sample-data"), ("GET", "/api/data/exports/products"),
                         ("GET", "/api/team"), ("POST", "/api/team/invite"),
                         ("DELETE", f"/api/customers/{uuid.uuid4()}"), ("PATCH", f"/api/items/{uuid.uuid4()}"),
@@ -104,11 +111,23 @@ def test_staff_can_work_but_not_do_owner_things():
         assert client.request(method, url, headers=staff, json={}).status_code == 403, f"{method} {url}"
 
 
-def test_removed_staff_is_locked_out_and_owner_cannot_be_removed():
+def test_removed_staff_loses_the_owners_data_and_owner_cannot_be_removed():
     owner = hdr("owner@x.com")
     owner_id = client.get("/api/auth/me", headers=owner).json()["user_id"]
+    client.post("/api/customers", json={"name": "Shop customer"}, headers=owner)
     client.post("/api/team/invite", json={"email": "staff@x.com"}, headers=owner)
     staff_id = client.get("/api/auth/me", headers=hdr("staff@x.com")).json()["user_id"]
     assert client.delete(f"/api/team/{owner_id}", headers=owner).status_code == 409
     assert client.delete(f"/api/team/{staff_id}", headers=owner).status_code == 200
-    assert client.get("/api/products", headers=hdr("staff@x.com")).status_code == 403
+    assert client.get("/api/customers", headers=hdr("staff@x.com")).json() == []  # now only an empty shop of their own
+
+
+def test_demo_button_fills_only_the_callers_empty_shop_and_never_overwrites():
+    a, b = hdr("a@x.com"), hdr("b@x.com")
+    assert client.get("/api/products", headers=a).json() == []
+    assert client.post("/api/sample-data", headers=a).status_code == 200
+    assert len(client.get("/api/products", headers=a).json()) > 0
+    assert client.get("/api/products", headers=b).json() == []  # other shops stay empty
+    before = len(client.get("/api/products", headers=a).json())
+    client.post("/api/sample-data", headers=a)  # pressing again never duplicates
+    assert len(client.get("/api/products", headers=a).json()) == before

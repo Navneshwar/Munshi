@@ -37,8 +37,9 @@ For board screen mapping, required refreshes and frontend integration notes, see
 
 Every `/api` route except `GET /api/health` (minimal body without a session) and `GET /api/auth/config` needs
 `Authorization: Bearer <Supabase access token>`. No token or a bad one returns 401; a signed-in person who is not
-in the shop returns 403. The first login on a shop with no owner becomes the owner (limited by `AUTH_OWNER_EMAIL`
-when set); everyone else must be invited.
+in any shop returns 403. Every new person gets their own empty shop and is its owner (`AUTH_OWNER_EMAIL`, when set,
+limits who may open a shop); staff are invited by the owner and join that owner's shop. Nobody sees another shop's data.
+`POST /api/sample-data` fills only the caller's own empty shop with demo data.
 
 | Route | Who | Purpose |
 |---|---|---|

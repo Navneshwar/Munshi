@@ -200,8 +200,8 @@ def add_history(db: Session, shop, products: list[dict], customers: dict, suppli
         allocated_at) VALUES(:shop,:batch,:line,:q,:cost,:at)""", allocations)
     _run(db, """INSERT INTO purchase_bills(id,shop_id,supplier_id,bill_number,bill_date,due_date,subtotal,tax_total,
         grand_total,status,created_at) VALUES(:id,:shop,:s,:n,:d,:due,:sub,:tax,:t,'posted',:at)""", purchase_rows)
-    _run(db, """INSERT INTO purchase_bill_lines(id,shop_id,purchase_bill_id,product_id,description_snapshot,quantity,unit,
-        unit_cost,tax,line_total,received_quantity) VALUES(:id,:shop,:b,:p,:name,:q,'pcs',:cost,:tax,:total,:q)""",
+    _run(db, """INSERT INTO purchase_bill_lines(id,shop_id,purchase_bill_id,product_id,product_name_snapshot,description_snapshot,quantity,unit,
+        unit_cost,tax,line_total,received_quantity) VALUES(:id,:shop,:b,:p,:name,:name,:q,'pcs',:cost,:tax,:total,:q)""",
         purchase_lines)
     _run(db, """INSERT INTO stock_batches(id,shop_id,product_id,supplier_id,purchase_bill_line_id,supplier_lot_number,
         received_at,expiry_date,received_quantity,remaining_quantity,unit,unit_cost_snapshot,location_id)
@@ -293,8 +293,8 @@ def add_history(db: Session, shop, products: list[dict], customers: dict, suppli
     _run(db, """INSERT INTO purchase_bills(id,shop_id,supplier_id,bill_number,bill_date,subtotal,grand_total,status)
         VALUES(:id,:shop,:s,'PB-DRAFT-1',:d,:t,:t,'draft')""", id=draft_purchase, shop=shop, s=product["supplier"],
         d=_at(0, 9).date(), t=product["cost"] * 10)
-    _run(db, """INSERT INTO purchase_bill_lines(shop_id,purchase_bill_id,product_id,description_snapshot,quantity,unit,
-        unit_cost,line_total) VALUES(:shop,:b,:p,:name,10,'pcs',:cost,:total)""", shop=shop, b=draft_purchase,
+    _run(db, """INSERT INTO purchase_bill_lines(shop_id,purchase_bill_id,product_id,product_name_snapshot,description_snapshot,quantity,unit,
+        unit_cost,line_total) VALUES(:shop,:b,:p,:name,:name,10,'pcs',:cost,:total)""", shop=shop, b=draft_purchase,
         p=product["id"], name=product["name"], cost=product["cost"], total=product["cost"] * 10)
 
     # A readable activity log for the Audit screen.

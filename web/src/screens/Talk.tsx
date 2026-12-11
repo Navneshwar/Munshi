@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { cancel, confirm, getBills, getCustomerCredit, getCustomers, getHealth, getItems, getPayments, getPurchases, getSuppliers, askMunshi, interpret, transcribeAudio, undoRequest, type RecordId, type Reply } from '../api'
+import { cancel, confirm, getBills, getCustomerCredit, getCustomers, getHealth, getItems, getPayments, getPurchases, getSuppliers, downloadExport, askMunshi, interpret, transcribeAudio, undoRequest, type RecordId, type Reply } from '../api'
 import { createAudioTranscription, createSpeechRecognition } from '../voice/stt'
 import { createAudioLevelMonitor } from '../voice/level'
 import { speak, stopSpeaking } from '../voice/tts'
 
 type Turn = { transcript: string; reply: Reply | null }
 type PendingTurn = { text: string; alternatives?: string[]; itemId?: RecordId; key: string }
-export default function Talk({ active = true, recordingRequest = 0, cancelRecordingRequest = 0 }: { active?: boolean; recordingRequest?: number; cancelRecordingRequest?: number }) {
+export default function Talk({ active = true, recordingRequest = 0, cancelRecordingRequest = 0, onChanged }: { active?: boolean; recordingRequest?: number; cancelRecordingRequest?: number; onChanged?: () => void }) {
   const [mode, setMode] = useState<'operations' | 'ask'>('operations')
   const askSession = useRef<string | undefined>(undefined)
   const [transcript, setTranscript] = useState('')
@@ -181,11 +181,15 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
     retryTurn.current = { text: clean, alternatives, itemId, key }
     busy.current = true; setTranscript(clean); setReply(null); setError(''); setLoading(true)
     try {
-      const result = mode === 'ask' ? await askMunshi(clean, askSession.current) : await interpret(clean, itemId, alternatives, key)
+      let result = mode === 'ask' ? await askMunshi(clean, askSession.current) : await interpret(clean, itemId, alternatives, key)
+      if (mode === 'operations' && result.intent === 'unknown' && !result.proposal && !result.candidates && !itemId) {
+        result = await askMunshi(clean, askSession.current)
+      }
       if ('session_id' in result) askSession.current = String(result.session_id)
       retryTurn.current = null
       if (result.heard) setTranscript(result.heard) // Chrome's guess that fit the shop; also re-sent after "Edhu?"
       setReply(result)
+      if (result.saved_request_id) onChanged?.()
       if (result.saved_request_id) startUndoWindow()
       if (speaking && !result.proposal && !result.candidates) sayReply(result.reply_ta, result.reply_en)
     }
@@ -203,6 +207,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       const result = action === 'confirm' ? await confirm(proposal.id, confirmationKey.current.key) : await cancel(proposal.id)
       if (action === 'confirm') confirmationKey.current = null
       setReply(result)
+      if (action === 'confirm') onChanged?.()
       if (action === 'confirm' && proposal.type === 'add_item') await getItems().catch(() => undefined)
       if (action === 'confirm' && proposal.type === 'add_contact') await (proposal.kind === 'supplier' ? getSuppliers() : getCustomers()).catch(() => undefined)
       if (action === 'confirm' && proposal.type === 'bill') await Promise.all([getBills(), getItems()]).catch(() => undefined)
@@ -220,13 +225,14 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
   return <section className="talk-screen">
     <div className="section-tabs" aria-label="Talk mode"><button disabled={loading || recording || !!reply?.proposal} aria-pressed={mode === 'operations'} onClick={() => setMode('operations')}>Operations</button><button disabled={loading || recording || !!reply?.proposal} aria-pressed={mode === 'ask'} onClick={() => setMode('ask')}>Ask Munshi</button></div>
     <div className="conversation" aria-live="polite">
-      {history.map((turn, index) => <div className="history-turn" key={`${index}-${turn.transcript}`}><div className="transcript chat-message user-message"><span>You said</span><p>{turn.transcript}</p></div>{turn.reply && <article className="reply-card chat-message munshi-message"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{turn.reply.reply_ta}</p><p className="translation">{turn.reply.reply_en}</p></article>}</div>)}
+      {history.map((turn, index) => <div className="history-turn" key={`${index}-${turn.transcript}`}><div className="transcript chat-message user-message"><span>You said</span><p>{turn.transcript}</p></div>{turn.reply && <article className="reply-card chat-message munshi-message"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{turn.reply.reply_ta}</p><p className="translation" style={{ whiteSpace: 'pre-line' }}>{turn.reply.reply_en}</p></article>}</div>)}
       {transcript ? <div className="transcript chat-message user-message"><span>You said</span>{editTranscript ? <form onSubmit={event => { event.preventDefault(); setEditTranscript(false); void submit(text) }}><input aria-label="Edit transcript" value={text} onChange={event => setText(event.target.value)} /><button disabled={loading}>Send</button></form> : <p>{transcript}</p>}<button className="inline-action" onClick={() => { setText(transcript); setEditTranscript(value => !value) }}>Edit</button></div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at your shop.</p><p className="examples">“Anchor bolt evlo irukku?”</p></div>}
       {recording && interim && <p className="interim-transcript" aria-live="polite">Listening: {interim}</p>}
       {loading && <div className="status-card"><span className="spinner" />Sending to Munshi…</div>}
       {error && <div className="error-card" role="alert">{error}{retryTurn.current && <button className="small-action" disabled={loading} onClick={() => { const turn = retryTurn.current; if (turn) void submit(turn.text, turn.alternatives, turn.itemId, turn.key) }}>Retry</button>}</div>}
+      {reply?.export_file && <button className="small-action" onClick={() => { const file = reply.export_file!; void downloadExport(file.module, file.format).catch(reason => setError(reason instanceof Error ? reason.message : 'Export failed.')) }}>Download {reply.export_file.format.toUpperCase()}</button>}
       {reply && <>
-        <article className="reply-card chat-message munshi-message"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{reply.reply_ta}</p><p className="translation">{reply.reply_en}</p><div className="reply-tools"><button aria-pressed={speaking} onClick={toggleAutoSpeech}>{speaking ? 'Voice on' : 'Voice off'}</button><button onClick={() => speakingNow ? stopReply() : sayReply(reply.reply_ta, reply.reply_en)}>{speakingNow ? 'Stop speaking' : 'Speak reply'}</button></div>{reply.wa_link && <><pre className="whatsapp-message-preview">{whatsappDraftText(reply.wa_link)}</pre><div className="row-actions"><a className="primary-action" href={reply.wa_link} target="_blank" rel="noreferrer" onClick={() => setWhatsappOpenedLink(reply.wa_link!)}>Send on WhatsApp</a><button className="small-action" disabled={whatsappOpenedLink !== reply.wa_link || whatsappSentLink === reply.wa_link} onClick={() => setWhatsappSentLink(reply.wa_link!)}>{whatsappSentLink === reply.wa_link ? 'Marked sent' : 'I sent it'}</button></div></>}</article>
+        <article className="reply-card chat-message munshi-message"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{reply.reply_ta}</p><p className="translation" style={{ whiteSpace: 'pre-line' }}>{reply.reply_en}</p><div className="reply-tools"><button aria-pressed={speaking} onClick={toggleAutoSpeech}>{speaking ? 'Voice on' : 'Voice off'}</button><button onClick={() => speakingNow ? stopReply() : sayReply(reply.reply_ta, reply.reply_en)}>{speakingNow ? 'Stop speaking' : 'Speak reply'}</button></div>{reply.wa_link && <><pre className="whatsapp-message-preview">{whatsappDraftText(reply.wa_link)}</pre><div className="row-actions"><a className="primary-action" href={reply.wa_link} target="_blank" rel="noreferrer" onClick={() => setWhatsappOpenedLink(reply.wa_link!)}>Send on WhatsApp</a><button className="small-action" disabled={whatsappOpenedLink !== reply.wa_link || whatsappSentLink === reply.wa_link} onClick={() => setWhatsappSentLink(reply.wa_link!)}>{whatsappSentLink === reply.wa_link ? 'Marked sent' : 'I sent it'}</button></div></>}</article>
         {reply.saved_request_id && <article className="confirm-card"><p>Request saved</p>{now < undoUntil && <button className="small-action" disabled={undoBusy || loading} onClick={async () => { setUndoBusy(true); try { await undoRequest(reply.saved_request_id!); setReply({ reply_ta: 'Seri, vittudren.', reply_en: 'Request undone.' }); setUndoUntil(0) } catch (e) { setError(e instanceof Error ? e.message : 'Could not undo this request.') } finally { setUndoBusy(false) } }}>Undo ({Math.max(0, Math.ceil((undoUntil - now) / 1000))}s)</button>}</article>}
         {reply.proposal && <article className="confirm-card"><p>{proposalSummary(reply.proposal)}</p>{reply.proposal.type === 'move' && <p className="confirm-route">{reply.proposal.from} → {reply.proposal.to}</p>}<div className="actions"><button disabled={loading} onClick={() => void runAction('confirm')}>Confirm</button><button className="secondary" disabled={loading} onClick={() => { setTyping(true); setText(transcript) }}>Change</button><button className="cancel" disabled={loading} onClick={() => void runAction('cancel')}>Cancel</button></div></article>}
         {reply.candidates?.map(candidate => <button className="candidate" key={candidate.item_id} disabled={loading} onClick={() => void chooseCandidate(candidate.item_id)}>{candidate.label}</button>)}
@@ -255,6 +261,8 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
 
 function MicIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="12" rx="3" stroke="currentColor" strokeWidth="2"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg> }
 function proposalSummary(proposal: NonNullable<Reply['proposal']>) {
+  if (proposal.type === 'voice_operations') return proposal.name ?? 'Review the requested operations'
+  if (proposal.type === 'product_change') return `Change ${proposal.item_label}: ${proposal.name}`
   if (proposal.type === 'move') return `Move ${proposal.qty} ${proposal.unit} ${proposal.item_label}`
   if (proposal.type === 'shortage') return `Record a showcase shortage for ${proposal.item_label ?? 'this product'}`
   if (proposal.type === 'bill') return `Complete bill: ${proposal.qty} ${proposal.unit} ${proposal.item_label} · ₹${proposal.amount_inr}`

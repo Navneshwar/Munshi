@@ -46,6 +46,21 @@ describe('Talk follow-up input', () => {
     await waitFor(() => expect(mocks.askMunshi).toHaveBeenCalledWith('And its cost?', 'ask-session'))
   })
 
+  it('routes an unrecognized operation into the approved tool workflow', async () => {
+    mocks.interpret.mockResolvedValue({ intent: 'unknown', reply_ta: '', reply_en: 'Please clarify.' })
+    mocks.askMunshi.mockResolvedValue({ session_id: 'ops-session', reply_ta: '', reply_en: 'Review price change.', proposal: { id: 'price-proposal', type: 'product_change', item_label: 'Belt A38', name: 'selling price: 300 → 320' } })
+    const changed = vi.fn()
+    render(<Talk onChanged={changed} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Change belt price to 320' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('Review price change.')
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(changed).toHaveBeenCalledOnce())
+    expect(mocks.confirm.mock.calls[0][0]).toBe('price-proposal')
+  })
+
   it('uses configured server speech recognition before browser recognition', async () => {
     mocks.getHealth.mockResolvedValue({ keys: { voice_stt_ready: true } })
     render(<Talk />)

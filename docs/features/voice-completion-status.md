@@ -1,87 +1,74 @@
-# Voice implementation checkpoint
+# Voice implementation status — 11 December 2026
 
-Base: `584b39e` (`origin/main`), branch `feature/complete-voice-pipeline`.
-This is a partial implementation checkpoint, not a production-readiness claim.
+Branch: `feature/complete-voice-pipeline`; base `584b39e`. The earlier three commits remain intact. The latest continuation is local and uncommitted. No teammate changes were fetched or integrated.
 
-## Implemented in this branch
+## Implemented
 
-- `/api/ask` uses the same authenticated `get_db` and active shop as other PostgreSQL routes.
-- Ask conversations are persisted in existing conversation tables. Resuming requires both the active shop and the original actor; history is bounded to 12 messages. No schema change.
-- Groq requests can select only named read tools. Pydantic rejects unknown arguments and validates IDs, ranges and amounts. Tools receive server-owned shop context; the model cannot supply a shop ID.
-- At most four model iterations, eight total tool calls, four calls per iteration. Provider timeout is 12 seconds; PostgreSQL reads have a three-second statement timeout. Tool transactions are read-only and released before further provider requests.
-- Financial hypotheticals use Decimal and known on-hand weighted batch cost. Missing prices or incomplete costs produce an unknown profit. They never change prices. This is gross profit before tax and expenses, not a quote or a guarantee.
-- Talk has Operations and Ask Munshi modes. Both use the current microphone/STT/TTS controls. Ask preserves its server conversation ID between turns.
-- Voice receipt confirmation now posts the purchase AND receives its outstanding delivered quantities through Inventory, in one transaction, with stable receipt keys and callback handling. Ordinary purchase posting still does not receive physical goods.
-- Inventory receiving can join an existing caller transaction using a savepoint instead of failing after a preceding read. The caller retains responsibility for committing that outer transaction.
+- Ask uses authenticated shop context, owner-bound persisted conversations and bounded recent history. Operations falls back to Ask for unknown and compound commands.
+- Named read tools cover catalogue, stock, prices/costs, batches/expiry, sales, contacts, balances, payments, supplier mappings/quotes, purchases, requests, reminders, imports, settings and audit.
+- Groq tool definitions are compact; exact mutation schemas are fetched on demand. Four model iterations, eight tool calls and provider/database timeouts bound execution. No arbitrary SQL or code tool exists.
+- Deterministic stock lists work without AI. Decimal calculations provide revenue, gross profit and margin estimates from known costs; incomplete costs remain unknown. Hypotheticals never change prices.
+- Thirty-two mutation adapters reuse existing services, with owner approval, shop validation, record snapshots and stale-state rejection. Product read-backs include brand.
+- Ordered batches support dependencies and individual completed/failed/skipped outcomes. Each service runs in a savepoint joined to the approval transaction. Failed independent steps do not claim success; dependent steps are skipped. Outer rollback and retry are tested. Replays return saved outcomes.
+- Voice sessions and pending proposals are actor-scoped. Voice demand recording and forget actions now require approval rather than writing immediately.
+- Ask supports deterministic English/Tamil/Tanglish confirmation and rejection independently of the model. Tamil/Tanglish mutation read-backs and statuses are included.
+- Talk retains STT/TTS, text fallback and keyboard controls. The visible page refreshes after confirmation. Lists preserve line breaks; Markdown tables become plain text. English Ask replies no longer select an empty Tamil TTS string.
+- All nine existing CSV/Excel export modules use the authenticated download helper after an explicit owner click. Voice can commit an existing validated import job; uploading the file still uses the normal file picker.
 
-## Coverage matrix
+## Mutation coverage
 
-All query tools use actual shop records. Model/provider tests are mocked unless explicitly stated otherwise. Product-information tools include available aliases, brands, price history, purchase costs, batches, expiry, sales, receipts and movements. Financial summaries reuse existing services.
+The exact schemas and handlers are in `api/app/voice_mutations.py`.
 
-| Module/function | Existing integration | Interaction | Approval/validation | Status |
-| --- | --- | --- | --- | --- |
-| Catalogue search/details/aliases/brand | `resolve_product`, Product Intelligence | `search_products`, `product_information` | UUID/brand clarification; shop scope | Implemented; PostgreSQL product/isolation tests |
-| Product price/cost/history | Product Intelligence | `product_information` | Unknown cost remains unknown | Implemented |
-| Hypothetical profit | Product Intelligence cost basis | `profit_estimate` | Decimal; no writes | Unit tested |
-| Stock by location/low stock | Existing inventory views | `stock`, `low_stock` | Read-only transaction | Implemented |
-| Receive stock | Existing voice receipt proposal, Purchasing, Inventory | Operations | Confirm; idempotency; Godown receipt | Corrected; PostgreSQL tests |
-| Move/shortage | Existing voice proposals, Inventory | Operations | Confirm; stock recheck | Existing baseline; integration suite |
-| Add product/customer/supplier | Existing voice proposals | Operations | Existing confirmation | Existing baseline |
-| Draft sale/confirm/cancel | Existing voice sale and proposal lifecycle | Operations | Existing confirmation; Showcase only | Existing baseline |
-| Customer/supplier search/details | Existing contact APIs | Named contact tools | UUID; shop scope | Implemented |
-| Customer balance/credit policy | Existing Credit service | `customer_balance`; existing Operations policy intent | Policy mutation uses confirmation | Read tool implemented; baseline policy |
-| Supplier payables | Payments service | `supplier_balance` | UUID; shop scope | Implemented |
-| Payment recording | Existing payment proposal | Operations | Existing owner confirmation | Existing baseline |
-| Sale/purchase history/details | Existing bill APIs | `bills`, `bill_details`, `purchases`, `purchase_details` | 50-record list window; UUID details | Implemented |
-| Sales analytics/product performance | Analytics and Product Intelligence | `sales`, `product_information` | Days 1–366; backend calculations | Implemented |
-| Customer requests/callback list | Existing request APIs | `requests`; existing demand Operations | Existing demand rules | Query implemented |
-| Reminder list | Reminder service | `reminders` | Active records; shop scope | Query implemented |
-| Audit search | Audit service | `audit` | 50-record window; shop scope | Query implemented |
-| Contact edits/deactivation | Existing UI/API | No mutation tool yet | Owner-approved proposal needed | Pending voice coverage |
-| Product edits/price/reorder changes | Existing UI/API | No mutation tool yet | Owner-approved proposal needed | Pending voice coverage |
-| Reminder create/edit/complete/cancel | Existing UI/API | No mutation tool yet | Owner-approved proposal needed | Pending voice coverage |
-| Request status/undo via conversation | Existing UI/API | Baseline demand undo only | Specific request resolution and approval needed | Incomplete voice coverage |
-| Supplier mappings/quotes | Existing UI/API | Product information includes some history | Explicit quote/mapping tools needed | Partial |
-| Imports/exports/settings | Existing UI/API | No tool yet | Files need upload/download UI; privileged writes need approval | Pending applicable voice coverage |
+| Area | Supported adapters |
+| --- | --- |
+| Catalogue | Product create/update, including supported price/reorder fields; category create |
+| Customers/suppliers | Create, update, deactivate |
+| Inventory | Physical receipt; Showcase/Godown transfer |
+| Reminders | Create, edit, snooze, complete, cancel |
+| Requests | Create, status update, undo, callback completion |
+| Supplier relationships | Product mapping create; quote recording |
+| Billing | Draft create, complete, draft cancel |
+| Purchasing | Draft create, post; physical receipt is separate |
+| Finance | Payment record/allocation; credit policy update |
+| Settings/data | Supported shop settings; validated import commit |
 
-## Remaining work
+Legacy shortage, briefing, balance and supplier-order drafts remain. Voice proposals describing delivered goods post and receive into Godown in the same transaction. Ordinary purchase posting does not report physical receipt.
 
-Team boundary update: continue voice-only work on the current branch. Preserve
-existing receiving changes; further non-voice business defects belong to the
-teammate. No teammate fetch/integration is authorized yet.
+## Consecutive corrections and exclusions
 
-Latest voice batch adds payments, balances summary, bill payment allocations,
-supplier-product mappings, supplier quote history, request history and reminder
-history as named read tools through existing services. Record-specific queries
-require a UUID. Focused conversation suite: **15 passed** in Docker. Stock-list
-requests have a deterministic English/Tamil-mixed fallback; model answers are
-instructed to avoid raw Markdown tables. Live provider formatting remains
-unverified. Next unfinished task: owner/session-bound mutation proposal adapters
-and their transaction/approval tests, followed by multi-operation execution.
+- “No, make it 15” reads recent authoritative proposal state and treats 15 as the intended total, never an additional receipt. The current business layer has no safe completed-receipt amendment/reversal service. Voice asks for clarification rather than inventing compensation. This remains a teammate integration dependency.
+- Posted bill voids/refunds, payment reversals, unsupported purchase cancellations and draft-line edits require corresponding business-service contracts. Voice does not invent them.
+- Binary uploads need the ordinary file picker and preview. Account login and team administration retain their secure interfaces.
+- Bounded history plus explicit IDs covers the implemented context retrieval. No additional embeddings or vector database was justified; ambiguous older references require clarification.
+- Authentication remains configurable. Demo mode with `AUTH_ENABLED` off is unauthenticated and must not be presented as production authorization.
 
-1. Complete the missing mutation coverage above using owner-bound approval proposals and existing service contracts. Ask is intentionally read-only and currently directs mutation requests to Operations.
-2. Multi-operation utterances are still staged by the baseline executor. Ordered execution, dependency handling and individual approvals/outcomes are not implemented by this change.
-3. Authoritative corrections to completed operations remain incomplete. Never turn “make it 15” after a committed receipt of 10 into an additional receipt of 15.
-4. Operations still need review of owner/session binding and provider requests inside long database transactions. Ask has separate owner-bound history and releases read transactions before provider calls.
-5. English/Tamil/Tanglish share one model/tool path, but full language coverage and a fluent-speaker review have not been verified. Microphone, noisy-shop STT, live Sarvam and live Groq are unverified.
-6. No new semantic database is needed for the current bounded recent-history lookup. Older semantic conversation retrieval has not been implemented.
-7. Existing authentication remains configurable (`AUTH_ENABLED`). Demo mode is not authenticated. Do not call it production authorization when disabled.
+## Verification
 
-## Verification evidence
+- Docker backend unit suite: **515 passed**.
+- Disposable PostgreSQL suite: **71 passed**.
+- Frontend suite: **114 passed**; production build passed.
+- Targeted conversation/mutation refinements: **22 passed**.
+- Real database tests cover contact/reminder/request lifecycles, supplier mappings/quotes, product/category/settings updates, receipts/transfers, bills, payments/credit, imports, rollback, failure/dependencies, stale proposals and replay.
+- English/Tamil/Tanglish proposal and confirmation flows passed against PostgreSQL with mocked interpretation. This is not a claim of live language accuracy for every adapter.
+- One live Groq product-price enquiry succeeded with fictional isolated records. The earlier HTTP 413 was traced to oversized tool schemas and corrected. Later live mutation checks hit HTTP 429 token rate limits; prices remained unchanged before approval. Live mutation interpretation remains unverified.
+- API/web rebuilt; localhost frontend and proxied health returned **200**; `/api/ask` is in OpenAPI. Later API refinements require the final rebuild recorded in the chat.
+- Final rebuild and regression completed after all refinements: **515 backend**, **71 PostgreSQL**, **114 frontend** tests passed; frontend and proxied health again returned **200**.
+- Real microphone/noisy-shop capture, live Sarvam and audible TTS need manual acceptance. Provider/STT/TTS failure paths have mocked coverage. Vite bundle-size and Starlette deprecation warnings remain.
 
-- Docker backend unit suite: 499 passed before the final defensive/tool-search refinements.
-- Dedicated PostgreSQL conversation tests: 3 passed on a disposable, memory-backed PostgreSQL instance.
-- First full PostgreSQL run: 60 passed, 2 failed. Both failures were receiving defects corrected here. Focused receiving/conversation rerun: 21 passed.
-- Frontend build passed after restoring existing dependencies with `npm ci`; Vite reports a bundle-size warning.
-- Frontend suite: 111 passed before adding the Ask routing test; focused Talk suite after that test: 18 passed.
-- Provider verification is mocked, not a live credentials or microphone acceptance test.
+## Manual acceptance
 
-Final verification after fixes: API image rebuilt successfully; full PostgreSQL
-suite **62 passed** (including the strengthened duplicate receipt confirmation
-assertions); final conversational unit tests **6 passed**; frontend suite
-**112 passed**, production build passed. The full backend unit suite's earlier
-**499 passed** result is unchanged by the subsequent receiving fixes; those fixes
-were exercised against PostgreSQL. Vite's bundle-size and Starlette's deprecation
-warnings remain non-failing warnings.
+Use disposable records. Request a price change, inspect brand and read-back, cancel, then repeat and confirm. Check saved price/history. Try receive-then-transfer in one batch, confirm once and retry; verify receipt quantity was added once. Try an insufficient transfer with a dependent step and inspect failed/skipped outcomes. Say “No, make it 15” after a completed receipt and verify no extra stock is added. Repeat in Tamil/Tanglish after provider limits clear. Test Shift+Space start/stop, Ctrl+Space cancel, microphone permissions, Sarvam/browser fallback and audible replies on a real device.
 
-No commits, merges or pushes were made. `repomix-output.xml` and `test_audio.wav` are unrelated untracked inputs and are preserved.
+No schema or migration changes were made. Application data and volumes were retained. `repomix-output.xml`, `test_audio.wav` and `qa/` were left untouched. No commits, merges or pushes were made during this continuation.
+
+## Changed files and commands
+
+New: `api/app/voice_mutations.py`, `api/tests/test_voice_mutations.py`, `web/src/voice/tts.test.ts`.
+Modified: `api/app/postgres_api.py`, `api/app/voice_conversation.py`, `api/tests/test_voice_conversation.py`, `api/tests_postgres/test_voice_conversation.py`, `api/tests_postgres/test_inventory_billing_payments.py`, `web/src/App.tsx`, `web/src/api.ts`, `web/src/screens/Talk.tsx`, `web/src/screens/Talk.test.tsx`, `web/src/voice/tts.ts`, and voice/API documentation.
+
+Unit checks: `docker compose run --rm --no-deps -v "${PWD}/api/app:/app/app:ro" -v "${PWD}/api/tests:/app/tests:ro" --entrypoint python api -m pytest tests -q -p no:cacheprovider`.
+PostgreSQL checks: a memory-backed `munshi-voice-adapter-tests` container; existing migrations were applied only to its disposable `voice_test` database, then `python -m pytest tests_postgres -q -p no:cacheprovider` ran with app/tests mounted read-only.
+Frontend: `npm run build` and `npm test -- --reporter=dot` in `web`.
+Runtime: `docker compose up --build -d --no-deps api web`; existing application migration head was verified first as unchanged `0011_product_brand_identity`.
+
+Status: **IMPLEMENTED WITH EXTERNAL VERIFICATION PENDING** for the supported service contracts and explicit exclusions above. This does not claim exhaustive live-language accuracy, real-device acceptance, or availability of unsupported business correction services.

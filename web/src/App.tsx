@@ -128,6 +128,7 @@ const pageFromHash = (): Page =>
 export default function App() {
   const [active, setActive] = useState<Page>(pageFromHash)
   const [talkOpen, setTalkOpen] = useState(false)
+  const [voiceRevision, setVoiceRevision] = useState(0)
   const [talkRatio, setTalkRatio] = useState(0.5)
   const [purchaseProductId, setPurchaseProductId] = useState<RecordId | null>(null)
 
@@ -372,6 +373,7 @@ export default function App() {
           </div>
 
           <Talk
+            onChanged={() => setVoiceRevision(value => value + 1)}
             active={talkOpen}
             recordingRequest={recordingRequest}
             cancelRecordingRequest={cancelRecordingRequest}
@@ -399,7 +401,7 @@ export default function App() {
           />
         )}
 
-        <div className="screen-content" key={active}>
+        <div className="screen-content" key={`${active}-${voiceRevision}`}>
           {page}
         </div>
       </div>

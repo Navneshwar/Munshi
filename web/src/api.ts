@@ -2,6 +2,8 @@ import { authEnabled, authHeader, signOut } from './auth'
 
 export type RecordId = string | number
 export type Reply = {
+  export_file?: { module: ExportModule; format: 'csv' | 'xlsx' }
+  staged?: boolean
   reply_ta: string
   reply_en: string
   intent?: string
@@ -14,7 +16,7 @@ export type Reply = {
   ok?: boolean
   balances?: { showcase: number; godown: number; total: number }
 }
-export type Proposal = { id: RecordId; type: 'move' | 'shortage' | 'bill' | 'purchase' | 'add_item' | 'add_contact' | 'payment' | 'credit_policy'; item_id?: RecordId; item_label?: string; qty?: number; unit?: string; from?: string; to?: string; bill_id?: RecordId; purchase_id?: RecordId; customer_id?: RecordId; amount_inr?: number; method?: string; policy_type?: 'weekly' | 'monthly'; kind?: 'customer' | 'supplier'; name?: string }
+export type Proposal = { id: RecordId; type: 'move' | 'shortage' | 'bill' | 'purchase' | 'add_item' | 'add_contact' | 'payment' | 'credit_policy' | 'product_change' | 'voice_operations'; item_id?: RecordId; item_label?: string; qty?: number; unit?: string; from?: string; to?: string; bill_id?: RecordId; purchase_id?: RecordId; customer_id?: RecordId; amount_inr?: number; method?: string; policy_type?: 'weekly' | 'monthly'; kind?: 'customer' | 'supplier'; name?: string }
 export type RequestItem = { id: RecordId; customer: string | null; customer_phone: string | null; item_id: RecordId | null; item: string; size: string | null; count: number | null; value_inr: number | null; status: 'waiting' | 'arrived' | 'called' | 'undone'; created_at: string; arrived_at: string | null; called_at: string | null }
 export type StockItem = { id: RecordId; name: string; size: string | null; label: string; unit: string; brand?: string | null; price_inr: number | null; tax_rate?: number | null; reorder_level: number; supplier_id?: RecordId | null; supplier: string | null; aliases?: string[]; showcase: number; godown: number; total: number; low: boolean }
 export type Activity = { type: string; description: string; created_at: string; total_inr?: number; qty?: number; bill_id?: RecordId; item_id?: RecordId; from?: string; to?: string }

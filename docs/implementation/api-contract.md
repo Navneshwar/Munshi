@@ -1,6 +1,6 @@
 # Munshi PostgreSQL API contract
 
-This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the `DB_HOST` settings in Docker Compose. All routes are mounted below `/api`. Business IDs are UUIDs; JSON serializes them as strings. Authentication is intentionally deferred: runtime requests currently use the configured default shop, so this API is for the single-shop demo/development deployment.
+This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the `DB_HOST` settings in Docker Compose. All routes are mounted below `/api`. Business IDs are UUIDs; JSON serializes them as strings. When `AUTH_ENABLED` is enabled, requests use the authenticated membership's shop and role. With authentication disabled, the runtime uses the configured default demo shop.
 
 ## Common behavior
 
@@ -12,11 +12,17 @@ This contract describes the PostgreSQL runtime selected by `DATABASE_URL` or the
 
 ## Routes
 
-`POST /ask` accepts `{text, session_id?}` for read-only business conversation.
+`POST /ask` accepts `{text, session_id?}` for business conversation and owner-approved operation proposals.
 It returns the usual reply fields plus `session_id` and successful tool `sources`.
 The session is scoped to the authenticated actor and active shop; unknown or
 other-owner sessions return 404. Groq/provider failure returns a truthful
-`unavailable` reply; Operations remains available. Tools cannot mutate records.
+`unavailable` reply; deterministic Operations remain available. Read tools cannot mutate records.
+Mutation tools return a read-back and a proposal (`product_change` or `voice_operations`),
+not an executed change. Confirm/cancel using the existing `/confirm` and `/cancel`
+endpoints, or an explicit English/Tamil/Tanglish decision in the same Ask conversation.
+Batches contain up to ten operations and return individual completed/failed/skipped outcomes;
+retries return saved outcomes. Dependent steps are skipped if a prerequisite failed.
+Voice-recorded demand and forget requests now also require owner confirmation.
 See `docs/features/voice-completion-status.md` for coverage and remaining work.
 
 | Method | Path | Purpose |

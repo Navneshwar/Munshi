@@ -43,6 +43,8 @@ def test_profit_uses_decimal_cost_and_leaves_unknown_cost_unknown(monkeypatch):
     args = {"record_id": str(uuid4()), "quantity": "10", "selling_price": "320"}
     result = voice.execute_tool(db, "profit_estimate", args)
     assert result["estimated_gross_profit"] == Decimal("699.00")
+    assert result["estimated_revenue"] == Decimal("3200")
+    assert result["estimated_gross_margin_percent"] == Decimal("21.84")
     assert product["current_selling_price"] == Decimal("320.20")
     product["stock_investment"]["unknown_cost_quantity"] = 1
     assert voice.execute_tool(db, "profit_estimate", args)["estimated_gross_profit"] is None
@@ -91,3 +93,22 @@ def test_stock_list_never_needs_provider(question, monkeypatch):
     result = voice.answer(Mock(), question, [])
     assert "Showcase 4, Godown 8; total 12 pcs" in result["reply_en"]
     assert "|" not in result["reply_en"]
+
+
+@pytest.mark.parametrize("question", ["No, make it 15", "Actually change it to 15"])
+def test_correction_never_becomes_an_additional_receipt(question, monkeypatch):
+    monkeypatch.setattr(voice, "execute_tool", lambda *a: [])
+    monkeypatch.setattr(voice, "_model", lambda *a: pytest.fail("must clarify before interpreting another mutation"))
+    result = voice.answer(Mock(), question, [])
+    assert "not added or changed any stock" in result["reply_en"]
+
+
+def test_weather_question_gets_clear_scope_reply(monkeypatch):
+    monkeypatch.setattr(voice, "_model", lambda *a: pytest.fail("no weather provider"))
+    assert "weather service" in voice.answer(Mock(), "What is the weather?", [])["reply_en"]
+
+
+def test_markdown_table_becomes_plain_speech_without_changing_quantities():
+    result = voice.plain_reply("| Product | Stock |\n|---|---|\n| **Belt A38** | 12 |")
+    assert result == "Product: Belt A38; Stock: 12"
+    assert "|" not in result

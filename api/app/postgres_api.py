@@ -331,7 +331,24 @@ def ask_munshi(body: AskBody, db: Session = Depends(get_db)):
             VALUES(:shop,'talk',now()) RETURNING id""", shop=_shop(db))["id"]
     _turn(db, session_id, "inbound", message, slots={"ask_actor": actor})
     db.commit()
-    result = answer(db, message, history)
+    from .voice_approval import classify_response
+    decision = classify_response(message)
+    if decision is not None:
+        pending = _pending_proposal(db)
+        if pending:
+            bound = pending["payload_json"].get("session_id") or pending["payload_json"].get("_voice_session")
+            if bound and bound != str(session_id):
+                result = {"reply_ta": "", "reply_en": "This proposal belongs to another conversation. Please use its original Confirm or Cancel control."}
+            else:
+                result = _confirm_proposal(db, pending["id"], str(uuid.uuid4())) if decision == "approve" else _cancel_proposal(db, pending["id"])
+        else:
+            from .replies import no_pending
+            result = no_pending()
+    else:
+        db.info["_ask_session"] = str(session_id)
+        import re
+        db.info["voice_language"] = "ta" if re.search(r"[\u0b80-\u0bff]", message) else "tanglish" if re.search(r"\b(maathu|pannu|venum|evlo|enna|kitta|irukku)\b", message, re.I) else "en"
+        result = answer(db, message, history)
     _turn(db, session_id, "outbound", result["reply_en"], "ask", "answered", {"ask_actor": actor, "sources": result.get("sources", [])})
     db.commit()
     return {"heard": message, "session_id": session_id, **result}
@@ -377,11 +394,11 @@ def _health_details(db: Session) -> dict:
 
 
 def _session_id(db: Session) -> uuid.UUID:
-    row = _one(db, "SELECT id FROM conversation_sessions WHERE shop_id=:shop AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1",
-               shop=_shop(db))
+    row = _one(db, "SELECT id FROM conversation_sessions WHERE shop_id=:shop AND actor_id IS NOT DISTINCT FROM CAST(:actor AS uuid) AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1",
+               shop=_shop(db), actor=db.info.get("user_id"))
     if row:
         return row["id"]
-    row = _one(db, "INSERT INTO conversation_sessions(shop_id,channel) VALUES(:shop,'talk') RETURNING id", shop=_shop(db))
+    row = _one(db, "INSERT INTO conversation_sessions(shop_id,actor_id,channel) VALUES(:shop,:actor,'talk') RETURNING id", shop=_shop(db), actor=db.info.get("user_id"))
     return row["id"]
 
 
@@ -484,7 +501,8 @@ def _save_proposal(db: Session, proposal_type: str, entity_type: str, entity_id:
 
 def _pending_proposal(db: Session):
     return _one(db, """SELECT * FROM approval_proposals WHERE shop_id=:shop AND status='pending'
-        AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at DESC LIMIT 1""", shop=_shop(db))
+        AND COALESCE(payload_json->>'actor',payload_json->>'_voice_actor','demo')=:actor
+        AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at DESC LIMIT 1""", shop=_shop(db), actor=str(db.info.get("user_id") or "demo"))
 
 
 def _voice_context_for_session(db: Session, session_id: uuid.UUID):
@@ -581,14 +599,19 @@ def _describe_operation(operation) -> str:
 def _save_voice_proposal(db: Session, *args, **kwargs) -> dict:
     """Save a voice proposal. A NEW proposal supersedes older pending ones: the owner has moved on,
     and a forgotten proposal must not be approvable by a later, unrelated "sari"."""
-    for stale in _all(db, "SELECT id FROM approval_proposals WHERE shop_id=:shop AND status='pending'", shop=_shop(db)):
+    auth.require_owner_role(db)
+    actor = str(db.info.get("user_id") or "demo")
+    for stale in _all(db, "SELECT id FROM approval_proposals WHERE shop_id=:shop AND status='pending' AND COALESCE(payload_json->>'actor',payload_json->>'_voice_actor','demo')=:actor", shop=_shop(db), actor=actor):
         _cancel_proposal(db, stale["id"], commit=False)
+    args = list(args)
+    args[3] = {**args[3], "_voice_actor": actor, "_voice_session": str(db.info.get("_voice_session") or "")}
     return _save_proposal(db, *args, **kwargs)
 
 
 def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dict:
     from . import parser_llm, parser_rules, replies, voice_followup, voice_legacy_adapter, voice_orchestrator, voice_units
     from .voice_schema import OperationAction
+    db.info["_voice_session"] = session_id
 
     # Session.info is used only to return non-persisted orchestration metadata
     # to the /interpret handler. Clear it first to prevent stale reuse.
@@ -784,15 +807,13 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                              "customer_id": customer["id"], "name": customer["name"],
                              "amount_inr": float(amount), "policy_type": policy_type}}
     if intent == "forget":
-        row = _one(db, """WITH target AS (SELECT id FROM customer_requests WHERE shop_id=:shop AND status IN ('open','waiting')
-            AND requested_at>=now()-interval '10 minutes' ORDER BY requested_at DESC LIMIT 1 FOR UPDATE)
-            UPDATE customer_requests r SET status='cancelled' FROM target WHERE r.shop_id=:shop AND r.id=target.id
-            RETURNING r.id,r.requested_product_text""",
+        row = _one(db, """SELECT id,requested_product_text FROM customer_requests WHERE shop_id=:shop AND status IN ('open','waiting')
+            AND requested_at>=now()-interval '10 minutes' ORDER BY requested_at DESC LIMIT 1""",
             shop=_shop(db))
         if not row:
             return {"intent": intent, "reply_ta": "Maraka edhuvum illa.", "reply_en": "Nothing recent to forget."}
-        _audit(db, "customer_request.cancelled", "customer_request", row["id"], "Forgot recent request")
-        return {"intent": intent, "reply_ta": "Seri, note-a maranthutten.", "reply_en": "OK, removed the recent request."}
+        from .voice_mutations import propose_operations
+        return propose_operations(db, {"operations": [{"action": "request_update", "record_id": str(row["id"]), "parameters": {"status": "cancelled"}}]}, commit=False)
     if intent in ("ask_stock", "shortage", "move", "sale", "receive_stock", "refused"):
         if intent == "move" and (not parsed.get("qty") or not parsed.get("from") or not parsed.get("to")):
             return {"intent": intent, "reply_ta": "Evlo, enga irundhu enga-ku maathanum?", "reply_en": "How many should I move, and between which locations?",
@@ -867,12 +888,10 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                     "unit": product["base_unit"], "amount_inr": float(draft["grand_total"]), "name": supplier["name"]}}
         if intent == "refused":
             customer = _one(db, "SELECT id,name FROM customers WHERE shop_id=:shop AND lower(name)=lower(:name) LIMIT 1", shop=_shop(db), name=parsed.get("customer") or "")
-            request_row = _one(db, "INSERT INTO customer_requests(shop_id,customer_id,requested_product_text,resolved_product_id,quantity,unit,status) VALUES(:shop,:customer,:name,:product,:qty,:unit,'waiting') RETURNING *",
-                 shop=_shop(db), customer=customer["id"] if customer else None, name=product["name"], product=product["id"],
-                 qty=Decimal(str(parsed["qty"])) if parsed.get("qty") is not None else None, unit=product["base_unit"])
-            _audit(db, "customer_request.created", "customer_request", request_row["id"], "Recorded turned-away customer demand", after=request_row)
-            return {**replies.refused_saved(customer["name"] if customer else None, product["name"]),
-                    "ok": True, "saved_request_id": request_row["id"]}
+            from .voice_mutations import propose_operations
+            return propose_operations(db, {"operations": [{"action": "request_create", "parameters": {
+                "customer_id": str(customer["id"]) if customer else None, "requested_product_text": product["name"],
+                "resolved_product_id": str(product["id"]), "quantity": parsed.get("qty"), "unit": product["base_unit"]}}]}, commit=False)
         loc = _locations(db)
         balances = _all(db, "SELECT location_id,quantity FROM inventory_balances WHERE shop_id=:shop AND product_id=:id",
                         shop=_shop(db), id=product["id"])
@@ -923,6 +942,13 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         name = (parsed.get("item") if intent == "add_item" else parsed.get("contact_name"))
         if not name:
             return replies.did_not_hear()
+        if intent == "add_item":
+            if not parsed.get("brand"):
+                return {"intent": "unknown", "reply_ta": "Indha product-oda Brand / Company enna?",
+                        "reply_en": "What is the product's Brand / Company?", "_clarification_slots": parsed}
+            from .voice_mutations import propose_operations
+            return propose_operations(db, {"operations": [{"action": "product_create", "parameters": {
+                "name": name, "brand": parsed["brand"], "base_unit": parsed.get("unit") or "pcs"}}]}, commit=False)
         entity_type = "product" if intent == "add_item" else "customer" if intent == "add_customer" else "supplier"
         payload = {"type": intent, "name": name, "phone": parsed.get("phone") or parsed.get("whatsapp")}
         prop = _save_voice_proposal(db, intent, entity_type, uuid.uuid4(), payload)
@@ -1004,6 +1030,12 @@ def _cancel_proposal(db: Session, proposal_id: uuid.UUID, *, commit: bool = True
     row = _one(db, "SELECT * FROM approval_proposals WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=_shop(db), id=proposal_id)
     if not row:
         raise HTTPException(404, "proposal not found")
+    if row["payload_json"].get("_voice_actor") not in (None, str(db.info.get("user_id") or "demo")):
+        raise HTTPException(403, "Only the requesting owner can cancel this proposal.")
+    if row["payload_json"].get("type") in {"voice_product_change", "voice_operations"}:
+        auth.require_owner_role(db)
+        if row["payload_json"].get("actor") != str(db.info.get("user_id") or "demo"):
+            raise HTTPException(403, "Only the owner who requested this change can cancel it.")
     if row["status"] == "pending":
         db.execute(text("UPDATE approval_proposals SET status='cancelled' WHERE shop_id=:shop AND id=:id"),
                    {"shop": _shop(db), "id": proposal_id})
@@ -1026,13 +1058,24 @@ def cancel(body: CancelBody, db: Session = Depends(get_db)):
 
 
 def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str, *, commit: bool = True):
+    auth.require_owner_role(db)
     shop = _shop(db)
+    scope = _one(db, "SELECT payload_json FROM approval_proposals WHERE shop_id=:shop AND id=:id", shop=shop, id=proposal_id)
+    if scope and scope["payload_json"].get("_voice_actor") not in (None, str(db.info.get("user_id") or "demo")):
+        raise HTTPException(403, "Only the requesting owner can confirm this proposal.")
+    if scope and scope["payload_json"].get("type") in {"voice_operations", "voice_product_change"}:
+        auth.require_owner_role(db)
+        if scope["payload_json"].get("actor") != str(db.info.get("user_id") or "demo"):
+            raise HTTPException(403, "Only the requesting owner can confirm this proposal.")
     record = _one(db, "SELECT * FROM idempotency_records WHERE shop_id=:shop AND idempotency_key=:key FOR UPDATE",
                   shop=shop, key=idempotency_key)
     if record:
         if record["result_ref"] != str(proposal_id):
             raise HTTPException(409, "idempotency key was used for another operation")
         if record["status"] == "completed":
+            saved = _one(db, "SELECT after_state FROM audit_events WHERE shop_id=:shop AND entity_id=:id AND event_type='approval.committed' ORDER BY created_at DESC LIMIT 1", shop=shop, id=proposal_id)
+            if saved and saved.get("after_state"):
+                return saved["after_state"]
             return {"ok": True, "reply_en": "This operation was already completed."}
     row = _one(db, "SELECT * FROM approval_proposals WHERE shop_id=:shop AND id=:id FOR UPDATE", shop=shop, id=proposal_id)
     if not row:
@@ -1124,6 +1167,12 @@ def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str,
             table = "customers" if payload["type"] == "add_customer" else "suppliers"
             contact = _one(db, f"INSERT INTO {table}(shop_id,name,phone) VALUES(:shop,:name,:phone) RETURNING id,name", shop=shop, name=payload["name"], phone=payload.get("phone"))
             result = {"ok": True, "contact": contact, "reply_en": f"Added {contact['name']}."}
+    elif payload.get("type") == "voice_product_change":
+        from .voice_mutations import execute_product_change
+        result = execute_product_change(db, payload)
+    elif payload.get("type") == "voice_operations":
+        from .voice_mutations import execute_operations
+        result = execute_operations(db, payload)
     else:
         raise HTTPException(422, "unsupported proposal type")
     db.execute(text("UPDATE approval_proposals SET status='committed',approved_at=now(),committed_at=now() WHERE shop_id=:shop AND id=:id"), {"shop": shop, "id": proposal_id})

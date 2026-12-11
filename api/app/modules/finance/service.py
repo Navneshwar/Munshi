@@ -1,6 +1,6 @@
 """Cash capital ledger and a transparent, cost-aware operating P&L summary."""
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -80,59 +80,68 @@ def summary(db: Session, year: int, month: int, all_time: bool = False) -> dict:
     opening_row = db.execute(text("SELECT amount,occurred_at FROM capital_entries WHERE shop_id=:shop AND entry_type='opening'"),
                              {"shop": shop}).mappings().first()
     opening = opening_row["amount"] if opening_row else None
+    opened_at = opening_row["occurred_at"] if opening_row else None
+    post_opening_capital_filter = "AND occurred_at>=:opened_at" if opened_at else ""
+    post_opening_payment_filter = "AND paid_at>=:opened_at" if opened_at else ""
+    post_opening_sales_filter = "AND b.bill_date>=:opened_at" if opened_at else ""
+    opened_params = {"shop": shop, **({"opened_at": opened_at} if opened_at else {})}
     entries = db.execute(text("""SELECT
         COALESCE(sum(amount) FILTER(WHERE entry_type='contribution'),0) AS contributions,
         COALESCE(sum(amount) FILTER(WHERE entry_type='withdrawal'),0) AS withdrawals,
         COALESCE(sum(amount) FILTER(WHERE entry_type='expense'),0) AS expenses
         FROM capital_entries WHERE shop_id=:shop AND entry_type<>'opening'
-          AND (:opened_at IS NULL OR occurred_at>=:opened_at)"""),
-        {"shop": shop, "opened_at": opening_row["occurred_at"] if opening_row else None}).mappings().one()
+          {post_opening_capital_filter}""".format(post_opening_capital_filter=post_opening_capital_filter)), opened_params).mappings().one()
     payment_flows = db.execute(text("""SELECT
         COALESCE(sum(amount) FILTER(WHERE direction='in'),0) AS receipts,
         COALESCE(sum(amount) FILTER(WHERE direction='out'),0) AS supplier_payments
         FROM payments WHERE shop_id=:shop AND status='posted'
-          AND (:opened_at IS NULL OR paid_at>=:opened_at)"""),
-        {"shop": shop, "opened_at": opening_row["occurred_at"] if opening_row else None}).mappings().one()
+          {post_opening_payment_filter}""".format(post_opening_payment_filter=post_opening_payment_filter)), opened_params).mappings().one()
     unrecorded_cash_sales = db.execute(text("""SELECT COALESCE(sum(b.grand_total),0)
         FROM sales_bills b WHERE b.shop_id=:shop AND b.bill_status='posted' AND b.bill_type='cash'
-          AND (:opened_at IS NULL OR b.bill_date>=:opened_at)
+          {post_opening_sales_filter}
           AND NOT EXISTS(SELECT 1 FROM payment_allocations a
-              WHERE a.shop_id=b.shop_id AND a.sales_bill_id=b.id)"""),
-        {"shop": shop, "opened_at": opening_row["occurred_at"] if opening_row else None}).scalar_one()
+              WHERE a.shop_id=b.shop_id AND a.sales_bill_id=b.id)""".format(post_opening_sales_filter=post_opening_sales_filter)),
+        opened_params).scalar_one()
     capital_balance = (Decimal(opening or 0) + Decimal(entries["contributions"])
         - Decimal(entries["withdrawals"]) - Decimal(entries["expenses"])
         + Decimal(payment_flows["receipts"]) - Decimal(payment_flows["supplier_payments"])
         + Decimal(unrecorded_cash_sales))
 
+    if all_time:
+        sales_period = "AND s.bill_date>=:opened_at" if opened_at else ""
+        tax_period = "AND s.bill_date>=:opened_at" if opened_at else ""
+        bill_period = "AND b.bill_date>=:opened_at" if opened_at else ""
+        expense_period = "AND occurred_at>=:opened_at" if opened_at else ""
+        period_params = {"shop": shop, **({"opened_at": opened_at} if opened_at else {})}
+    else:
+        sales_period = tax_period = bill_period = """AND ({}bill_date AT TIME ZONE
+            (SELECT timezone FROM shops WHERE id=:shop))::date>=:start
+            AND ({}bill_date AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date<:end"""
+        sales_period = sales_period.format("s.", "s.")
+        tax_period = tax_period.format("s.", "s.")
+        bill_period = bill_period.format("b.", "b.")
+        expense_period = """AND (occurred_at AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date>=:start
+            AND (occurred_at AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date<:end"""
+        period_params = {"shop": shop, "start": start, "end": end}
+
     operating = db.execute(text("""SELECT
         (SELECT COALESCE(sum(s.subtotal-s.discount_total),0) FROM sales_bills s
           WHERE s.shop_id=:shop AND s.bill_status='posted'
-            AND ((:all_time AND s.bill_date>=:opened_at) OR (NOT :all_time
-              AND (s.bill_date AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date>=:start
-              AND (s.bill_date AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date<:end))) AS sales_before_tax,
+            {sales_period}) AS sales_before_tax,
         (SELECT COALESCE(sum(s.tax_total),0) FROM sales_bills s
           WHERE s.shop_id=:shop AND s.bill_status='posted'
-            AND ((:all_time AND s.bill_date>=:opened_at) OR (NOT :all_time
-              AND (s.bill_date AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date>=:start
-              AND (s.bill_date AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date<:end))) AS sales_tax,
+            {tax_period}) AS sales_tax,
         COALESCE(sum(a.quantity*a.unit_cost_snapshot) FILTER(WHERE a.unit_cost_snapshot IS NOT NULL),0) AS known_cogs,
         COALESCE(sum(CASE WHEN a.id IS NULL THEN l.quantity
                           WHEN a.unit_cost_snapshot IS NULL THEN a.quantity ELSE 0 END),0) AS unknown_cost_units
         FROM sales_bills b JOIN sales_bill_lines l ON l.shop_id=b.shop_id AND l.sales_bill_id=b.id
         LEFT JOIN stock_batch_allocations a ON a.shop_id=l.shop_id AND a.sales_bill_line_id=l.id
         WHERE b.shop_id=:shop AND b.bill_status='posted'
-          AND ((:all_time AND b.bill_date>=:opened_at) OR (NOT :all_time
-            AND (b.bill_date AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date>=:start
-            AND (b.bill_date AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date<:end))"""),
-        {"shop": shop, "start": start, "end": end, "all_time": all_time,
-         "opened_at": opening_row["occurred_at"] if opening_row else datetime.max.replace(tzinfo=timezone.utc)}).mappings().one()
+          {bill_period}""".format(sales_period=sales_period, tax_period=tax_period, bill_period=bill_period)),
+        period_params).mappings().one()
     period_expenses = db.execute(text("""SELECT COALESCE(sum(amount),0) FROM capital_entries
         WHERE shop_id=:shop AND entry_type='expense'
-          AND ((:all_time AND occurred_at>=:opened_at) OR (NOT :all_time
-            AND (occurred_at AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date>=:start
-            AND (occurred_at AT TIME ZONE (SELECT timezone FROM shops WHERE id=:shop))::date<:end))"""),
-        {"shop": shop, "start": start, "end": end, "all_time": all_time,
-         "opened_at": opening_row["occurred_at"] if opening_row else datetime.max.replace(tzinfo=timezone.utc)}).scalar_one()
+          {expense_period}""".format(expense_period=expense_period)), period_params).scalar_one()
     opening_info = opening_status(db)
     revenue = Decimal(operating["sales_before_tax"])
     known_cogs = Decimal(operating["known_cogs"])
@@ -142,7 +151,7 @@ def summary(db: Session, year: int, month: int, all_time: bool = False) -> dict:
         "capital_balance": capital_balance,
         "cash_inflows": Decimal(payment_flows["receipts"]) + Decimal(unrecorded_cash_sales) + Decimal(entries["contributions"]),
         "cash_outflows": Decimal(payment_flows["supplier_payments"]) + Decimal(entries["withdrawals"]) + Decimal(entries["expenses"]),
-        "period_start": (opening_row["occurred_at"].date().isoformat() if all_time and opening_row else start.isoformat()),
+        "period_start": (opened_at.date().isoformat() if all_time and opened_at else start.isoformat()),
         "period_end_exclusive": (date.today().isoformat() if all_time else end.isoformat()),
         "sales_before_tax": revenue, "sales_tax": Decimal(operating["sales_tax"]),
         "known_cost_of_goods_sold": known_cogs,

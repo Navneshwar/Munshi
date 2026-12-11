@@ -11,11 +11,11 @@ import { Icon } from '../components/ui'
 
 export type ModuleArea = 'catalogue' | 'product-info' | 'purchases' | 'payments' | 'data' | 'reminders' | 'logs'
 const areaTitles: Record<ModuleArea, string> = { catalogue: 'Catalogue', 'product-info': 'Product information', purchases: 'Purchases', payments: 'Payments & credit', data: 'Import & export', reminders: 'Reminders', logs: 'Audit logs' }
-export default function Modules({ initialArea = 'catalogue', standalone = false, initialProductId = null }: { initialArea?: ModuleArea; standalone?: boolean; initialProductId?: RecordId | null }) {
+export default function Modules({ initialArea = 'catalogue', standalone = false, initialProductId = null, onNavigate }: { initialArea?: ModuleArea; standalone?: boolean; initialProductId?: RecordId | null; onNavigate?: (page: 'Customers' | 'Suppliers' | 'Product information' | 'Purchases') => void }) {
   const [area, setArea] = useState<ModuleArea>(initialArea)
   return <section className="data-screen">{standalone ? <div className="screen-heading"><div><span className="eyebrow">SHOP OPERATIONS</span><h2>{areaTitles[area]}</h2></div></div> : <div className="screen-heading"><div><span className="eyebrow">CATALOGUE · PURCHASING · DATA</span><h2>Shop operations</h2></div></div>}
     {!standalone && <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'product-info'} onClick={() => setArea('product-info')}>Product information</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Payments &amp; credit</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button><button aria-pressed={area === 'reminders'} onClick={() => setArea('reminders')}>Reminders</button><button aria-pressed={area === 'logs'} onClick={() => setArea('logs')}>Logs</button></div>}
-    {area === 'catalogue' ? <Catalogue /> : area === 'product-info' ? <ProductInfo /> : area === 'purchases' ? <PurchaseScreenBoundary><Purchases initialProductId={initialProductId} /></PurchaseScreenBoundary> : area === 'payments' ? <PaymentsCredit /> : area === 'data' ? <DataTools /> : area === 'reminders' ? <Reminders /> : <AuditLogs />}
+    {area === 'catalogue' ? <Catalogue /> : area === 'product-info' ? <ProductInfo /> : area === 'purchases' ? <PurchaseScreenBoundary><Purchases initialProductId={initialProductId} /></PurchaseScreenBoundary> : area === 'payments' ? <PaymentsCredit /> : area === 'data' ? <DataTools /> : area === 'reminders' ? <Reminders onNavigate={onNavigate} /> : <AuditLogs />}
   </section>
 }
 
@@ -444,13 +444,25 @@ function DataTools() {
   return <section className="data-section"><h3>Import or export records</h3><p className="settings-description">Imports are validated before changes are committed. Fix every invalid row before committing. Exports download the selected shop data.</p><label className="field-label">Data type<select value={module} onChange={e => { setModule(e.target.value as typeof module); setPreview(null); setFile(null) }}><option value="products">Products</option><option value="customers">Customers</option><option value="suppliers">Suppliers</option></select></label><div className="row-actions data-tool-icons"><button type="button" className="small-action data-icon-button" aria-label="Download CSV" title="Download CSV" disabled={busy} onClick={() => void exportFile('csv')}><Icon name="download" /></button><button type="button" className="small-action data-icon-button" aria-label="Download Excel file" title="Download Excel file" disabled={busy} onClick={() => void exportFile('xlsx')}><Icon name="file-spreadsheet" /></button></div><label className="field-label">Import file<input type="file" accept=".csv,.xlsx,.xlsm" onChange={e => { setFile(e.target.files?.[0] ?? null); setPreview(null) }}/></label><button className="primary-action" disabled={busy || !file} onClick={() => void inspect()}>{busy ? 'Working…' : 'Preview import'}</button>{error && <p className="error-card" role="alert">{error}</p>}{message && <p className="success-card" role="status">{message}</p>}{preview && <article className="data-card"><div className="card-top"><strong>Import preview · {preview.status}</strong><span>{preview.counts.valid} valid · {preview.counts.invalid} invalid</span></div>{preview.rows.slice(0, 20).map(row => <p key={row.row_number}>Row {row.row_number}: {String(row.data.name ?? '')} · {row.status}{row.errors.length ? ` · ${row.errors.join('; ')}` : ''}</p>)}{preview.rows.length > 20 && <p>Showing first 20 of {preview.rows.length} rows.</p>}<button className="primary-action" disabled={busy || preview.status !== 'ready'} onClick={() => void commit()}>Commit valid import</button></article>}</section>
 }
 
-function Reminders() {
+function Reminders({ onNavigate }: { onNavigate?: (page: 'Customers' | 'Suppliers' | 'Product information' | 'Purchases') => void }) {
   const [rows, setRows] = useState<Reminder[]>([])
+  const [linkable, setLinkable] = useState<{ type: string; id: RecordId; label: string }[]>([])
   const [status, setStatus] = useState<'active' | 'due' | 'upcoming' | 'completed' | 'cancelled' | 'all'>('active')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<{ id: RecordId; reason: string; dueAt: string } | null>(null)
   const [history, setHistory] = useState<{ id: RecordId; rows: ReminderHistory[] } | null>(null)
+
+  useEffect(() => {
+    Promise.all([getItems(), getCustomers(), getSuppliers(), getPurchases()]).then(([products, customers, suppliers, purchases]) => {
+      setLinkable([
+        ...products.map(row => ({ type: 'product', id: row.id, label: `Product · ${row.label}` })),
+        ...customers.map(row => ({ type: 'customer', id: row.id, label: `Customer · ${row.name}` })),
+        ...suppliers.map(row => ({ type: 'supplier', id: row.id, label: `Supplier · ${row.name}` })),
+        ...purchases.map(row => ({ type: 'purchase_bill', id: row.id, label: `Purchase · ${row.bill_number || row.id}` })),
+      ])
+    }).catch(() => { /* Reminder creation remains available when link targets cannot load. */ })
+  }, [])
 
   async function refresh() {
     setBusy(true); setError('')
@@ -467,8 +479,11 @@ function Reminders() {
     const reason = String(form.get('reason') || '').trim()
     const dueAt = new Date(String(form.get('due_at') || ''))
     if (!reason || Number.isNaN(dueAt.getTime())) { setError('Enter a reminder and a valid due time.'); return }
+    const linkValue = String(form.get('linked_entity') || '')
+    const [linked_entity_type, linkedId] = linkValue ? linkValue.split(':') : ['', '']
+    const linkedTarget = linkable.find(row => row.type === linked_entity_type && String(row.id) === linkedId)
     setBusy(true); setError('')
-    try { await createReminder({ reason, due_at: dueAt.toISOString() }); formElement.reset(); await refresh() }
+    try { await createReminder({ reason, due_at: dueAt.toISOString(), ...(linkedTarget ? { linked_entity_type, linked_entity_id: linkedTarget.id } : {}) }); formElement.reset(); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not create reminder.') }
     finally { setBusy(false) }
   }
@@ -510,13 +525,14 @@ function Reminders() {
     <form className="receive-form" onSubmit={event => void add(event)}>
       <label>Reminder<input name="reason" required maxLength={500} placeholder="e.g. Call Ravi about the delivery" /></label>
       <label>Due date and time<input name="due_at" type="datetime-local" required defaultValue={localDateTime(new Date(Date.now() + 24 * 60 * 60 * 1000))} /></label>
+      <label>Link to a record<select name="linked_entity" defaultValue=""><option value="">No linked record</option>{linkable.map(row => <option key={`${row.type}:${row.id}`} value={`${row.type}:${row.id}`}>{row.label}</option>)}</select></label>
       <button className="primary-action" disabled={busy}>Add reminder</button>
     </form>
     {error && <p className="error-card" role="alert">{error}</p>}
     <label className="field-label">Show reminders<select value={status} onChange={event => setStatus(event.target.value as typeof status)}><option value="active">Due and upcoming</option><option value="due">Due now</option><option value="upcoming">Upcoming</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option><option value="all">All</option></select></label>
     {!busy && rows.length === 0 && <p className="empty-card">No reminders in this view.</p>}
     {rows.length > 0 && <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Reminder</th><th>Due</th><th>Status</th><th>Actions</th></tr></thead><tbody>{rows.map(reminder => <Fragment key={reminder.id}><tr>
-      <td><strong>{reminder.reason}</strong>{reminder.linked_entity_type && <small>Linked {reminder.linked_entity_type}</small>}</td>
+      <td><strong>{reminder.reason}</strong>{reminder.linked_entity_type && <small>Linked {reminder.linked_entity_type} · {String(reminder.linked_entity_id)}</small>}{['customer', 'supplier', 'product', 'purchase_bill'].includes(reminder.linked_entity_type ?? '') && <button type="button" className="small-action" onClick={() => { const destination = reminder.linked_entity_type === 'customer' ? 'Customers' : reminder.linked_entity_type === 'supplier' ? 'Suppliers' : reminder.linked_entity_type === 'product' ? 'Product information' : 'Purchases'; onNavigate?.(destination) }}>Open linked area</button>}</td>
       <td>{new Date(reminder.snoozed_until ?? reminder.due_at).toLocaleString('en-IN')}</td>
       <td><span className={`status-chip ${reminder.status}`}>{reminder.is_due ? 'Due' : reminder.status}</span></td>
       <td><div className="row-actions">

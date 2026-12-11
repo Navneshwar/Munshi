@@ -213,7 +213,7 @@ export default function App() {
                   ? <Transactions />
                   : active === 'Settings'
                     ? <Settings onBack={() => navigate('Home')} />
-                    : <Modules standalone initialArea={moduleAreas[active]} initialProductId={active === 'Purchases' ? purchaseProductId : null} />
+                    : <Modules standalone initialArea={moduleAreas[active]} initialProductId={active === 'Purchases' ? purchaseProductId : null} onNavigate={navigate} />
 
   useEffect(() => {
     const syncPage = () => setActive(pageFromHash())

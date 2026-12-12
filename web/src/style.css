@@ -712,12 +712,6 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
   .dashboard-tabs button { min-height:68px; align-items:flex-start; flex-direction:column; padding:9px; font-size:13px; }
   .dashboard-tabs button strong { min-width:24px; min-height:24px; align-self:flex-end; margin-top:-24px; }
   .data-section { padding:14px; }
-  .people-directory-table { display:none; }
-  .people-list { display:grid; }
-}
-@media (min-width:900px) {
-  .people-directory-table { display:block; }
-  .people-list { display:none; }
 }
 @media (max-width:520px) {
   .brand-copy p { display:none; }
@@ -1194,3 +1188,44 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 .import-export-cards .data-card p { margin:0; flex:1; }
 .import-export-cards .data-buttons { margin:4px 0 0; }
 .import-export-cards .data-buttons .small-action { display:inline-flex; flex-direction:row; align-items:center; gap:6px; }
+
+/* UX pass (12 Dec): the heading says enough; tracked all-caps labels above it are noise. */
+.screen-heading .eyebrow { display:none; }
+.text-link { color:var(--color-accent); font-weight:600; text-decoration:underline; text-underline-offset:3px; }
+/* Credit: name and open bills on the left, amount on the right. */
+.account-balance-list .account-balance-row { display:flex; flex-direction:row; justify-content:space-between; align-items:center; gap:12px; width:100%; text-align:left; }
+.account-balance-list .account-balance-row > span { display:grid; gap:2px; justify-items:start; }
+/* People on phones: each contact is a card instead of a table that runs off the screen. */
+@media (max-width:899px) {
+  .directory-table thead { display:none; }
+  .directory-table, .directory-table tbody, .directory-table tr, .directory-table th, .directory-table td { display:block; width:auto; }
+  .directory-table tr { border:1px solid var(--color-border); border-radius:12px; padding:12px; margin-bottom:10px; background:var(--color-surface); }
+  .directory-table th, .directory-table td { padding:2px 0; border:0; text-align:left; }
+  .directory-table th { font-size:17px; }
+  .directory-table td:empty { display:none; }
+  .directory-actions { margin-top:8px; flex-wrap:wrap; }
+}
+@media (max-width:899px) {
+  .directory-table td { white-space:normal; overflow-wrap:anywhere; }
+  /* Items on phones: one card per product, each number with its label. */
+  .inventory-table { min-width:0; font-size:16px; }
+  .inventory-table thead { display:none; }
+  .inventory-table, .inventory-table tbody, .inventory-table tr { display:block; }
+  .inventory-table tr { padding:12px 14px; border-bottom:1px solid var(--color-border); display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px 10px; }
+  .inventory-table th, .inventory-table td { display:block; padding:0; border:0; white-space:normal; }
+  .inventory-table tbody th { grid-column:1/-1; font-size:17px; }
+  .inventory-table td[data-label]::before { content:attr(data-label); display:block; color:var(--color-muted); font-size:13px; }
+  .inventory-table td[data-label="Need"], .inventory-table td[data-label="Action"], .inventory-table td[data-label="Supplier"] { grid-column:span 3; }
+  .inventory-actions { grid-column:1/-1; }
+  table[aria-label="Bill history"] th, table[aria-label="Bill history"] td { padding-left:8px; padding-right:8px; }
+}
+@media (max-width:899px) {
+  .directory-table { min-width:0 !important; }
+  .inventory-table small { display:block; margin-top:2px; }
+  .inventory-table td[data-label="Action"]::before { content:none; }
+  table[aria-label="Bill history"] td:last-child span { white-space:normal; }
+}
+@media (max-width:520px) {
+  .stock-search { flex-wrap:wrap; }
+  .stock-search input { flex:1 1 100%; min-width:0; }
+}

@@ -312,6 +312,11 @@ export default function App() {
     document.querySelector('.stacked-screens')?.scrollTo?.(0, 0)
   }, [active, detailId])
 
+  // On a phone the tab bar scrolls sideways: keep the open tab in view.
+  useEffect(() => {
+    document.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'center' })
+  }, [active])
+
   useEffect(() => {
     const syncPage = () => setActive(pageFromHash())
 

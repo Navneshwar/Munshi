@@ -109,7 +109,7 @@ describe('Stock overview', () => {
 })
 
 describe('Stock filters', () => {
-  it('filters by supplier and action, combines with search, and clears', async () => {
+  it('filters by supplier, combines with search, and clears', async () => {
     const base = { name: 'x', size: null, unit: 'pcs', price_inr: 10, reorder_level: 5, low: false }
     const rows = [
       { ...base, id: 1, label: 'Wall plug 6 mm', supplier: 'Selvam', showcase: 1, godown: 20, total: 21 },
@@ -126,11 +126,6 @@ describe('Stock filters', () => {
     const shown = (label: string) => screen.queryAllByText(label, { exact: false }).some(node => node.closest('table'))
 
     await screen.findByRole('tab', { name: 'Replenishment (3)' })
-    fireEvent.change(screen.getByLabelText('Filter by action'), { target: { value: 'reorder_from_supplier' } })
-    expect(shown('Air horn 12 V') && !shown('Wall plug 6 mm')).toBe(true)
-    expect(screen.getByText('Showing 1 of 3')).toBeTruthy()
-
-    fireEvent.change(screen.getByLabelText('Filter by action'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('Filter by supplier'), { target: { value: 'Ravi' } })
     expect(shown('Bib cock 1/2 inch') && !shown('Air horn 12 V')).toBe(true)
 

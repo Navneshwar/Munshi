@@ -34,8 +34,8 @@ export default function Transactions() {
   const currentPage = Math.min(page, Math.max(1, Math.ceil(visibleRows.length / pageSize)))
   const pageRows = visibleRows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
   return <section className="data-screen transaction-screen">
-    <div className="screen-heading"><div><span className="eyebrow">SHOP ACTIVITY</span><h2>Transactions</h2><p>Sales, purchases and recorded payments.</p></div><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div>
-    <p className="settings-description"><a href="#import-export">Download these as Excel or CSV</a></p>
+    <div className="screen-heading"><div><span className="eyebrow">SHOP ACTIVITY</span><h2>Transactions</h2><p>Sales, purchases and recorded payments.</p></div></div>
+    <p className="settings-description"><a className="text-link" href="#import-export">Download these as Excel or CSV</a></p>
     <div className="section-tabs transaction-tabs" aria-label="Transaction type">{filters.map(option => <button key={option.id} aria-pressed={filter === option.id} onClick={() => { setFilter(option.id); setPage(1) }}>{option.label}{option.id === 'all' ? ` (${rows.length})` : ` (${rows.filter(row => row.group === option.id).length})`}</button>)}</div>
     {busy && rows.length === 0 && <p className="status-card">Loading transactions…</p>}
     {error && <div className="error-card" role="alert">{error} <button onClick={() => void refresh()}>Try again</button></div>}

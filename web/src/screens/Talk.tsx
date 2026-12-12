@@ -209,7 +209,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       // One input: the counter rules answer first; report questions ('ask_business') and anything the
       // rules do not understand go to Ask Munshi. If Ask Munshi cannot answer, the counter reply stands.
       let result = await interpret(clean, itemId, alternatives, key)
-      if ((result.intent === 'unknown' || result.intent === 'ask_business') && !result.proposal && !result.candidates && !itemId) {
+      if ((result.intent === 'unknown' || result.intent === 'ask_business' || result.not_understood) && !result.proposal && !result.candidates && !itemId) {
         const counterReply = result
         result = await askMunshi(clean, askSession.current).catch(() => counterReply)
       }

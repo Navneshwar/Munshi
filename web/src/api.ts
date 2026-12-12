@@ -8,6 +8,7 @@ export type Reply = {
   reply_en: string
   intent?: string
   heard?: string // the guess Munshi used, when Chrome gave several
+  not_understood?: boolean // the counter rules could not use the sentence; Ask Munshi gets a try
   proposal?: Proposal
   candidates?: { item_id: RecordId; label: string }[]
   saved_request_id?: RecordId

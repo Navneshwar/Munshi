@@ -80,7 +80,8 @@ def not_in_catalogue() -> dict:
 
 
 def did_not_hear() -> dict:
-    return _r("Sariya kekkala, innoru thadava sollunga.", "I didn't hear clearly, please say it again.")
+    # not_understood: the counter rules could not use this sentence, so the app lets Ask Munshi (LLM) try it.
+    return {**_r("Sariya kekkala, innoru thadava sollunga.", "I didn't hear clearly, please say it again."), "not_understood": True}
 
 
 def callback(customer: str | None, item: str) -> dict:

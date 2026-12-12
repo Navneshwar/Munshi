@@ -78,7 +78,7 @@ TOOLS = {
     "suppliers": "Search active suppliers by query.",
     "supplier_details": "Supplier details and related products. Requires supplier record_id.",
     "supplier_balance": "Supplier outstanding payables. Requires supplier record_id.",
-    "sales": "Completed sales summaries and product rankings for days.",
+    "sales": "Completed sales for the last N days: totals, best sellers, every active product's units sold, and unsold_products (products with zero sales in the period).",
     "bills": "Recent sales bill history, at most 50 records.",
     "bill_details": "Sales bill details. Requires bill record_id.",
     "purchases": "Recent purchase bill history, at most 50 records.",
@@ -216,6 +216,101 @@ Use propose_operations for supported mutations and ordered batches. Never claim 
 For corrections such as 'no, make it 15', first check recent_operations and clarify the intended prior entry.
 Never issue a fresh receipt/sale for the full corrected quantity after a committed operation.
 Use receipts to identify the exact original receipt, then receipt_correct with the intended total (zero reverses an untouched receipt) and an explicit reason. Never guess the receipt ID. Corrections cannot remove already consumed stock or amend transferred receipts. bill_void supports unpaid credit bills only. payment_reverse supports full unallocated payments only. Paid refunds, allocated/partial payment reversals and transferred receipt amendments remain unsupported; do not fabricate them."""
+
+
+MODEL_RESULT_LIMIT = 12000  # characters per tool result; keeps a two-call question inside Groq's free-tier tokens/minute
+_NOISE_KEYS = {"shop_id", "created_at", "updated_at", "created_by", "updated_by", "currency_code"}
+# Old and new names for the same field in one row (stock rows carry both); the first is dropped when the second exists.
+_TWIN_KEYS = {"showcase_quantity": "showcase", "godown_quantity": "godown", "total_quantity": "total",
+              "current_selling_price": "price_inr", "base_unit": "unit", "label": "name"}
+_NUMBER = re.compile(r"^-?\d+\.\d+$")
+_TIMESTAMP = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2}(\.\d+)?)?([+-]\d{2}:\d{2}|Z)?$")
+
+
+def _lean(node):
+    """Drop what the model never needs (empty values, shop ids, audit timestamps, a field repeated under
+    two names) and shorten numbers ("4.000" -> 4, "1920.8779" -> 1920.88) and timestamps.
+    Foreign ids stay: the model passes them as record_id to the next tool."""
+    if isinstance(node, list):
+        return [_lean(item) for item in node]
+    if isinstance(node, dict):
+        return {key: _lean(value) for key, value in node.items()
+                if key not in _NOISE_KEYS and value not in (None, "", [], {})
+                and _TWIN_KEYS.get(key) not in node
+                and not (key != "id" and key.endswith("_id") and value == node.get("id"))}
+    if isinstance(node, float):
+        number = round(node, 2)
+        return int(number) if number.is_integer() else number
+    if isinstance(node, str):
+        if _NUMBER.match(node):
+            number = round(float(node), 2)
+            return int(number) if number.is_integer() else number
+        stamp = _TIMESTAMP.match(node)
+        if stamp:
+            return f"{stamp.group(1)} {stamp.group(2)}"
+    return node
+
+
+def _cap_detail_lists(node, in_row=False, cap=3) -> bool:
+    """Lists inside a row (a supplier's items, a customer's requests, a bill's lines) keep `cap` entries,
+    so the rows themselves are cut last. Returns True when anything was shortened."""
+    changed = False
+    if isinstance(node, list):
+        for item in node:
+            changed = _cap_detail_lists(item, True, cap) or changed
+    elif isinstance(node, dict):
+        for key, value in list(node.items()):
+            if in_row and isinstance(value, list) and len(value) > cap:
+                node[key] = value[:cap]
+                node[f"{key}_shown"] = f"{cap} of {len(value)}"
+                changed = True
+            changed = _cap_detail_lists(node[key], in_row, cap) or changed
+    return changed
+
+
+def _longest_list(node):
+    """(size, container, key) of the biggest list anywhere in the result."""
+    best = None
+    items = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
+    for key, value in items:
+        if isinstance(value, list) and len(value) > 1:
+            size = len(json.dumps(value, ensure_ascii=False, default=str))
+            if best is None or size > best[0]:
+                best = (size, node, key)
+        if isinstance(value, (dict, list)):
+            inner = _longest_list(value)
+            if inner and (best is None or inner[0] > best[0]):
+                best = inner
+    return best
+
+
+def for_model(name: str, result) -> str:
+    """A tool result the model can read: lean, and if still too big, the longest list is cut to fit
+    (with "<list>_shown": "N of M") instead of throwing the whole result away."""
+    data = _lean(jsonable_encoder(result))
+    if name == "sales" and isinstance(data, dict):
+        data.pop("bills", None)  # the bills tool lists bills; here they only crowd out the products
+        performance = data.get("product_performance") or []
+        data["unsold_products"] = [row.get("product_name") for row in performance if not row.get("units_sold")]
+    if isinstance(data, list):
+        data = {"rows": data}
+    totals: dict[tuple[int, object], int] = {}
+    encoded = json.dumps(data, ensure_ascii=False)
+    if len(encoded) > MODEL_RESULT_LIMIT and _cap_detail_lists(data):
+        encoded = json.dumps(data, ensure_ascii=False)
+    while len(encoded) > MODEL_RESULT_LIMIT:
+        found = _longest_list(data)
+        if not found:
+            return json.dumps({"error": "Result too large; narrow the query."})
+        _, container, key = found
+        rows = container[key]
+        original = totals.setdefault((id(container), key), len(rows))  # the full count, before the first cut
+        keep = int(len(rows) * MODEL_RESULT_LIMIT / len(encoded) * 0.9)  # in proportion to the overshoot
+        container[key] = rows[:max(1, min(len(rows) - 1, keep))]
+        if isinstance(container, dict):
+            container[f"{key}_shown"] = f"{len(container[key])} of {original}; ask for a narrower query for the rest"
+        encoded = json.dumps(data, ensure_ascii=False)
+    return encoded
 
 
 def _compact(node, field_names=False):
@@ -418,9 +513,7 @@ def answer(db, message: str, history: list[dict]):
                     if isinstance(error, HTTPException) and error.status_code == 403:
                         return {"reply_ta": "Indha seyalai kadai owner mattum seiyalaam.", "reply_en": "Only the shop owner can approve this operation. Nothing was changed."}
                     result = {"error": str(getattr(error, "detail", error))[:300]}
-                encoded = json.dumps(jsonable_encoder(result), ensure_ascii=False)
-                if len(encoded) > 12000:
-                    encoded = json.dumps({"error": "Result too large; narrow the query."})
+                encoded = for_model(name, result)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": encoded})
     except (httpx.HTTPError, ValueError, KeyError, TypeError, SQLAlchemyError) as error:
         status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None

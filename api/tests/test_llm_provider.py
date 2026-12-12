@@ -40,7 +40,7 @@ def test_groq_wins_when_both_keys_are_set(monkeypatch):
     sent = capture(monkeypatch)
     monkeypatch.setenv("GROQ_API_KEY", "gsk-test-not-real")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
-    monkeypatch.setenv("GROQ_MODEL", "some-groq-model")
+    monkeypatch.setenv("GROQ_PARSER_MODEL", "some-groq-model")
     parser_llm.parse("bolt nilamai sollu", False, [], [])
     assert sent["url"].startswith("https://api.groq.com/") and sent["model"] == "some-groq-model"
 
@@ -49,7 +49,7 @@ def test_default_groq_model_parses_natural_stock_question(monkeypatch):
     sent = {}
     monkeypatch.setenv("GROQ_API_KEY", "gsk-test-not-real")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    monkeypatch.delenv("GROQ_PARSER_MODEL", raising=False)
 
     def fake_post(url, headers, json, timeout):
         sent.update(url=url, model=json["model"])
@@ -60,7 +60,7 @@ def test_default_groq_model_parses_natural_stock_question(monkeypatch):
     parsed = parser_llm.parse("Tell me the current availability of PVC Pipe.", False, [], [])
 
     assert parsed["intent"] == "ask_stock" and parsed["item"] == "PVC Pipe"
-    assert sent["model"] == "openai/gpt-oss-120b"
+    assert sent["model"] == "openai/gpt-oss-20b"
 
 
 def test_openai_key_alone_still_works(monkeypatch):

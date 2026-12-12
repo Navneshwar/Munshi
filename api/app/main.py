@@ -1,4 +1,5 @@
 import base64
+import json
 import logging
 import os
 from typing import Annotated, Literal
@@ -404,9 +405,38 @@ def load_sample(db: Session = Depends(get_db)):
     return sample_data.load(db)
 
 
+def stt_vocabulary(db) -> list[str]:
+    """This shop's words for the speech service to listen for (Sarvam keyterms: at most 50, 64 chars each):
+    the products sold most in the last 30 days, then customers and suppliers. Empty on any problem."""
+    try:
+        if engine.dialect.name != "postgresql" or not hasattr(db, "execute"):
+            return []
+        from .postgres_api import _all, _shop
+        shop = _shop(db)
+        products = _all(db, """SELECT p.name FROM products p
+            LEFT JOIN sales_bill_lines l ON l.shop_id=p.shop_id AND l.product_id=p.id
+            LEFT JOIN sales_bills b ON b.shop_id=l.shop_id AND b.id=l.sales_bill_id
+                 AND b.bill_status='posted' AND b.bill_date > now() - interval '30 days'
+            WHERE p.shop_id=:shop AND p.status='active'
+            GROUP BY p.id,p.name ORDER BY count(b.id) DESC, p.name LIMIT 40""", shop=shop)
+        people = _all(db, """(SELECT name FROM customers WHERE shop_id=:shop AND status='active' ORDER BY name LIMIT 5)
+            UNION ALL (SELECT name FROM suppliers WHERE shop_id=:shop AND status='active' ORDER BY name LIMIT 5)""", shop=shop)
+        db.rollback()
+        terms = [str(row["name"]).strip()[:64] for row in [*products, *people] if str(row["name"]).strip()]
+        return list(dict.fromkeys(terms))[:50]
+    except Exception:  # vocabulary only improves recognition; never block a recording over it
+        logging.warning("speech vocabulary unavailable")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return []
+
+
 @api.post("/stt")
-async def stt(request: Request):
-    """Transcribe a short raw audio clip through the configured server ASR provider."""
+async def stt(request: Request, db: Session = Depends(get_db)):
+    """Transcribe a short raw audio clip through the configured server ASR provider,
+    biased toward this shop's product, customer and supplier names."""
     audio = await request.body()
     if not audio or len(audio) > 10_000_000:
         raise HTTPException(422, "audio must be between 1 byte and 10 MB")
@@ -414,6 +444,7 @@ async def stt(request: Request):
     extension = {"audio/mp4": "mp4", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/ogg": "ogg"}.get(content_type, "webm")
     file = (f"voice.{extension}", audio, content_type)
     provider = os.environ.get("VOICE_STT_PROVIDER", "sarvam").strip().lower()
+    terms = stt_vocabulary(db)
     if provider == "sarvam":
         key = os.environ.get("SARVAM_API_KEY")
         if not key:
@@ -421,6 +452,8 @@ async def stt(request: Request):
         url = "https://api.sarvam.ai/speech-to-text"
         headers = {"api-subscription-key": key}
         data = {"model": "saaras:v4", "mode": "codemix"}
+        if terms:
+            data["keyterms"] = json.dumps(terms, ensure_ascii=False)
         field = "transcript"
     elif provider == "elevenlabs":
         key = os.environ.get("ELEVENLABS_API_KEY")
@@ -438,6 +471,8 @@ async def stt(request: Request):
         headers = {"Authorization": f"Bearer {key}"}
         data = {"model": os.environ.get("GROQ_STT_MODEL", "whisper-large-v3-turbo"),
                 "response_format": "json", "temperature": "0"}
+        if terms:  # Whisper's prompt: words it should expect
+            data["prompt"] = ", ".join(terms)[:800]
         # Forcing "ta" garbles mostly-English Tanglish; let Whisper detect unless the client names a language.
         if request.headers.get("x-voice-language"):
             data["language"] = request.headers["x-voice-language"].split("-", 1)[0].lower()
@@ -506,7 +541,7 @@ if engine.dialect.name == "postgresql":
     app.include_router(product_intelligence_router, prefix="/api")
     app.include_router(analytics_router, prefix="/api")
     app.include_router(finance_router, prefix="/api")
-    app.add_api_route("/api/stt", stt, methods=["POST"], dependencies=[Depends(get_db)])
+    app.add_api_route("/api/stt", stt, methods=["POST"])
     app.add_api_route("/api/tts", tts, methods=["POST"], dependencies=[Depends(get_db)])
 else:
     app.include_router(api)

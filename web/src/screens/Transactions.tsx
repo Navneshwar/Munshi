@@ -64,7 +64,7 @@ function buildRows(bills: Bill[], purchases: PurchaseBill[], payments: Payment[]
     const names = payment.counterparty_type === 'customer' ? customerNames : supplierNames
     return {
       id: `payment-${payment.id}`, group: 'payments', date: payment.paid_at, type: isReceipt ? 'Receipt' : 'Supplier payment',
-      reference: payment.reference || `Payment ${payment.id}`, party: (partyId == null ? undefined : names.get(String(partyId))) || (payment.counterparty_type === 'customer' ? 'Customer' : 'Supplier'),
+      reference: payment.reference || '–', party: (partyId == null ? undefined : names.get(String(partyId))) || (payment.counterparty_type === 'customer' ? 'Customer' : 'Supplier'),
       amount: payment.amount, status: titleCase(payment.status), detail: payment.method,
     }
   })

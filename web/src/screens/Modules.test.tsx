@@ -95,7 +95,7 @@ describe('Catalogue, purchasing, and data tools', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<Modules />)
     fireEvent.click(screen.getByRole('button', { name: 'Credit & payments' }))
-    await screen.findByRole('heading', { name: 'Credit & payments' })
+    await screen.findByRole('heading', { name: 'Balances' })
     fireEvent.change(await screen.findByLabelText('Customer'), { target: { value: 'customer-1' } })
     expect((await screen.findAllByText('₹0')).length).toBe(3)
     fireEvent.change(screen.getByLabelText('Amount (₹)'), { target: { value: '120' } })

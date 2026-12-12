@@ -73,7 +73,7 @@ export default function Finance() {
     finally { setBusy(false) }
   }
 
-  return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">SHOP OPERATIONS</span><h2>Capital &amp; P&amp;L</h2></div></div><section className="data-section">
+  return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">MONEY</span><h2>Capital &amp; P&amp;L</h2></div></div><section className="data-section">
     <div className="card-top"><div><h3>Business capital &amp; profit/loss</h3><p className="settings-description">Track the cash the business started with, money in and out, expenses and profit.</p></div><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div>
     {error && <p className="error-card" role="alert">{error}</p>}{notice && <p className="success-card" role="status">{notice}</p>}
     {summary && !summary.opening_set && <article className="data-card"><h4>Set up your starting capital</h4><p>Enter the money available to run the business when you begin using Munshi. This is a cash-capital simulation, not a bank connection.</p><form className="receive-form" onSubmit={event => void saveOpening(event)}><label>Starting capital (₹)<input name="amount" type="number" min="0" step="0.01" required defaultValue="0"/></label><label>Starting date and time<input name="occurred_at" type="datetime-local" required defaultValue={localNow()}/></label><button className="primary-action" disabled={busy}>Set starting capital</button></form></article>}

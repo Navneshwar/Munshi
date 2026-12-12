@@ -10,10 +10,11 @@ import { useDialogs } from '../components/DialogProvider'
 import { Icon, money } from '../components/ui'
 
 export type ModuleArea = 'catalogue' | 'product-info' | 'purchases' | 'payments' | 'data' | 'reminders' | 'logs'
+const areaEyebrows: Record<ModuleArea, string> = { catalogue: 'ITEMS', 'product-info': 'ITEMS', purchases: 'SUPPLIER ORDERS', payments: 'MONEY', data: 'SETUP', reminders: 'FOLLOW-UPS', logs: 'HISTORY' }
 const areaTitles: Record<ModuleArea, string> = { catalogue: 'Catalogue', 'product-info': 'Product information', purchases: 'Purchases', payments: 'Credit & payments', data: 'Import & export', reminders: 'Reminders', logs: 'Audit logs' }
 export default function Modules({ initialArea = 'catalogue', standalone = false, initialProductId = null, initialCreditTarget = null, onNavigate }: { initialArea?: ModuleArea; standalone?: boolean; initialProductId?: RecordId | null; initialCreditTarget?: { kind: 'customer' | 'supplier'; id?: RecordId } | null; onNavigate?: (page: 'Customers' | 'Suppliers' | 'Product information' | 'Purchases') => void }) {
   const [area, setArea] = useState<ModuleArea>(initialArea)
-  return <section className="data-screen">{standalone ? <div className="screen-heading"><div><span className="eyebrow">SHOP OPERATIONS</span><h2>{areaTitles[area]}</h2></div></div> : <div className="screen-heading"><div><span className="eyebrow">CATALOGUE · PURCHASING · DATA</span><h2>Shop operations</h2></div></div>}
+  return <section className="data-screen">{standalone ? <div className="screen-heading"><div><span className="eyebrow">{areaEyebrows[area]}</span><h2>{areaTitles[area]}</h2></div></div> : <div className="screen-heading"><div><span className="eyebrow">CATALOGUE · PURCHASING · DATA</span><h2>Shop operations</h2></div></div>}
     {!standalone && <div className="section-tabs" aria-label="Shop operations"><button aria-pressed={area === 'catalogue'} onClick={() => setArea('catalogue')}>Catalogue</button><button aria-pressed={area === 'product-info'} onClick={() => setArea('product-info')}>Product information</button><button aria-pressed={area === 'purchases'} onClick={() => setArea('purchases')}>Purchases</button><button aria-pressed={area === 'payments'} onClick={() => setArea('payments')}>Credit &amp; payments</button><button aria-pressed={area === 'data'} onClick={() => setArea('data')}>Import &amp; export</button><button aria-pressed={area === 'reminders'} onClick={() => setArea('reminders')}>Reminders</button><button aria-pressed={area === 'logs'} onClick={() => setArea('logs')}>Logs</button></div>}
     {area === 'catalogue' ? <Catalogue /> : area === 'product-info' ? <ProductInfo /> : area === 'purchases' ? <PurchaseScreenBoundary><Purchases initialProductId={initialProductId} /></PurchaseScreenBoundary> : area === 'payments' ? <PaymentsCredit initialTarget={initialCreditTarget} /> : area === 'data' ? <DataTools /> : area === 'reminders' ? <Reminders onNavigate={onNavigate} /> : <AuditLogs />}
   </section>
@@ -59,7 +60,7 @@ function Catalogue() {
   const currentPage = Math.min(page, Math.max(1, Math.ceil(products.length / pageSize)))
   const pageProducts = products.slice((currentPage - 1) * pageSize, currentPage * pageSize)
   return <>
-    <section className="data-section"><div className="card-top"><h3>Product catalogue</h3><div className="row-actions catalogue-header-actions"><button type="button" className="refresh catalogue-header-button" disabled={busy} onClick={() => void refresh()}>Refresh</button><button type="button" className="small-action catalogue-header-button" onClick={() => void addCategory()}>Add category</button><button type="button" className="primary-action catalogue-header-button" onClick={() => setAdding(value => !value)}>{adding ? 'Close form' : 'Add product'}</button></div></div>
+    <section className="data-section"><div className="card-top"><h3>Product catalogue</h3><div className="row-actions catalogue-header-actions"><button type="button" className="small-action catalogue-header-button" onClick={() => void addCategory()}>Add category</button><button type="button" className="primary-action catalogue-header-button" onClick={() => setAdding(value => !value)}>{adding ? 'Close form' : 'Add product'}</button></div></div>
       <DataButtons exports={[{ module: 'products', label: 'products' }]} importModule="products" onImported={() => void refresh()} />
       <form className="stock-search" onSubmit={e => { e.preventDefault(); void refresh() }}><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search name or product code" aria-label="Search catalogue"/><button disabled={busy}>Search</button></form>
       {error && <p className="error-card" role="alert">{error}</p>}
@@ -240,7 +241,6 @@ function Purchases({ initialProductId }: { initialProductId?: RecordId | null })
   const supplierWhatsApp = selectedSupplier?.whatsapp ? `https://wa.me/${selectedSupplier.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(supplierOrderMessage)}` : null
 
   return <section className="data-section">
-    <DataButtons exports={[{ module: 'purchases', label: 'purchases' }, { module: 'lots', label: 'lots' }]} />
     <div className="card-top">
       <div><h3>Purchase history</h3><p className="settings-description">Save a supplier order draft, send its WhatsApp message, confirm it here, then record each physical delivery into Godown.</p></div>
       <button className="primary-action" disabled={busy} onClick={() => { setBill(null); setWhatsappOpened(false); setCreating(value => !value); setError(''); setSuccess('') }}>{creating ? 'Close form' : 'New Purchase'}</button>
@@ -448,7 +448,7 @@ function PaymentsCredit({ initialTarget }: { initialTarget: { kind: 'customer' |
   const localNow = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16) }
   const openPayments = payments.filter(payment => payment.unallocated_amount > 0)
   const accountRows = kind === 'customer' ? balances?.customers ?? [] : balances?.suppliers ?? []
-  return <section className="data-section"><div className="card-top"><div><h3>Credit &amp; payments</h3><p className="settings-description">Review who owes you, what you owe suppliers, and every bill and payment on their account.</p></div><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div><Balance onOpen={nextKind => { setKind(nextKind); setPartyId(''); setBillHistory(null) }} /><DataButtons exports={[{ module: 'payments', label: 'payments' }]} />
+  return <section className="data-section"><div className="card-top"><div><h3>Balances</h3><p className="settings-description">Review who owes you, what you owe suppliers, and every bill and payment on their account.</p></div><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div><Balance onOpen={nextKind => { setKind(nextKind); setPartyId(''); setBillHistory(null) }} />
     <div className="section-tabs" aria-label="Payment counterparty"><button aria-pressed={kind === 'customer'} onClick={() => { setKind('customer'); setPartyId(''); setBillHistory(null) }}>Customer credit</button><button aria-pressed={kind === 'supplier'} onClick={() => { setKind('supplier'); setPartyId(''); setBillHistory(null) }}>Supplier payables</button></div>
     {balances && <article className="data-card account-balance-list"><h4>{kind === 'customer' ? 'Customers who owe you' : 'Suppliers you owe'}</h4>{accountRows.length ? accountRows.map(row => <button type="button" className="data-row account-balance-row" key={row.id} onClick={() => { setPartyId(String(row.id)); setBillHistory(null) }}><span><strong>{row.name}</strong><small>{row.open_bills} open bill{row.open_bills === 1 ? '' : 's'}</small></span><strong>{money(Number(row.outstanding))}</strong></button>) : <p className="empty-note">No outstanding {kind === 'customer' ? 'customer balances' : 'supplier balances'}.</p>}</article>}
     <label className="field-label">{kind === 'customer' ? 'Customer' : 'Supplier'}<select value={partyId} onChange={e => setPartyId(e.target.value)}><option value="">Choose {kind}</option>{parties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
@@ -555,7 +555,7 @@ function Reminders({ onNavigate }: { onNavigate?: (page: 'Customers' | 'Supplier
   }
 
   return <section className="data-section">
-    <div className="card-top"><h3>Reminders and follow-ups</h3><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div>
+    <div className="card-top"><h3>Open reminders</h3></div>
     <p className="settings-description">Create a dated follow-up. Reminders notify you; they never place orders or change stock automatically.</p>
     <form className="receive-form" onSubmit={event => void add(event)}>
       <label>Reminder<input name="reason" required maxLength={500} placeholder="e.g. Call Ravi" /></label>

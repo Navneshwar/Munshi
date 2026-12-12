@@ -3,7 +3,6 @@ import { cancelBill, completeBill, createBill, getBills, getCustomerOutstanding,
 import Pagination from '../components/Pagination'
 import { voidUnpaidBill } from '../api'
 import { useDialogs } from '../components/DialogProvider'
-import DataButtons from '../components/DataButtons'
 import { Badge, CardHeader, Icon, Modal, button, card, input, money, primary, screen, textLink } from '../components/ui'
 
 type Line = { item_id: RecordId; qty: string }
@@ -46,7 +45,6 @@ function BillHistory({ bills, onNew, onRefresh, busy }: { bills: Bill[]; onNew: 
   const visible = matching.slice((current - 1) * pageSize, current * pageSize)
   return <>
     <div className="mb-6 flex flex-wrap items-center justify-between gap-4"><div><h1 className="m-0 text-[30px] leading-tight font-bold tracking-[-1.05px] sm:text-[34px]">Sales / Billing</h1><p className="mt-1.5 mb-0 text-sm text-muted">Create bills and view your sales history.</p></div><div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={onRefresh}>Refresh</button><button className={primary} onClick={onNew}><Icon name="plus" /> New Bill</button></div></div>
-    <DataButtons exports={[{ module: 'sales', label: 'sales bills' }]} />
     <section className={`${card} overflow-hidden`}>
       <CardHeader title="Bill history" icon="receipt" />
       <div className="flex flex-wrap items-center gap-3 px-5 py-4"><label className="relative w-full max-w-md"><Icon name="search" className="pointer-events-none absolute top-3.5 left-3 text-muted" size={16} /><input className={`${input} w-full pl-9`} type="search" aria-label="Search bill history" placeholder="Search by bill no., customer, or product…" value={query} onChange={e => { setQuery(e.target.value); setPage(1) }} /></label><span className="text-sm text-muted">{matching.length} bills</span></div>

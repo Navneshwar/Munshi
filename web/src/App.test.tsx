@@ -645,7 +645,7 @@ describe('main navigation', () => {
 
     expect(
       await screen.findByRole('heading', {
-        name: 'Intelligence & Analytics',
+        name: 'Business report',
       }),
     ).toBeTruthy()
 
@@ -714,7 +714,7 @@ describe('main navigation', () => {
 
     expect(
       await screen.findByRole('heading', {
-        name: 'Reminders and follow-ups',
+        name: 'Open reminders',
       }),
     ).toBeTruthy()
   })

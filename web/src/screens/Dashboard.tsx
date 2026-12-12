@@ -92,7 +92,6 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
     { title: 'Receive purchase', note: 'Record a supplier bill', icon: 'truck', page: 'Purchases' as const },
     { title: 'Add product', note: 'Create a catalogue item', icon: 'box', page: 'Catalogue' as const },
     { title: 'Add customer', note: 'Create a customer account', icon: 'users', page: 'Customers' as const },
-    { title: 'Capital & P&L', note: 'Track starting capital, expenses and profit/loss', icon: 'wallet', page: 'Finance' as const },
   ]
   const link = (name: string, page: Page) => <button className={`${textLink} border-0 bg-transparent p-0`} onClick={() => onNavigate(page)}>{name}<Icon name="chevron" size={15} /></button>
 

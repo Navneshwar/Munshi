@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getCatalogue, getProductInformation, type CatalogueProduct, type ProductInformation } from '../api'
+import { getCatalogue, getProductInformation, type CatalogueProduct, type ProductInformation, type RecordId } from '../api'
 import { DotList, LineChart, PeriodPicker, defaultPeriod, periodRange, pointLabel } from '../components/charts'
 import DataButtons from '../components/DataButtons'
 import Pagination from '../components/Pagination'
@@ -10,7 +10,7 @@ const tabs: Tab[] = ['Overview', 'Batches / Lots', 'Sales History']
 const soon = (expiry: string | null) => !!expiry && new Date(expiry).getTime() - Date.now() < 30 * 86400000
 
 // Product information, laid out as in the "Refine Dashboard Billing" design: header, four tiles, three tabs.
-export default function ProductInfo() {
+export default function ProductInfo({ productId = null }: { productId?: RecordId | null }) {
   const [products, setProducts] = useState<CatalogueProduct[]>([])
   const [selected, setSelected] = useState('')
   const [choice, setChoice] = useState(defaultPeriod('Monthly'))
@@ -23,11 +23,13 @@ export default function ProductInfo() {
 
   useEffect(() => {
     let active = true
-    getCatalogue('', 'all').then(rows => { if (active) { setProducts(rows); if (rows[0]) setSelected(String(rows[0].id)) } })
+    getCatalogue('', 'all').then(rows => { if (active) { setProducts(rows); if (rows[0]) setSelected(current => current || String(rows[0].id)) } })
       .catch(e => { if (active) setError(e instanceof Error ? e.message : 'Could not load products.') })
       .finally(() => { if (active) setBusy(false) })
     return () => { active = false }
   }, [])
+  // Details pressed on an Items row: show that product.
+  useEffect(() => { if (productId != null) setSelected(String(productId)) }, [productId])
   useEffect(() => {
     let active = true
     if (!selected) { setInfo(null); return }

@@ -101,6 +101,7 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
       <div><h1 className="m-0 text-[30px] leading-tight font-bold tracking-[-1.05px] sm:text-[34px]">{greeting()}</h1><p className="mt-1.5 mb-0 text-sm text-muted sm:text-[15px]">Today at {shopName || 'your shop'}: sales, waiting customers and what to reorder.</p></div>
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex min-h-11 items-center gap-2.5 rounded-lg border border-line bg-white px-3.5 text-sm font-semibold text-muted"><Icon name="calendar" size={17} className="text-pine" />{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</div>
+        <button className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold text-pine hover:bg-canvas disabled:opacity-50" onClick={() => onNavigate('Business')}>Business report</button>
         <button className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold text-pine hover:bg-canvas disabled:opacity-50" disabled={busy} onClick={() => void refresh()}>Refresh</button>
       </div>
     </div>

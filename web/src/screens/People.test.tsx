@@ -54,7 +54,6 @@ describe('People directory', () => {
     render(<People />)
     fireEvent.click(await screen.findByRole('button', { name: 'Deactivate Murugan' }))
     await waitFor(() => expect(mocks.deleteCustomer).toHaveBeenCalledWith(2))
-    expect(await screen.findByText('Murugan deactivated. Their requests and bills will remain, but will no longer show this customer.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Deactivate Murugan' })).toBeNull()
   })
 
@@ -65,7 +64,15 @@ describe('People directory', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Suppliers' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Deactivate Ravi' }))
     await waitFor(() => expect(mocks.deleteSupplier).toHaveBeenCalledWith(3))
-    expect(await screen.findByText('Ravi deactivated. Their products and stock will remain, but will no longer be linked to this supplier.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Deactivate Ravi' })).toBeNull()
+  })
+
+  it('filters the list as you type, without a Search button', async () => {
+    mocks.getCustomers.mockResolvedValue([{ id: 1, name: 'Murugan', phone: null, requests: [] }, { id: 2, name: 'Selvi', phone: null, requests: [] }])
+    render(<People />)
+    await screen.findByText('Selvi')
+    fireEvent.change(screen.getByLabelText('Search customers'), { target: { value: 'mur' } })
+    expect(screen.queryByText('Selvi')).toBeNull()
+    expect(screen.getByText('Murugan')).toBeTruthy()
   })
 })

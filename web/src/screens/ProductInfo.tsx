@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getCatalogue, getProductInformation, type CatalogueProduct, type ProductInformation, type RecordId } from '../api'
 import { DotList, LineChart, PeriodPicker, defaultPeriod, periodRange, pointLabel } from '../components/charts'
-import DataButtons from '../components/DataButtons'
 import Pagination from '../components/Pagination'
 import { Badge, money } from '../components/ui'
 
@@ -83,7 +82,6 @@ export default function ProductInfo({ productId = null }: { productId?: RecordId
       </>}
 
       {tab === 'Batches / Lots' && <>
-        <DataButtons exports={[{ module: 'lots', label: 'lots' }]} />
         {!info.batches.length ? <p className="empty-note">No lots received yet.</p> : <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Lot number</th><th>Location</th><th>Received</th><th>Supplier</th><th>Purchase cost</th><th>Received qty</th><th>In stock</th><th>Stock value</th><th>Expiry</th></tr></thead><tbody>{info.batches.map(batch => <tr key={batch.id}><td><strong>{batch.lot_number || `LOT-${String(batch.id).toUpperCase()}`}</strong></td><td>{batch.location}</td><td>{new Date(batch.received_at).toLocaleDateString('en-IN')}</td><td>{batch.supplier || 'Unknown'}</td><td>{batch.unit_cost_snapshot == null ? 'Unknown' : money(batch.unit_cost_snapshot)}</td><td>{batch.received_quantity} {batch.unit}</td><td>{batch.remaining_quantity} {batch.unit}</td><td>{batch.unit_cost_snapshot == null ? '—' : money(Math.round(batch.unit_cost_snapshot * batch.remaining_quantity * 100) / 100)}</td><td>{batch.expiry_date ? <>{new Date(`${batch.expiry_date}T00:00:00`).toLocaleDateString('en-IN')}{soon(batch.expiry_date) && batch.remaining_quantity > 0 && <> <Badge tone="amber">Expires soon</Badge></>}</> : '—'}</td></tr>)}</tbody></table></div>}
       </>}
 

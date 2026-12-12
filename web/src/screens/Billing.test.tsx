@@ -30,36 +30,50 @@ describe('Billing workflow', () => {
     mocks.cancelBill.mockReset().mockResolvedValue({ ...draft, status: 'cancelled' }); mocks.getCustomerOutstanding.mockReset()
   })
 
-  it('saves a backend draft and completes only after explicit confirmation', async () => {
+  it('saves nothing until the owner confirms, then creates and completes the bill', async () => {
     await startBillWithPipe()
     fireEvent.change(screen.getByLabelText('Quantity for CPVC pipe 3/4 inch'), { target: { value: '3' } })
     expect(screen.getAllByText('₹480').length).toBeGreaterThan(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Review bill' }))
-
-    await waitFor(() => expect(mocks.createBill).toHaveBeenCalledOnce())
-    expect(mocks.createBill.mock.calls[0][0].lines).toEqual([{ item_id: 12, qty: 3 }])
-    expect(await screen.findByText('Review bill #7')).toBeTruthy()
-    expect(mocks.completeBill).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Complete bill' }))
+
+    expect(await screen.findByText('Confirm bill')).toBeTruthy()
+    expect(mocks.createBill).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm & complete' }))
     expect(await screen.findByText('Bill #7 completed')).toBeTruthy()
+    expect(mocks.createBill.mock.calls[0][0].lines).toEqual([{ item_id: 12, qty: 3 }])
     expect(mocks.completeBill).toHaveBeenCalledWith(7)
   })
 
-  it('goes back from the draft to edit the same lines', async () => {
+  it('goes back from the confirmation without saving anything', async () => {
     await startBillWithPipe()
-    fireEvent.click(screen.getByRole('button', { name: 'Review bill' }))
-    expect(await screen.findByText(/Draft #7 is saved/)).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Back to edit' }))
-    await waitFor(() => expect(mocks.cancelBill).toHaveBeenCalledWith(7))
+    fireEvent.click(screen.getByRole('button', { name: 'Complete bill' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to edit' }))
     expect(screen.getByLabelText('Quantity for CPVC pipe 3/4 inch')).toBeTruthy()
-    expect(mocks.completeBill).not.toHaveBeenCalled()
+    expect(mocks.createBill).not.toHaveBeenCalled()
+  })
+
+  it('blocks a quantity above showcase stock', async () => {
+    await startBillWithPipe()
+    fireEvent.change(screen.getByLabelText('Quantity for CPVC pipe 3/4 inch'), { target: { value: '9' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Complete bill' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Only 5')
+    expect(mocks.createBill).not.toHaveBeenCalled()
+  })
+
+  it('cancels the saved draft when completion fails', async () => {
+    mocks.completeBill.mockRejectedValueOnce(new Error('Not enough showcase stock'))
+    await startBillWithPipe()
+    fireEvent.click(screen.getByRole('button', { name: 'Complete bill' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm & complete' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Not enough showcase stock')
+    await waitFor(() => expect(mocks.cancelBill).toHaveBeenCalledWith(7))
   })
 
   it('shows backend draft errors without completing a bill', async () => {
     mocks.createBill.mockRejectedValueOnce(new Error('Not enough showcase stock'))
     await startBillWithPipe()
-    fireEvent.click(screen.getByRole('button', { name: 'Review bill' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Complete bill' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm & complete' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain('Not enough showcase stock')
     expect(mocks.completeBill).not.toHaveBeenCalled()

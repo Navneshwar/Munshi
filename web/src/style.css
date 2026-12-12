@@ -1187,3 +1187,10 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 .welcome { flex:0 0 auto; margin-block:auto; justify-content:flex-start; }
 /* Short phone screens: give the room to the words and the example sentences, not the big mark. */
 @media (max-height:760px) { .welcome-mark { display:none; } .welcome h2 { margin-top:0; font-size:26px; } .welcome p { font-size:17px; } .example-groups { margin-top:14px; } }
+
+/* Import & export page: one labelled card per kind of data */
+.import-export-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
+.import-export-cards .data-card { display:flex; flex-direction:column; gap:6px; }
+.import-export-cards .data-card p { margin:0; flex:1; }
+.import-export-cards .data-buttons { margin:4px 0 0; }
+.import-export-cards .data-buttons .small-action { display:inline-flex; flex-direction:row; align-items:center; gap:6px; }

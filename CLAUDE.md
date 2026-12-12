@@ -150,7 +150,7 @@ Source: shop-visit deliverables in `Munshi-review-for-finals/` (4 PDFs, outside 
 - **Embeddings / vector search:** Gemini embeddings (`GEMINI_API_KEY`, free tier), stored in SQLite and
   compared in memory (300 to 3,000 items fit). No pgvector. No key means rapidfuzz only.
 - **No paid-only providers** (OpenAI support may stay in code but is not used in the finale).
-- **Voice replies:** browser `speechSynthesis` (Tamil voice if available, else en-IN).
+- **Voice replies:** Sarvam text-to-speech (`/api/tts`, `bulbul:v3`, `SARVAM_TTS_MODEL` / `SARVAM_TTS_SPEAKER` optional) when `SARVAM_API_KEY` is set (team decision 12 Dec 2026, finale); else browser `speechSynthesis` (Tamil voice if available, else en-IN). Ask Munshi adds a Tamil-script spoken line.
 - **Matching:** `rapidfuzz` on item names and aliases.
 - **Supplier/customer messages:** WhatsApp click-to-chat (`https://wa.me/<number>?text=...`) now;
   WhatsApp Business API in Phase 2, optional and behind a key.

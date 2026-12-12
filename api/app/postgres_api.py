@@ -390,6 +390,7 @@ def _health_details(db: Session) -> dict:
                      "krisp": bool(os.environ.get("KRISP_API_KEY")),
                      "voice_stt_provider": stt_provider,
                      "voice_stt_ready": bool(os.environ.get(stt_keys.get(stt_provider, ""))),
+                     "voice_tts_ready": bool(os.environ.get("SARVAM_API_KEY")),
                      "local_ai": parser_llm.local_model_ready(), "google_tts": False}}
 
 

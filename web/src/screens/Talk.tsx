@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { cancel, confirm, getBills, getCustomerCredit, getCustomers, getHealth, getItems, getPayments, getPurchases, getSuppliers, downloadExport, askMunshi, interpret, transcribeAudio, undoRequest, type RecordId, type Reply } from '../api'
 import { createAudioTranscription, createSpeechRecognition, type SpeechResult } from '../voice/stt'
 import { createAudioLevelMonitor } from '../voice/level'
-import { speak, stopSpeaking } from '../voice/tts'
+import { speak, stopSpeaking, useServerVoice } from '../voice/tts'
 
 // Examples only fill the type box; the owner still presses Send.
 const EXAMPLES = [
@@ -13,6 +13,7 @@ const EXAMPLES = [
 // Same words as replies.did_not_hear() in api/app/replies.py.
 const UNCLEAR_TA = 'Sariya kekkala, innoru thadava sollunga.'
 const UNCLEAR_EN = "I didn't hear clearly, please say it again."
+const STOP_WORDS = /^(pothum|podhum|stop|niruthu|nirutthu|bye)\b/i
 
 type Turn = { transcript: string; reply: Reply | null }
 type PendingTurn = { text: string; alternatives?: string[]; itemId?: RecordId; key: string }
@@ -47,6 +48,11 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
   const voiceFailures = useRef(0) // failed recordings in a row; typed input opens after 2
   const awaitingAnswer = useRef(false) // Munshi asked something back, so a one-word answer ("sari", "8mm") is fine
   const [notice, setNotice] = useState('')
+  // Hands-free: stop on ~1.2 s of silence, send, speak the reply, then listen again.
+  const [handsFree, setHandsFree] = useState(false)
+  const handsFreeRef = useRef(false)
+  const vad = useRef({ startedAt: 0, lastSound: 0, floor: 0, spoke: false, done: true, timer: 0 })
+  const [resume, setResume] = useState(0) // bumped to listen again once the reply is done
   useEffect(() => { awaitingAnswer.current = Boolean(reply?.proposal || reply?.candidates?.length) }, [reply])
 
   useEffect(() => {
@@ -67,6 +73,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       if (mounted) {
         const available = health.keys.voice_stt_ready === true
         serverSttAvailableRef.current = available
+        useServerVoice(health.keys.voice_tts_ready === true)
       }
     }).catch(() => { if (mounted) serverSttAvailableRef.current = false })
     return () => { mounted = false }
@@ -92,6 +99,8 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
     setStopping(false)
     setInterim('')
     // CLAUDE.md: under 1 second, nothing heard, or under 2 words is "Sariya kekkala"; save nothing.
+    endTurnTimer()
+    if (handsFreeRef.current && !result.error && STOP_WORDS.test(result.text.trim())) { exitHandsFree('Hands-free off.'); return }
     const tooShort = !result.error && result.text.trim().split(/\s+/).length < 2 && !awaitingAnswer.current
     if (result.error || tooShort) {
       // Only a real speech-service failure switches this session to browser speech; a short tap does not.
@@ -99,8 +108,9 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       voiceFailures.current += 1
       const unclear = tooShort || result.reason === 'unclear'
       setError(unclear ? `${UNCLEAR_TA} (${UNCLEAR_EN})` : result.reason === 'server' ? `${result.error} Tap the microphone again to try browser speech.` : result.error ?? UNCLEAR_EN)
-      if (unclear && speaking) sayReply(UNCLEAR_TA, UNCLEAR_EN)
-      if (voiceFailures.current >= 2 || result.reason === 'mic') setTyping(true)
+      const said = unclear && speaking ? sayReply(UNCLEAR_TA, UNCLEAR_EN) : Promise.resolve()
+      if (voiceFailures.current >= 2 || result.reason === 'mic') { setTyping(true); exitHandsFree() }
+      else if (handsFreeRef.current) void said.then(listenAgain)
       return
     }
     voiceFailures.current = 0
@@ -117,12 +127,14 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
     recognition.current?.cancel()
     levelMonitor.current?.stop()
     levelMonitor.current = null
-    const createServerSpeech = () => createAudioTranscription(showSpeechResult, transcribeAudio, setAudioLevel)
+    const onLevel = (level: number) => { setAudioLevel(level); hearLevel(level) }
+    const onInterim = (words: string) => { setInterim(words); if (words) hearSound() }
+    const createServerSpeech = () => createAudioTranscription(showSpeechResult, transcribeAudio, onLevel)
     let usingServer = serverSttAvailableRef.current
-    let speech = usingServer ? createServerSpeech() : createSpeechRecognition(showSpeechResult, setInterim)
+    let speech = usingServer ? createServerSpeech() : createSpeechRecognition(showSpeechResult, onInterim)
     if (!speech.supported) {
       usingServer = !usingServer
-      speech = usingServer ? createServerSpeech() : createSpeechRecognition(showSpeechResult, setInterim)
+      speech = usingServer ? createServerSpeech() : createSpeechRecognition(showSpeechResult, onInterim)
     }
     if (!speech.supported) {
       setError('Speech recognition is not supported here. Use Type instead.')
@@ -133,6 +145,38 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
     recognition.current = speech
     setRecording(true)
     speech.start()
+    if (handsFreeRef.current) startTurnTimer()
+  }
+  // Listen again only after the screen has finished the last turn (not loading, not recording).
+  useEffect(() => { if (resume && handsFreeRef.current && !loading && !recording) startListening() }, [resume, loading])
+
+  function hearSound() { vad.current.lastSound = Date.now(); vad.current.spoke = true }
+  function hearLevel(level: number) {
+    const v = vad.current
+    if (Date.now() - v.startedAt < 400) { v.floor = Math.max(v.floor, level); return } // room noise before speaking
+    if (level > Math.max(0.12, v.floor * 1.5)) hearSound()
+  }
+  function startTurnTimer() {
+    const v = vad.current
+    window.clearInterval(v.timer)
+    Object.assign(v, { startedAt: Date.now(), lastSound: 0, floor: 0, spoke: false, done: false })
+    v.timer = window.setInterval(() => {
+      const now = Date.now()
+      if (v.done) return
+      if (v.spoke && now - v.lastSound > 1200 || now - v.startedAt > 15000) { v.done = true; setStopping(true); recognition.current?.stop() }
+      else if (!v.spoke && now - v.startedAt > 8000) { v.done = true; exitHandsFree('Hands-free off: nobody spoke.'); cancelRecording('') }
+    }, 200)
+  }
+  function endTurnTimer() { vad.current.done = true; window.clearInterval(vad.current.timer) }
+  function listenAgain() { if (handsFreeRef.current) setResume(n => n + 1) }
+  function exitHandsFree(message = '') {
+    handsFreeRef.current = false; setHandsFree(false); endTurnTimer()
+    if (message) setNotice(message)
+  }
+  function toggleHandsFree() {
+    if (handsFreeRef.current) { exitHandsFree(); if (recording) cancelRecording(''); return }
+    handsFreeRef.current = true; setHandsFree(true)
+    if (!recording) startListening()
   }
 
   useEffect(() => {
@@ -154,6 +198,8 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
   }
 
   function cancelRecording(message: string) {
+    endTurnTimer()
+    if (message) exitHandsFree()
     recognition.current?.cancel()
     levelMonitor.current?.stop()
     levelMonitor.current = null
@@ -161,9 +207,14 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
     setRecording(false); setStopping(false); setInterim(''); setError(message)
   }
 
-  function sayReply(tamil: string, english: string) {
+  function sayReply(tamil: string, english: string): Promise<void> {
     setSpeakingNow(true)
-    void speak(tamil, english).catch(reason => setError(reason instanceof Error ? reason.message : 'Could not play the spoken reply.')).finally(() => setSpeakingNow(false))
+    return speak(tamil, english).catch(reason => setError(reason instanceof Error ? reason.message : 'Could not play the spoken reply.')).finally(() => setSpeakingNow(false))
+  }
+  // Speak the reply (if on), then listen again in hands-free mode.
+  function replyAndContinue(tamil: string, english: string) {
+    const said = speaking ? sayReply(tamil, english) : Promise.resolve()
+    if (handsFreeRef.current) void said.then(listenAgain)
   }
 
   function stopReply() {
@@ -219,7 +270,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       setReply(result)
       if (result.saved_request_id) onChanged?.()
       if (result.saved_request_id) startUndoWindow()
-      if (speaking) sayReply(result.reply_ta, result.reply_en) // read-backs and "Edhu?" are spoken too
+      replyAndContinue(result.reply_ta, result.reply_en) // read-backs and "Edhu?" are spoken too
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not reach Munshi. Check your connection and try again.') }
     finally { busy.current = false; setLoading(false) }
@@ -244,14 +295,14 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       if (action === 'confirm' && proposal.type === 'credit_policy' && proposal.customer_id) {
         await Promise.all([getCustomerCredit(proposal.customer_id), getCustomers()]).catch(() => undefined)
       }
-      if (speaking) sayReply(result.reply_ta, result.reply_en)
+      replyAndContinue(result.reply_ta, result.reply_en)
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not complete that action. Please try again.') }
     finally { busy.current = false; setLoading(false) }
   }
 
   return <section className="talk-screen">
-    {'speechSynthesis' in window && <div className="talk-toolbar"><button type="button" role="switch" aria-checked={speaking} className="voice-switch" onClick={toggleAutoSpeech}><span className="voice-switch-track" aria-hidden="true"><i /></span>Spoken replies</button></div>}
+    <div className="talk-toolbar">{'speechSynthesis' in window && <button type="button" role="switch" aria-checked={speaking} className="voice-switch" onClick={toggleAutoSpeech}><span className="voice-switch-track" aria-hidden="true"><i /></span>Spoken replies</button>}<button type="button" role="switch" aria-checked={handsFree} className="voice-switch" onClick={toggleHandsFree}><span className="voice-switch-track" aria-hidden="true"><i /></span>Hands-free</button></div>
     <div className="conversation" aria-live="polite" ref={conversationRef}>
       {history.map((turn, index) => <div className="history-turn" key={`${index}-${turn.transcript}`}><div className="transcript chat-message user-message"><span className="sr-only">You said</span><p>{turn.transcript}</p></div>{turn.reply && <article className="reply-card chat-message munshi-message"><span className="sr-only">Munshi says</span><p className="tanglish">{turn.reply.reply_ta}</p><p className="translation" style={{ whiteSpace: 'pre-line' }}>{turn.reply.reply_en}</p></article>}</div>)}
       {transcript ? <div className="transcript chat-message user-message"><span className="sr-only">You said</span>{editTranscript ? <form onSubmit={event => { event.preventDefault(); setEditTranscript(false); void submit(text) }}><input aria-label="Edit transcript" autoFocus value={text} onChange={event => setText(event.target.value)} /><button disabled={loading}>Send</button></form> : <p>{transcript}</p>}{(!reply?.proposal || editTranscript) && <button className="inline-action" onClick={() => editTranscript ? setEditTranscript(false) : startEdit()}>{editTranscript ? 'Cancel' : 'Edit'}</button>}</div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at the counter, or ask anything about your shop.</p><div className="example-groups">{EXAMPLES.map(group => <div className="example-group" key={group.title}><span>{group.title}</span><div className="example-chips">{group.sentences.map(sentence => <button key={sentence} type="button" className="example-chip" disabled={loading || recording} onClick={() => { setText(sentence); setTyping(true) }}>{sentence}</button>)}</div></div>)}</div><p className="example-note">Tap an example to put it in the type box. Nothing is sent until you press Send.</p></div>}
@@ -282,7 +333,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       retryTurn.current = null
       setReply(result)
       if (result.saved_request_id) { onChanged?.(); startUndoWindow() }
-      if (speaking) sayReply(result.reply_ta, result.reply_en)
+      replyAndContinue(result.reply_ta, result.reply_en)
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not reach Munshi. Check your connection and try again.') }
     finally { busy.current = false; setLoading(false) }

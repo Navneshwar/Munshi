@@ -3,6 +3,7 @@ import { getBriefing, getFinanceSummary, getPurchases, getReminders, getSalesIns
 import { Badge, CardHeader, Icon, card, money, screen, textLink } from '../components/ui'
 import { LineChart } from '../components/charts'
 import Balance from '../components/BalanceTiles'
+import { Tally } from '../components/motion'
 
 type Page = 'Billing' | 'Stock' | 'Requests' | 'Customers' | 'Business' | 'Transactions' | 'Reminders' | 'Purchases' | 'Catalogue' | 'Finance'
 type Insight = 'stock' | 'waiting' | 'callbacks'
@@ -36,8 +37,8 @@ function SalesGraph({ week }: { week: Day[] }) {
       <div role="group" aria-label="Sales period" className="inline-flex gap-0.5 rounded-[9px] border border-line bg-[#f3f6f3] p-0.5">{(['Weekly', 'Monthly'] as const).map(option => <button key={option} type="button" aria-pressed={period === option} onClick={() => setPeriod(option)} className={`min-h-11 rounded-[7px] border-0 px-3.5 text-sm font-semibold ${option === period ? 'bg-white text-pine shadow-[0_1px_3px_#23442d26]' : 'bg-transparent text-muted hover:bg-mint'}`}>{option}</button>)}</div>
     </div>
     {!days ? <p className="mt-5 text-sm text-muted">{monthError || 'Loading monthly sales…'}</p> : <>
-      <div className="mt-5"><div className="text-sm font-medium text-muted">{period === 'Weekly' ? 'Last 7 days total' : 'Last 30 days total'}</div><div className="mt-0.5 text-[30px] leading-tight font-bold tracking-[-1.1px] tabular-nums" aria-live="polite">{money(total)}</div></div>
-      {total === 0 ? <p className="mt-2 mb-0 text-sm text-muted">No completed sales in this period yet.</p> : <LineChart title="Completed sales in rupees" unit={{ kind: 'inr' }} points={days.map(day => ({ date: day.date, value: day.sales_inr }))} />}
+      <div className="mt-5"><div className="text-sm font-medium text-muted">{period === 'Weekly' ? 'Last 7 days total' : 'Last 30 days total'}</div><div className="mt-0.5 text-[30px] leading-tight font-bold tracking-[-1.1px] tabular-nums" aria-live="polite"><Tally value={total} format={money} /></div></div>
+      {total === 0 ? <p className="mt-2 mb-0 text-sm text-muted">No completed sales in this period yet.</p> : <LineChart key={period} reveal title="Completed sales in rupees" unit={{ kind: 'inr' }} points={days.map(day => ({ date: day.date, value: day.sales_inr }))} />}
     </>}
   </section>
 }
@@ -79,9 +80,9 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
   const visibleRows = showMore ? rows : rows.slice(0, 3)
   const activity = briefing?.recent_activity ?? []
   const turnedAwayValue = briefing ? `${money(briefing.turned_away_value_inr)} turned away${briefing.turned_away_unknown_count ? ` · ${briefing.turned_away_unknown_count} unpriced` : ''}` : ''
-  const metrics: [string, string, string, string][] = briefing ? [
-    ['Today’s sales', briefing.sales_today_inr == null ? 'Unavailable' : money(briefing.sales_today_inr), briefing.sales_yesterday_inr == null ? 'Completed bills' : `Yesterday ${money(briefing.sales_yesterday_inr)}${briefing.sales_change_percent == null ? '' : ` · ${briefing.sales_change_percent > 0 ? '+' : ''}${briefing.sales_change_percent}%`}`, 'trend'],
-    ['Today’s purchases', purchasesToday == null ? 'Unavailable' : money(purchasesToday), 'Posted purchase bills', 'bag'],
+  const metrics: [string, React.ReactNode, string, string][] = briefing ? [
+    ['Today’s sales', briefing.sales_today_inr == null ? 'Unavailable' : <Tally value={briefing.sales_today_inr} format={money} />, briefing.sales_yesterday_inr == null ? 'Completed bills' : `Yesterday ${money(briefing.sales_yesterday_inr)}${briefing.sales_change_percent == null ? '' : ` · ${briefing.sales_change_percent > 0 ? '+' : ''}${briefing.sales_change_percent}%`}`, 'trend'],
+    ['Today’s purchases', purchasesToday == null ? 'Unavailable' : <Tally value={purchasesToday} format={money} />, 'Posted purchase bills', 'bag'],
     ['Waiting customers', String(briefing.turned_away.length), turnedAwayValue, 'users'],
     ['Callbacks ready', String(briefing.callbacks.length), 'Stock has arrived', 'bell'],
     ['Low stock products', String(briefing.low_stock.length), 'Products at or below reorder level', 'layers'],
@@ -101,14 +102,14 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex min-h-11 items-center gap-2.5 rounded-lg border border-line bg-white px-3.5 text-sm font-semibold text-muted"><Icon name="calendar" size={17} className="text-pine" />{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</div>
         <button className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold text-pine hover:bg-canvas disabled:opacity-50" onClick={() => onNavigate('Business')}>Business report</button>
-        <button className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold text-pine hover:bg-canvas disabled:opacity-50" disabled={busy} onClick={() => void refresh()}>Refresh</button>
+        <button className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold text-pine hover:bg-canvas disabled:opacity-50" disabled={busy} onClick={() => void refresh()}>{busy && <span className="refresh-spinner" aria-hidden="true" />}Refresh</button>
       </div>
     </div>
     {busy && !briefing && <p className={`${card} p-5 text-sm text-muted`}>Loading your shop overview…</p>}
     {error && <div className="mb-5 rounded-lg bg-[#fbf0df] p-3 text-sm font-medium text-[#724616]" role="alert">{error} <button className={`${textLink} border-0 bg-transparent p-0`} onClick={() => void refresh()}>Try again</button></div>}
     {finance && !finance.opening_set && <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-mint px-4 py-3 text-left hover:bg-[#e1eee4]" onClick={() => onNavigate('Finance')}><span><strong className="block">Set up your business capital</strong><small className="text-muted">Enter the cash the business started with, so Munshi can track money in, money out and profit.</small></span><span className="font-semibold text-pine">Set up capital</span></button>}
     {briefing && <>
-      <Balance onOpen={onOpenBalance} />
+      <Balance onOpen={onOpenBalance} tally />
       <div className="mb-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-3.5" aria-label="Shop overview metrics">
         {metrics.map(([title, value, note, icon]) => <section key={title} className={`${card} px-4 py-3.5`}>
           <div className="flex min-h-9 items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name={icon} size={17} /></span><h2 className="m-0 text-sm leading-tight font-semibold">{title}</h2></div>
@@ -120,7 +121,7 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
         <SalesGraph week={briefing.sales_last_7_days ?? []} />
         <section className={`${card} flex flex-col`}><CardHeader title="Quick actions" />
           <div className="flex flex-1 flex-col gap-2.5 p-4">
-            {actions.map(({ title, note, icon, page }, i) => <button key={title} aria-label={title} onClick={() => onNavigate(page)} className={`flex min-h-[55px] shrink-0 grow items-center gap-3 rounded-lg border px-3 py-1.5 text-left ${i === 0 ? 'border-[#d9e8dc] bg-[#edf5ee] hover:bg-[#e4f0e7]' : 'border-line bg-white hover:bg-canvas'}`}><span className={`grid size-8 shrink-0 place-items-center rounded-lg ${i === 0 ? 'bg-pine text-white' : 'bg-mint text-pine'}`}><Icon name={icon} size={17} /></span><span className="flex-1"><span className="block text-sm font-semibold text-ink">{title}</span><span className="mt-0.5 block text-sm leading-tight text-muted">{note}</span></span><Icon name="chevron" size={16} className="shrink-0 text-muted" /></button>)}
+            {actions.map(({ title, note, icon, page }, i) => <button key={title} aria-label={title} onClick={() => onNavigate(page)} className={`flex min-h-[55px] shrink-0 grow items-center gap-3 rounded-lg border px-3 py-1.5 text-left transition-transform duration-100 active:scale-[.98] motion-reduce:transition-none ${i === 0 ? 'border-[#d9e8dc] bg-[#edf5ee] hover:bg-[#e4f0e7]' : 'border-line bg-white hover:bg-canvas'}`}><span className={`grid size-8 shrink-0 place-items-center rounded-lg ${i === 0 ? 'bg-pine text-white' : 'bg-mint text-pine'}`}><Icon name={icon} size={17} /></span><span className="flex-1"><span className="block text-sm font-semibold text-ink">{title}</span><span className="mt-0.5 block text-sm leading-tight text-muted">{note}</span></span><Icon name="chevron" size={16} className="shrink-0 text-muted" /></button>)}
           </div>
         </section>
       </div></div>
@@ -133,14 +134,14 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
           <ul className="m-0 list-none divide-y divide-line p-0">{reminders.slice(0, 4).map(reminder => <li className="flex min-h-[61px] items-center gap-3 px-5 py-2" key={reminder.id}><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name="clock" size={16} /></span><div className="min-w-0 flex-1"><div className="text-sm font-semibold">{reminder.reason}</div><div className="mt-0.5 text-sm text-muted">{parseApiDate(reminder.due_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</div></div><Badge tone={reminder.is_due ? 'amber' : 'green'}>{reminder.is_due ? 'Due' : 'Upcoming'}</Badge></li>)}{!reminders.length && <li className="p-5 text-sm text-muted">No active reminders.</li>}</ul>
         </section>
         <section className={card}><CardHeader title="Recent business activity" icon="clock" action={link('View transactions', 'Transactions')} />
-          <ul className="m-0 list-none divide-y divide-line p-0">{activity.slice(0, showMoreActivity ? activity.length : 3).map((event, index) => <li className="flex min-h-[62px] items-center gap-3 px-5 py-2" key={`${event.type}-${event.created_at}-${index}`}><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name={event.type === 'bill' ? 'receipt' : event.type === 'receive' ? 'truck' : 'layers'} size={16} /></span><div className="min-w-0 flex-1"><div className="text-sm font-semibold">{event.description}</div><div className="mt-0.5 text-sm text-muted">{parseApiDate(event.created_at).toLocaleString('en-IN')}</div></div><div className="text-sm font-semibold whitespace-nowrap">{event.total_inr == null ? '' : money(event.total_inr)}</div></li>)}{!activity.length && <li className="p-5 text-sm text-muted">No recent sales or stock activity.</li>}</ul>
+          <ul className="m-0 list-none divide-y divide-line p-0">{activity.slice(0, showMoreActivity ? activity.length : 3).map((event, index) => <li className={`flex min-h-[62px] items-center gap-3 px-5 py-2${index >= 3 ? ' reveal-row' : ''}`} key={`${event.type}-${event.created_at}-${index}`}><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name={event.type === 'bill' ? 'receipt' : event.type === 'receive' ? 'truck' : 'layers'} size={16} /></span><div className="min-w-0 flex-1"><div className="text-sm font-semibold">{event.description}</div><div className="mt-0.5 text-sm text-muted">{parseApiDate(event.created_at).toLocaleString('en-IN')}</div></div><div className="text-sm font-semibold whitespace-nowrap">{event.total_inr == null ? '' : money(event.total_inr)}</div></li>)}{!activity.length && <li className="p-5 text-sm text-muted">No recent sales or stock activity.</li>}</ul>
           {activity.length > 3 && <button className={`${textLink} mx-5 border-0 bg-transparent p-0`} onClick={() => setShowMoreActivity(value => !value)}>{showMoreActivity ? 'View less' : `View more (${activity.length - 3})`}</button>}
         </section>
         <section className={card} aria-label="Shop follow-ups">
           <div className="grid grid-cols-3 gap-1 border-b border-line p-2" role="tablist" aria-label="Customer and stock summaries">{(Object.keys(insights) as Insight[]).map(key => <button key={key} role="tab" aria-selected={insight === key} onClick={() => { setInsight(key); setShowMore(false) }} className={`flex min-h-11 flex-col items-center justify-center rounded-md border-0 px-2 py-1 text-xs font-semibold sm:text-sm ${insight === key ? 'bg-mint text-pine' : 'bg-transparent text-muted hover:bg-canvas'}`}><span>{insights[key].label}</span><strong className="text-base">{insights[key].count}</strong></button>)}</div>
           <div role="tabpanel">
             <CardHeader title={insight === 'waiting' ? 'Customer requests' : insights[insight].label} action={insight !== 'stock' ? link('Open requests', 'Requests') : undefined} />
-            <ul className="m-0 list-none divide-y divide-line p-0">{visibleRows.map(row => <li className="px-5 py-3" key={row.key}><div className="text-sm font-semibold">{row.title}</div><div className="mt-0.5 text-sm text-muted">{row.detail}</div></li>)}{!busy && !error && rows.length === 0 && <li className="p-5 text-sm text-muted">{insight === 'stock' ? 'No stock actions right now.' : insight === 'waiting' ? 'No customers are waiting for stock.' : 'No callbacks are due.'}</li>}</ul>
+            <ul className="m-0 list-none divide-y divide-line p-0">{visibleRows.map((row, index) => <li className={`px-5 py-3${index >= 3 ? ' reveal-row' : ''}`} key={row.key}><div className="text-sm font-semibold">{row.title}</div><div className="mt-0.5 text-sm text-muted">{row.detail}</div></li>)}{!busy && !error && rows.length === 0 && <li className="p-5 text-sm text-muted">{insight === 'stock' ? 'No stock actions right now.' : insight === 'waiting' ? 'No customers are waiting for stock.' : 'No callbacks are due.'}</li>}</ul>
             {rows.length > 3 && <button className={`${textLink} mx-5 border-0 bg-transparent p-0`} onClick={() => setShowMore(value => !value)}>{showMore ? 'View less' : `View more (${rows.length - 3})`}</button>}
           </div>
         </section>

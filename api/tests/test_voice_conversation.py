@@ -254,3 +254,32 @@ def test_detail_lists_inside_rows_are_cut_before_the_rows():
                  for i in range(3)]
     data = json.loads(voice.for_model("suppliers", suppliers))
     assert len(data["rows"]) == 3 and data["rows"][0]["items_shown"] == "3 of 40"
+
+
+def test_an_answer_without_any_tool_gets_one_nudge_to_look_it_up(monkeypatch):
+    replies = iter([
+        {"content": "I need more details."},
+        {"tool_calls": [{"id": "c1", "function": {"name": "sales", "arguments": '{"days": 7}'}}]},
+        {"content": "Last week you sold 50,471 rupees."},
+    ])
+    sent = []
+    monkeypatch.setattr(voice, "_model", lambda messages: sent.append(list(messages)) or next(replies))
+    monkeypatch.setattr(voice, "execute_tool", lambda db, name, raw: {"total_sales_inr": "50471.00"})
+    result = voice.answer(Mock(), "Last week evlo vittaan?", [])
+    assert result["reply_en"] == "Last week you sold 50,471 rupees."
+    assert "Use the tools" in sent[1][-1]["content"]
+
+
+def test_a_real_clarifying_question_is_not_nudged(monkeypatch):
+    calls = []
+    monkeypatch.setattr(voice, "_model", lambda messages: calls.append(1) or {"content": "Which brand of fan belt?"})
+    assert voice.answer(Mock(), "fan belt price", [])["reply_en"] == "Which brand of fan belt?"
+    assert len(calls) == 1
+
+
+def test_finance_summary_can_cover_the_last_n_days(monkeypatch):
+    from app.modules.finance import service as finance
+    seen = {}
+    monkeypatch.setattr(finance, "summary", lambda db, year, month, all_time=False, days=None: seen.update(days=days) or {"ok": 1})
+    voice.execute_tool(SimpleNamespace(info={"shop_id": uuid4()}), "finance_summary", {"days": 7})
+    assert seen["days"] == 7

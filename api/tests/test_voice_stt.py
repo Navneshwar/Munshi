@@ -108,3 +108,14 @@ def test_missing_asr_key_returns_clear_configuration_error(monkeypatch):
 
     assert result.status_code == 501
     assert "type instead" in result.body.decode().lower()
+
+
+def test_groq_lets_whisper_detect_the_language_for_tanglish(monkeypatch):
+    monkeypatch.setenv("VOICE_STT_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test-not-real")
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+
+    result = asyncio.run(main.stt(request_with_audio()))
+
+    assert result == {"text": "Anchor bolt"}
+    assert "language" not in FakeClient.last["data"]

@@ -97,7 +97,7 @@ describe('Talk follow-up input', () => {
   })
 
   it('switches to browser recognition after configured server ASR fails', async () => {
-    let serverResult: (result: { text: string; error?: string }) => void = () => undefined
+    let serverResult: (result: { text: string; error?: string; reason?: string }) => void = () => undefined
     mocks.getHealth.mockResolvedValue({ keys: { voice_stt_ready: true } })
     mocks.createAudioTranscription.mockImplementation((onResult: (result: { text: string; error?: string }) => void) => {
       serverResult = onResult
@@ -106,7 +106,7 @@ describe('Talk follow-up input', () => {
     render(<Talk />)
     await mocks.getHealth.mock.results[0]?.value
     fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
-    serverResult({ text: '', error: 'Speech transcription failed.' })
+    serverResult({ text: '', error: 'Speech transcription failed.', reason: 'server' })
     expect((await screen.findByRole('alert')).textContent).toContain('try browser speech')
 
     fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
@@ -187,6 +187,24 @@ describe('Talk follow-up input', () => {
     }
   })
 
+  it('speaks the read-back of a proposal, not only plain answers', async () => {
+    const speak = vi.fn((utterance: { onend?: () => void }) => utterance.onend?.())
+    Object.assign(window, { speechSynthesis: { speak, cancel: vi.fn(), getVoices: () => [] }, SpeechSynthesisUtterance: class { text: string; constructor(text: string) { this.text = text } } })
+    mocks.interpret.mockResolvedValue({ reply_ta: '5 box anchor bolt showcase-ku, sari-ya?', reply_en: 'Move 5 boxes to showcase?', proposal: { id: 1, type: 'move', qty: 5, unit: 'box', item_label: 'Anchor bolt', from: 'godown', to: 'showcase' } })
+    try {
+      render(<Talk />)
+      fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+      fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: '5 box anchor bolt godown-la irundhu showcase-ku' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await screen.findByText('Move 5 boxes to showcase?')
+      await waitFor(() => expect(speak).toHaveBeenCalledOnce())
+      expect((speak.mock.calls[0][0] as unknown as { text: string }).text).toBe('Move 5 boxes to showcase?')
+    } finally {
+      Reflect.deleteProperty(window, 'speechSynthesis')
+      Reflect.deleteProperty(window, 'SpeechSynthesisUtterance')
+    }
+  })
+
   it('shows the guess Munshi used in You said', async () => {
     mocks.interpret.mockResolvedValueOnce({ reply_ta: 'Edhu?', reply_en: 'Which one?', heard: 'fan belt a38' })
     render(<Talk />)
@@ -224,16 +242,48 @@ describe('Talk follow-up input', () => {
     expect(recognition.stop).toHaveBeenCalledOnce()
   })
 
-  it('opens typed input after a speech recognition error and sends nothing', async () => {
+  it('opens typed input after two failed recordings in a row and sends nothing', async () => {
     mocks.createSpeechRecognition.mockImplementation((onResult: (result: { text: string; error?: string }) => void) => ({
       supported: true, start: () => onResult({ text: '', error: 'Speech recognition had a problem. Please try again.' }), stop: vi.fn(), cancel: vi.fn(),
     }))
     render(<Talk />)
     fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
-
-    expect(await screen.findByLabelText('Type what happened')).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toContain('Speech recognition had a problem')
+    expect(screen.queryByLabelText('Type what happened')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    expect(await screen.findByLabelText('Type what happened')).toBeTruthy()
     expect(mocks.interpret).not.toHaveBeenCalled()
+  })
+
+  it('says "Sariya kekkala" for a one-word recording, sends nothing, and keeps server speech on', async () => {
+    let serverResult: (result: { text: string; error?: string; reason?: string }) => void = () => undefined
+    mocks.getHealth.mockResolvedValue({ keys: { voice_stt_ready: true } })
+    mocks.createAudioTranscription.mockImplementation((onResult: typeof serverResult) => {
+      serverResult = onResult
+      return { supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }
+    })
+    render(<Talk />)
+    await mocks.getHealth.mock.results[0]?.value
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    serverResult({ text: 'bolt' })
+    expect((await screen.findByRole('alert')).textContent).toContain('Sariya kekkala')
+    expect(mocks.interpret).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    serverResult({ text: '', error: 'Please speak for at least one second.', reason: 'unclear' })
+    expect(mocks.createAudioTranscription).toHaveBeenCalledTimes(2)
+    expect(mocks.createSpeechRecognition).not.toHaveBeenCalled()
+  })
+
+  it('tells the owner when the 30-second limit cut the recording', async () => {
+    let browserResult: (result: { text: string; cutOff?: boolean }) => void = () => undefined
+    mocks.createSpeechRecognition.mockImplementation((onResult: typeof browserResult) => { browserResult = onResult; return { supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() } })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    browserResult({ text: 'anchor bolt evlo irukku', cutOff: true })
+    expect(await screen.findByText(/Recording stopped at 30 seconds/)).toBeTruthy()
+    await waitFor(() => expect(mocks.interpret).toHaveBeenCalled())
   })
 
   it('cancels a recording without sending it', () => {
@@ -294,7 +344,8 @@ describe('Talk follow-up input', () => {
     mocks.interpret
       .mockResolvedValueOnce({ reply_ta: 'Edhu?', reply_en: 'Which one?', candidates: [{ item_id: 7, label: 'Truck oil filter' }] })
       .mockResolvedValueOnce({ reply_ta: 'Noted.', reply_en: 'Request saved.', saved_request_id: 1 })
-    render(<Talk />)
+    const changed = vi.fn()
+    render(<Talk onChanged={changed} />)
     fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
     fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Customer asked for truck oil filter but illa' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
@@ -302,6 +353,7 @@ describe('Talk follow-up input', () => {
 
     expect(await screen.findByRole('button', { name: 'Undo (10s)' })).toBeTruthy()
     expect(mocks.interpret).toHaveBeenLastCalledWith('Customer asked for truck oil filter but illa', 7, undefined, expect.any(String))
+    expect(changed).toHaveBeenCalledOnce()
     time.mockRestore()
   })
 

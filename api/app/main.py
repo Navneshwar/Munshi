@@ -434,9 +434,11 @@ async def stt(request: Request):
             return JSONResponse({"detail": "Groq transcription is not configured. Use browser speech or type instead."}, status_code=501)
         url = "https://api.groq.com/openai/v1/audio/transcriptions"
         headers = {"Authorization": f"Bearer {key}"}
-        language = request.headers.get("x-voice-language", "ta-IN").split("-", 1)[0].lower()
         data = {"model": os.environ.get("GROQ_STT_MODEL", "whisper-large-v3-turbo"),
-                "language": language, "response_format": "json", "temperature": "0"}
+                "response_format": "json", "temperature": "0"}
+        # Forcing "ta" garbles mostly-English Tanglish; let Whisper detect unless the client names a language.
+        if request.headers.get("x-voice-language"):
+            data["language"] = request.headers["x-voice-language"].split("-", 1)[0].lower()
         field = "text"
     elif provider == "openai":
         key = os.environ.get("OPENAI_API_KEY")

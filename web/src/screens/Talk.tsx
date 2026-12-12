@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { cancel, confirm, getBills, getCustomerCredit, getCustomers, getHealth, getItems, getPayments, getPurchases, getSuppliers, downloadExport, askMunshi, interpret, transcribeAudio, undoRequest, type RecordId, type Reply } from '../api'
-import { createAudioTranscription, createSpeechRecognition } from '../voice/stt'
+import { createAudioTranscription, createSpeechRecognition, type SpeechResult } from '../voice/stt'
 import { createAudioLevelMonitor } from '../voice/level'
 import { speak, stopSpeaking } from '../voice/tts'
 
@@ -9,6 +9,10 @@ const EXAMPLES = [
   { title: 'At the counter', sentences: ['Anchor bolt 10 mm illa', '5 box anchor bolt godown-la irundhu showcase-ku'] },
   { title: 'About your shop', sentences: ['Last week evlo vithom?', 'Innaiku enna order pannanum?'] },
 ]
+
+// Same words as replies.did_not_hear() in api/app/replies.py.
+const UNCLEAR_TA = 'Sariya kekkala, innoru thadava sollunga.'
+const UNCLEAR_EN = "I didn't hear clearly, please say it again."
 
 type Turn = { transcript: string; reply: Reply | null }
 type PendingTurn = { text: string; alternatives?: string[]; itemId?: RecordId; key: string }
@@ -40,6 +44,10 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
   const levelMonitor = useRef<ReturnType<typeof createAudioLevelMonitor> | null>(null)
   const confirmationKey = useRef<{ proposalId: RecordId; key: string } | null>(null)
   const retryTurn = useRef<PendingTurn | null>(null)
+  const voiceFailures = useRef(0) // failed recordings in a row; typed input opens after 2
+  const awaitingAnswer = useRef(false) // Munshi asked something back, so a one-word answer ("sari", "8mm") is fine
+  const [notice, setNotice] = useState('')
+  useEffect(() => { awaitingAnswer.current = Boolean(reply?.proposal || reply?.candidates?.length) }, [reply])
 
   useEffect(() => {
     if (!undoUntil) return
@@ -76,37 +84,40 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
     setSpeakingNow(false)
   }, [active])
 
-  function showSpeechResult(result: { text: string; alternatives?: string[]; error?: string }) {
+  function showSpeechResult(result: SpeechResult) {
     levelMonitor.current?.stop()
     levelMonitor.current = null
     setAudioLevel(0)
     setRecording(false)
     setStopping(false)
     setInterim('')
-    if (result.error) {
-      setError(result.error)
-      setTyping(true)
+    // CLAUDE.md: under 1 second, nothing heard, or under 2 words is "Sariya kekkala"; save nothing.
+    const tooShort = !result.error && result.text.trim().split(/\s+/).length < 2 && !awaitingAnswer.current
+    if (result.error || tooShort) {
+      // Only a real speech-service failure switches this session to browser speech; a short tap does not.
+      if (result.reason === 'server') serverSttAvailableRef.current = false
+      voiceFailures.current += 1
+      const unclear = tooShort || result.reason === 'unclear'
+      setError(unclear ? `${UNCLEAR_TA} (${UNCLEAR_EN})` : result.reason === 'server' ? `${result.error} Tap the microphone again to try browser speech.` : result.error ?? UNCLEAR_EN)
+      if (unclear && speaking) sayReply(UNCLEAR_TA, UNCLEAR_EN)
+      if (voiceFailures.current >= 2 || result.reason === 'mic') setTyping(true)
       return
     }
+    voiceFailures.current = 0
+    if (result.cutOff) setNotice('Recording stopped at 30 seconds. Only the first part was sent; say the rest again if it is missing.')
     void submit(result.text, result.alternatives)
   }
 
   function startListening() {
     if (recording || loading) return
     setError('')
+    setNotice('')
     setInterim('')
     setStopping(false)
     recognition.current?.cancel()
     levelMonitor.current?.stop()
     levelMonitor.current = null
-    const createServerSpeech = () => createAudioTranscription(result => {
-      if (result.error) {
-        serverSttAvailableRef.current = false
-        showSpeechResult({ text: '', error: `${result.error} Tap the microphone again to try browser speech.` })
-        return
-      }
-      showSpeechResult(result)
-    }, transcribeAudio, setAudioLevel)
+    const createServerSpeech = () => createAudioTranscription(showSpeechResult, transcribeAudio, setAudioLevel)
     let usingServer = serverSttAvailableRef.current
     let speech = usingServer ? createServerSpeech() : createSpeechRecognition(showSpeechResult, setInterim)
     if (!speech.supported) {
@@ -118,10 +129,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       setTyping(true)
       return
     }
-    if (!usingServer) {
-      levelMonitor.current = createAudioLevelMonitor(setAudioLevel)
-      levelMonitor.current.start()
-    }
+    // Browser speech gets no separate level meter: a second open microphone makes Android Chrome's recognition fail.
     recognition.current = speech
     setRecording(true)
     speech.start()
@@ -211,7 +219,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       setReply(result)
       if (result.saved_request_id) onChanged?.()
       if (result.saved_request_id) startUndoWindow()
-      if (speaking && !result.proposal && !result.candidates) sayReply(result.reply_ta, result.reply_en)
+      if (speaking) sayReply(result.reply_ta, result.reply_en) // read-backs and "Edhu?" are spoken too
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not reach Munshi. Check your connection and try again.') }
     finally { busy.current = false; setLoading(false) }
@@ -249,6 +257,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       {transcript ? <div className="transcript chat-message user-message"><span className="sr-only">You said</span>{editTranscript ? <form onSubmit={event => { event.preventDefault(); setEditTranscript(false); void submit(text) }}><input aria-label="Edit transcript" autoFocus value={text} onChange={event => setText(event.target.value)} /><button disabled={loading}>Send</button></form> : <p>{transcript}</p>}{(!reply?.proposal || editTranscript) && <button className="inline-action" onClick={() => editTranscript ? setEditTranscript(false) : startEdit()}>{editTranscript ? 'Cancel' : 'Edit'}</button>}</div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at the counter, or ask anything about your shop.</p><div className="example-groups">{EXAMPLES.map(group => <div className="example-group" key={group.title}><span>{group.title}</span><div className="example-chips">{group.sentences.map(sentence => <button key={sentence} type="button" className="example-chip" disabled={loading || recording} onClick={() => { setText(sentence); setTyping(true) }}>{sentence}</button>)}</div></div>)}</div><p className="example-note">Tap an example to put it in the type box. Nothing is sent until you press Send.</p></div>}
       {recording && interim && <p className="interim-transcript" aria-live="polite">Listening: {interim}</p>}
       {loading && <div className="status-card"><span className="spinner" />Sending to Munshi…</div>}
+      {notice && <p className="status-card" role="status">{notice}</p>}
       {error && <div className="error-card" role="alert">{error}{retryTurn.current && <button className="small-action" disabled={loading} onClick={() => { const turn = retryTurn.current; if (turn) void submit(turn.text, turn.alternatives, turn.itemId, turn.key) }}>Retry</button>}</div>}
       {reply?.export_file && <button className="small-action" onClick={() => { const file = reply.export_file!; void downloadExport(file.module, file.format).catch(reason => setError(reason instanceof Error ? reason.message : 'Export failed.')) }}>Download {reply.export_file.format.toUpperCase()}</button>}
       {reply && <>
@@ -272,7 +281,8 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       const result = await interpret(transcript, itemId, undefined, key)
       retryTurn.current = null
       setReply(result)
-      if (result.saved_request_id) startUndoWindow()
+      if (result.saved_request_id) { onChanged?.(); startUndoWindow() }
+      if (speaking) sayReply(result.reply_ta, result.reply_en)
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not reach Munshi. Check your connection and try again.') }
     finally { busy.current = false; setLoading(false) }

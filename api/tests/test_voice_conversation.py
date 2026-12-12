@@ -227,3 +227,30 @@ def test_change_rules_are_only_sent_for_change_questions(monkeypatch):
     voice.answer(Mock(), "which customers owe me the most?", [])
     voice.answer(Mock(), "Kumar paid 500 cash", [])
     assert "receipt_correct" not in seen[0] and "receipt_correct" in seen[1]
+
+
+def test_a_large_tool_result_is_trimmed_for_the_model_not_thrown_away():
+    rows = [{"id": f"p{i}", "shop_id": "s", "name": f"Item {i}", "showcase": "4.000", "showcase_quantity": "4.000",
+             "created_at": "2026-12-12 16:14:58.139+00:00", "note": "x" * 300} for i in range(200)]
+    data = json.loads(voice.for_model("stock", rows))
+    assert "error" not in data
+    assert 0 < len(data["rows"]) < 200 and data["rows_shown"].startswith(f"{len(data['rows'])} of 200")
+    first = data["rows"][0]
+    assert first["showcase"] == 4 and "showcase_quantity" not in first and "shop_id" not in first and "created_at" not in first
+    assert len(json.dumps(data, ensure_ascii=False)) <= voice.MODEL_RESULT_LIMIT
+
+
+def test_sales_for_the_model_lists_unsold_products_and_drops_bill_rows():
+    result = {"total_sales_inr": "100.00", "bills": [{"id": i, "grand_total": "10.00"} for i in range(500)],
+              "product_performance": [{"product_id": "a", "product_name": "Fan belt", "units_sold": "3.000"},
+                                      {"product_id": "b", "product_name": "Timing belt", "units_sold": "0.000"}]}
+    data = json.loads(voice.for_model("sales", result))
+    assert data["unsold_products"] == ["Timing belt"]
+    assert "bills" not in data and len(data["product_performance"]) == 2
+
+
+def test_detail_lists_inside_rows_are_cut_before_the_rows():
+    suppliers = [{"id": f"s{i}", "name": f"Supplier {i}", "items": [{"id": f"i{j}", "label": "y" * 200} for j in range(40)]}
+                 for i in range(3)]
+    data = json.loads(voice.for_model("suppliers", suppliers))
+    assert len(data["rows"]) == 3 and data["rows"][0]["items_shown"] == "3 of 40"

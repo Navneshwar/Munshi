@@ -54,7 +54,7 @@ Origin: "India Runs on Voice" hackathon (Scaler x Wispr Flow). Finalist; finale 
 - Optional LLM (Groq / OpenAI / local Ollama) for sentences the rules don't understand.
 - Single shop, **no login**, SQLite. Render demo data resets on every restart.
 
-### Finale build (9 to 12 Dec 2026; freeze Sat 12 Dec, 4 pm)
+### Finale build (9 to 12 Dec 2026; no code freeze)
 
 Team decision (8 Dec): until the finale, this list comes before the Phase 1 order below.
 Source: shop-visit deliverables in `Munshi-review-for-finals/` (4 PDFs, outside the repo).

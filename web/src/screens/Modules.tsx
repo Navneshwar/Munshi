@@ -1,5 +1,5 @@
 import { Component, Fragment, useEffect, useRef, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react'
-import { allocatePayment, cancelPurchase, changeSellingPrice, commitImport, createCategory, createCatalogueProduct, createPurchase, downloadExport, getBalances, getBillPayments, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchaseBillPayments, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, previewImport, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type Balances, type BillPayment, type CatalogueProduct, type Category, type CreditOutstanding, type ImportPreview, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
+import { allocatePayment, cancelPurchase, changeSellingPrice, createCategory, createCatalogueProduct, createPurchase, getBalances, getBillPayments, getCatalogue, getCategories, getCustomerCredit, getCustomers, getPayments, getPurchase, getPurchaseBillPayments, getPurchases, getSupplierOutstanding, getSuppliers, getItems, getPriceHistory, postPurchase, recordPayment, setCustomerCreditPolicy, updateCatalogueProduct, type Balances, type BillPayment, type CatalogueProduct, type Category, type CreditOutstanding, type Payment, type PurchaseBill, type RecordId, type StockItem, type SupplierOutstanding, type SupplierProfile } from '../api'
 import { cancelReminder, completeReminder, createReminder, getReminderHistory, getReminders, snoozeReminder, updateReminder, type Reminder, type ReminderHistory } from '../api'
 import { getAuditEvents, receiveStock, type AuditEvent } from '../api'
 import Pagination from '../components/Pagination'
@@ -7,7 +7,7 @@ import ProductInfo from './ProductInfo'
 import ImportExport from '../components/ImportExport'
 import Balance from '../components/BalanceTiles'
 import { useDialogs } from '../components/DialogProvider'
-import { Icon, money } from '../components/ui'
+import { money } from '../components/ui'
 
 export type ModuleArea = 'catalogue' | 'product-info' | 'purchases' | 'payments' | 'data' | 'reminders' | 'logs'
 const areaEyebrows: Record<ModuleArea, string> = { catalogue: 'ITEMS', 'product-info': 'ITEMS', purchases: 'SUPPLIER ORDERS', payments: 'MONEY', data: 'SETUP', reminders: 'FOLLOW-UPS', logs: 'HISTORY' }

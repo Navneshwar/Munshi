@@ -91,11 +91,30 @@ const moduleAreas: Partial<Record<Page, ModuleArea>> = {
   'Audit logs': 'logs',
 }
 
+// Merged tabs: the first page is the one in the side menu; the rest open from a row of buttons on top of it.
+const sections: Page[][] = [
+  ['Stock', 'Catalogue', 'Product information'],
+  ['Suppliers', 'Purchases'],
+  ['Billing', 'Transactions'],
+  ['Intelligence', 'Finance'],
+  ['Requests', 'Reminders'],
+  ['Settings', 'Import & export', 'Audit logs'],
+]
+
+const sectionOf = (page: Page) => sections.find(group => group.includes(page)) ?? [page]
+
+// Side-menu name of a merged tab, when it differs from its first page's own name.
+const sectionLabels: Partial<Record<Destination, string>> = {
+  Stock: 'Items',
+  Intelligence: 'Business',
+  Requests: 'Follow-ups',
+}
+
 const navGroups: { label: string; destinations: Destination[] }[] = [
   { label: 'Workspace', destinations: ['Home', 'Talk', 'Stock'] },
-  { label: 'Records', destinations: ['Catalogue', 'Product information', 'Suppliers', 'Customers'] },
-  { label: 'Operations', destinations: ['Purchases', 'Billing', 'Transactions', 'Requests', 'Payments & credit', 'Intelligence', 'Reminders'] },
-  { label: 'Manage', destinations: ['Finance', 'Import & export', 'Audit logs', 'Settings'] },
+  { label: 'Records', destinations: ['Suppliers', 'Customers'] },
+  { label: 'Operations', destinations: ['Billing', 'Requests', 'Payments & credit', 'Intelligence'] },
+  { label: 'Manage', destinations: ['Settings'] },
 ]
 
 const navLabels: Record<Destination, string> = {
@@ -111,7 +130,7 @@ const navLabels: Record<Destination, string> = {
   Intelligence: 'Intelligence',
   Transactions: 'Transactions',
   Catalogue: 'Catalogue',
-  'Product information': 'Product information',
+  'Product information': 'Product info',
   Purchases: 'Purchasing',
   'Payments & credit': 'Credit & payments',
   Finance: 'Capital & P&L',
@@ -138,11 +157,15 @@ const navKeywords: Partial<Record<Destination, string>> = {
   Settings: 'shop account login',
 }
 
-const matchesNav = (name: Destination, query: string) => {
+const matchesPage = (page: Destination, query: string) => {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const text = `${navLabels[name]} ${name} ${navKeywords[name] ?? ''}`.toLowerCase()
+  const text = `${sectionLabels[page] ?? ''} ${navLabels[page]} ${page} ${navKeywords[page] ?? ''}`.toLowerCase()
   return words.every(word => text.includes(word))
 }
+
+// A merged tab matches when any of its pages does.
+const matchesNav = (name: Destination, query: string) =>
+  (name === 'Talk' ? [name] : sectionOf(name)).some(page => matchesPage(page, query))
 
 const slug = (page: Page) => page.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
@@ -325,7 +348,7 @@ export default function App() {
           const first = navGroups.flatMap(group => group.destinations).find(name => matchesNav(name, navQuery))
           if (!first) return
           if (first === 'Talk') setTalkOpen(true)
-          else navigate(first)
+          else navigate(sectionOf(first).find(page => matchesPage(page, navQuery)) ?? first)
           setNavQuery('')
         }}
       />
@@ -385,7 +408,7 @@ export default function App() {
             <h2>{group.label}</h2>
 
             {group.destinations.map(name => {
-              const selected = name !== 'Talk' && active === name
+              const selected = name !== 'Talk' && sectionOf(active)[0] === name
               const talkSelected = name === 'Talk' && talkOpen
 
               return (
@@ -419,7 +442,7 @@ export default function App() {
                   >
                     {icons[name]}
                   </svg>
-                  <span>{navLabels[name]}</span>
+                  <span>{sectionLabels[name] ?? navLabels[name]}</span>
                 </button>
               )
             })}
@@ -475,6 +498,15 @@ export default function App() {
         )}
 
         <div className="screen-content" key={`${active}-${voiceRevision}`}>
+          {sectionOf(active).length > 1 && (
+            <nav className="section-tabs" aria-label="Sections">
+              {sectionOf(active).map(name => (
+                <button key={name} aria-pressed={active === name} onClick={() => navigate(name)}>
+                  {navLabels[name]}
+                </button>
+              ))}
+            </nav>
+          )}
           {page}
         </div>
       </div>

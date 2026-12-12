@@ -63,6 +63,17 @@ describe('Talk follow-up input', () => {
     await screen.findByText('This question needs AI.')
   })
 
+  it('lets Ask Munshi answer a question the counter rules could not use', async () => {
+    mocks.interpret.mockResolvedValue({ intent: 'sale', reply_ta: 'Sariya kekkala, innoru thadava sollunga.', reply_en: "I didn't hear clearly, please say it again.", not_understood: true })
+    mocks.askMunshi.mockResolvedValue({ session_id: 's1', reply_ta: '', reply_en: '4 items had no sales this month.' })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'eththanai item 1 koota sale aakala?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('4 items had no sales this month.')).toBeTruthy()
+    expect(mocks.askMunshi).toHaveBeenCalledWith('eththanai item 1 koota sale aakala?', undefined)
+  })
+
   it('fills the type box from an example without sending it', () => {
     render(<Talk />)
     fireEvent.click(screen.getByRole('button', { name: 'Last week evlo vithom?' }))

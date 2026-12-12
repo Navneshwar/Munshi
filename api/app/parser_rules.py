@@ -30,8 +30,15 @@ FORGET = r"\b(maranthudu|forget)"
 ASK_BUSINESS = (r"\b(last|past|previous|this)\s+(week|month|year)\b|\breport\b|\bprofit\b|\bloss\b"
                 r"|\bbest[\s-]*sell\w*|\btop\s+(\d+\s+)?(items?|products?|customers?|suppliers?)\b"
                 r"|\btotal\s+sales\b|\bhow\s+much\s+(did\s+(we|i)\s+)?(sell|sold)\b|\bevlo\s+vith\w*"
-                r"|\bwho\s+owes\b|\bwhich\s+(items?|products?|customers?|suppliers?)\b")
+                r"|\bwho\s+owes\b|\bwhich\s+(items?|products?|customers?|suppliers?)\b"
+                # "how many items ..." is always a report question, never a sale of N items.
+                r"|\b(eththanai|ethana|ethanai|evvalavu|how\s+many)\s+(items?|products?|porul\w*)\b")
 SEND = r"\b(anupp?\w*|send)"
+# Intents that change stock, money or contacts, and the words that make a sentence a question instead.
+CHANGE_INTENTS = {"sale", "receive_stock", "move", "shortage", "add_item", "add_customer", "add_supplier",
+                  "record_payment", "set_credit_policy"}
+QUESTION_WORDS = (r"\b(evlo|evalo|evvalavu|ethana|ethanai|eththanai|enna|endha|entha|yaar|yaaru|eppo|eppadi"
+                  r"|how|what|which|who|when|why)\b")
 TODAY = r"\b(enna|pannanum|panna|venum|today|indru|list)\b"
 
 # Spoken Tanglish has no fixed spelling: "theernduchu", "theernthuchu", "thernduchu" are one word.
@@ -182,6 +189,12 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
             # Only two locations exist, so one side tells us the other.
             other = {"godown": "showcase", "showcase": "godown"}
             frm, to = frm or other[to], to or other[frm]
+    # A question is never an order to change stock or money: "eththanai box vandhuchu?",
+    # "PVC pipe evlo vithom?" go to Ask Munshi. An "illa" still saves; a pending proposal's answer is kept.
+    # One sentence only: "X evlo irukku? Y move pannu." is two requests and stays with the planner.
+    one_sentence = len([part for part in re.split(r"[.?!]\s+", low.strip()) if part]) == 1
+    if intent in CHANGE_INTENTS and not pending and one_sentence and re.search(QUESTION_WORDS, low):
+        intent = "ask_business"
 
     qty_match = re.search(r"\b(\d+)\b", rest)
     # The unit spoken right after the number ("5 box", "oru box" -> "1 box"). A "box" that

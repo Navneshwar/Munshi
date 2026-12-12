@@ -1159,3 +1159,15 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 /* A shared screen (Items, People, Follow-ups, business report, Settings): the outer box scrolls; each section inside is a plain block with a clear gap and line between sections. */
 .stacked-screens > div > .data-screen { width:100%; max-width:none; min-height:0; margin:0; padding:0; overflow:visible; background:transparent; animation:none; }
 .stacked-screens > div + div { margin-top:32px; padding-top:28px; border-top:1px solid var(--color-border); }
+
+/* Home motion. One moment on load (figures tally up, sales line draws left to right); the rest answers a tap. */
+.line-chart.reveal svg { animation:line-reveal .9s cubic-bezier(.22,.7,.2,1) both; }
+.line-chart.reveal .line-chart-dot span { animation:dot-in .3s ease-out both; animation-delay:calc(var(--i) * 110ms + 250ms); }
+@keyframes line-reveal { from { clip-path:inset(0 100% 0 0); } to { clip-path:inset(0); } }
+@keyframes dot-in { from { opacity:0; transform:scale(.3); } }
+.refresh-spinner { width:14px; height:14px; margin-right:8px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .7s linear infinite; }
+.reveal-row { animation:row-in .2s ease-out both; }
+@keyframes row-in { from { opacity:0; transform:translateY(-4px); } }
+.balance-tile.actionable { transition:background-color .15s ease,border-color .15s ease,transform .1s ease-out; }
+.balance-tile.actionable:active { transform:scale(.98); }
+@media (prefers-reduced-motion:reduce) { .balance-tile.actionable { transition:none; } }

@@ -20,7 +20,7 @@ function niceStep(max: number) {
   return [1, 2, 2.5, 5, 10].map(n => n * power).find(n => n >= raw) ?? raw
 }
 
-export function LineChart({ points, unit, granularity = 'day', title }: { points: Point[]; unit: Unit; granularity?: 'day' | 'month'; title: string }) {
+export function LineChart({ points, unit, granularity = 'day', title, reveal = false }: { points: Point[]; unit: Unit; granularity?: 'day' | 'month'; title: string; reveal?: boolean }) {
   const [active, setActive] = useState<number | null>(null)
   if (!points.length) return <p className="empty-note">No data for this period.</p>
   const step = niceStep(Math.max(0, ...points.map(p => p.value)))
@@ -33,7 +33,7 @@ export function LineChart({ points, unit, granularity = 'day', title }: { points
   const minor = (i: number) => i > 0 && i < points.length - 1 && shown.slice(0, i).filter(Boolean).length % 2 === 1
   const current = active === null ? null : points[active]
   const yTitle = unit.kind === 'inr' ? 'Amount (₹)' : `Quantity (${unit.label})`
-  return <figure className="line-chart" aria-label={title}>
+  return <figure className={`line-chart${reveal ? ' reveal' : ''}`} aria-label={title}>
     <div className="line-chart-grid">
       <div className="line-chart-ytitle">{yTitle}</div>
       <div className="line-chart-yaxis" aria-hidden="true">{[4, 3, 2, 1, 0].map(n => <span key={n} style={{ top: `${100 - n * 25}%` }}>{tick(n * step, unit)}</span>)}</div>
@@ -44,7 +44,7 @@ export function LineChart({ points, unit, granularity = 'day', title }: { points
           <polyline points={line} vectorEffect="non-scaling-stroke" fill="none" stroke="#397750" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
         </svg>
         {points.map((p, i) => <button key={p.date} type="button" className={`line-chart-dot ${active === i ? 'active' : ''}`} aria-label={`${pointLabel(p.date, granularity)}: ${formatValue(p.value, unit)}`}
-          style={{ left: `${x(i)}%`, top: `${y(p.value)}%` }} onMouseEnter={() => setActive(i)} onFocus={() => setActive(i)} onBlur={() => setActive(null)} onClick={() => setActive(i)}><span /></button>)}
+          style={{ left: `${x(i)}%`, top: `${y(p.value)}%`, '--i': i } as React.CSSProperties} onMouseEnter={() => setActive(i)} onFocus={() => setActive(i)} onBlur={() => setActive(null)} onClick={() => setActive(i)}><span /></button>)}
         {current && <div role="status" className="line-chart-tip" style={{ left: `clamp(48px, ${x(active!)}%, calc(100% - 48px))`, top: `${y(current.value)}%`, transform: y(current.value) > 36 ? 'translate(-50%, calc(-100% - 12px))' : 'translate(-50%, 14px)' }}><div>{pointLabel(current.date, granularity)}</div><strong>{formatValue(current.value, unit)}</strong></div>}
       </div>
       <div />

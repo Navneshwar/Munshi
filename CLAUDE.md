@@ -149,6 +149,12 @@ Source: shop-visit deliverables in `Munshi-review-for-finals/` (4 PDFs, outside 
   The LLM may only pick items and categories from the shop's own data. Routing (12 Dec 2026): the counter parser uses a
   small model (`GROQ_PARSER_MODEL`, default `openai/gpt-oss-20b`); Ask Munshi uses `GROQ_MODEL` (large). Speech-to-text gets
   the shop's top 40 product names plus customers and suppliers as a hint (Sarvam `keyterms`, Whisper `prompt`).
+- **Ask anything (decision 13 Dec 2026, owner):** Ask Munshi may write ONE read-only SELECT (`query_shop`,
+  `api/app/ask_sql.py`). Guards: SELECT/WITH only, READ ONLY transaction, 3 s timeout, 200 rows; every allowed
+  table is replaced by a this-shop-only CTE; other tables, `public.`, `pg_*` and system functions are refused.
+  The rows are shown in Talk as a table (and a bar chart for name + number); the LLM only explains them.
+  Tested in `api/tests_postgres/test_ask_sql.py`. Long recordings go in 25 s pieces (up to ~100 s); several
+  sales in one sentence become one bill with one read-back.
 - **Embeddings / vector search:** Gemini embeddings (`GEMINI_API_KEY`, free tier), stored in SQLite and
   compared in memory (300 to 3,000 items fit). No pgvector. No key means rapidfuzz only.
 - **No paid-only providers** (OpenAI support may stay in code but is not used in the finale).

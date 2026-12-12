@@ -3,6 +3,7 @@ import { cancel, confirm, getBills, getCustomerCredit, getCustomers, getHealth, 
 import { createAudioTranscription, createSpeechRecognition, type SpeechResult } from '../voice/stt'
 import { createAudioLevelMonitor } from '../voice/level'
 import { speak, stopSpeaking, useServerVoice } from '../voice/tts'
+import { DotList } from '../components/charts'
 
 // Examples only fill the type box; the owner still presses Send.
 const EXAMPLES = [
@@ -114,7 +115,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       return
     }
     voiceFailures.current = 0
-    if (result.cutOff) setNotice('Recording stopped at 30 seconds. Only the first part was sent; say the rest again if it is missing.')
+    if (result.cutOff) setNotice('Recording stopped at the 100-second limit. What you said until then was sent; say the rest again if it is missing.')
     void submit(result.text, result.alternatives)
   }
 
@@ -312,7 +313,7 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
       {error && <div className="error-card" role="alert">{error}{retryTurn.current && <button className="small-action" disabled={loading} onClick={() => { const turn = retryTurn.current; if (turn) void submit(turn.text, turn.alternatives, turn.itemId, turn.key) }}>Retry</button>}</div>}
       {reply?.export_file && <button className="small-action" onClick={() => { const file = reply.export_file!; void downloadExport(file.module, file.format).catch(reason => setError(reason instanceof Error ? reason.message : 'Export failed.')) }}>Download {reply.export_file.format.toUpperCase()}</button>}
       {reply && <>
-        <article className="reply-card chat-message munshi-message"><span className="sr-only">Munshi says</span><p className="tanglish">{reply.reply_ta}</p><p className="translation" style={{ whiteSpace: 'pre-line' }}>{reply.reply_en}</p><div className="reply-tools"><button onClick={() => speakingNow ? stopReply() : sayReply(reply.reply_ta, reply.reply_en)}>{speakingNow ? 'Stop speaking' : 'Speak reply'}</button></div>{reply.wa_link && <><pre className="whatsapp-message-preview">{whatsappDraftText(reply.wa_link)}</pre><div className="row-actions"><a className="primary-action" href={reply.wa_link} target="_blank" rel="noreferrer" onClick={() => setWhatsappOpenedLink(reply.wa_link!)}>Send on WhatsApp</a><button className="small-action" disabled={whatsappOpenedLink !== reply.wa_link || whatsappSentLink === reply.wa_link} onClick={() => setWhatsappSentLink(reply.wa_link!)}>{whatsappSentLink === reply.wa_link ? 'Marked sent' : 'I sent it'}</button></div></>}</article>
+        <article className="reply-card chat-message munshi-message"><span className="sr-only">Munshi says</span><p className="tanglish">{reply.reply_ta}</p><p className="translation" style={{ whiteSpace: 'pre-line' }}>{reply.reply_en}</p>{reply.table && <ReplyTable table={reply.table} />}<div className="reply-tools"><button onClick={() => speakingNow ? stopReply() : sayReply(reply.reply_ta, reply.reply_en)}>{speakingNow ? 'Stop speaking' : 'Speak reply'}</button></div>{reply.wa_link && <><pre className="whatsapp-message-preview">{whatsappDraftText(reply.wa_link)}</pre><div className="row-actions"><a className="primary-action" href={reply.wa_link} target="_blank" rel="noreferrer" onClick={() => setWhatsappOpenedLink(reply.wa_link!)}>Send on WhatsApp</a><button className="small-action" disabled={whatsappOpenedLink !== reply.wa_link || whatsappSentLink === reply.wa_link} onClick={() => setWhatsappSentLink(reply.wa_link!)}>{whatsappSentLink === reply.wa_link ? 'Marked sent' : 'I sent it'}</button></div></>}</article>
         {reply.saved_request_id && <article className="confirm-card"><p>Request saved</p>{now < undoUntil && <button className="small-action" disabled={undoBusy || loading} onClick={async () => { setUndoBusy(true); try { await undoRequest(reply.saved_request_id!); setReply({ reply_ta: 'Seri, vittudren.', reply_en: 'Request undone.' }); setUndoUntil(0) } catch (e) { setError(e instanceof Error ? e.message : 'Could not undo this request.') } finally { setUndoBusy(false) } }}>Undo ({Math.max(0, Math.ceil((undoUntil - now) / 1000))}s)</button>}</article>}
         {reply.proposal && <article className="confirm-card"><p>{proposalSummary(reply.proposal)}</p>{reply.proposal.type === 'move' && <p className="confirm-route">{reply.proposal.from} → {reply.proposal.to}</p>}<div className="actions"><button disabled={loading} onClick={() => void runAction('confirm')}>Confirm</button><button className="secondary" disabled={loading} onClick={startEdit}>Change</button><button className="cancel" disabled={loading} onClick={() => void runAction('cancel')}>Cancel</button></div></article>}
         {reply.candidates?.map(candidate => <button className="candidate" key={candidate.item_id} disabled={loading} onClick={() => void chooseCandidate(candidate.item_id)}>{candidate.label}</button>)}
@@ -340,12 +341,27 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
   }
 }
 
+// The rows the shop query returned, as they are (SQL computed them). Name + number rows also get a bar chart.
+function ReplyTable({ table }: { table: NonNullable<Reply['table']> }) {
+  const rows = table.rows.slice(0, 20)
+  const label = (column: string) => column.replace(/_/g, ' ')
+  const numeric = table.columns.length === 2 && rows.length > 1 && rows.every(row => row[1] !== null && row[1] !== '' && Number.isFinite(Number(row[1])))
+  const money = /inr|amount|total|sales|revenue|price|value|outstanding|paid|cost|profit/i.test(table.columns[1] ?? '')
+  return <div className="reply-table">
+    {numeric && <DotList label={label(table.columns[1])} unit={money ? { kind: 'inr' } : { kind: 'count', label: '' }} rows={rows.map(row => ({ name: String(row[0] ?? '—'), value: Number(row[1]) }))} />}
+    <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr>{table.columns.map(column => <th key={column}>{label(column)}</th>)}</tr></thead>
+      <tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, column) => <td key={column}>{cell ?? '—'}</td>)}</tr>)}</tbody></table></div>
+    {table.rows.length > rows.length && <p className="settings-description">Showing {rows.length} of {table.rows.length} rows.</p>}
+  </div>
+}
+
 function MicIcon() { return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="12" rx="3" stroke="currentColor" strokeWidth="2"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg> }
 function proposalSummary(proposal: NonNullable<Reply['proposal']>) {
   if (proposal.type === 'voice_operations') return proposal.name ?? 'Review the requested operations'
   if (proposal.type === 'product_change') return `Change ${proposal.item_label}: ${proposal.name}`
   if (proposal.type === 'move') return `Move ${proposal.qty} ${proposal.unit} ${proposal.item_label}`
   if (proposal.type === 'shortage') return `Record a showcase shortage for ${proposal.item_label ?? 'this product'}`
+  if (proposal.type === 'bill' && proposal.lines?.length) return `Complete bill: ${proposal.lines.map(line => `${line.qty} ${line.unit} ${line.item_label}`).join(', ')} · ₹${proposal.amount_inr}`
   if (proposal.type === 'bill') return `Complete bill: ${proposal.qty} ${proposal.unit} ${proposal.item_label} · ₹${proposal.amount_inr}`
   if (proposal.type === 'purchase') return `Receive ${proposal.qty} ${proposal.unit} ${proposal.item_label} from ${proposal.name} · ₹${proposal.amount_inr}`
   if (proposal.type === 'payment') return `${proposal.kind === 'supplier' ? 'Pay' : 'Receive'} ₹${proposal.amount_inr} by ${proposal.method} ${proposal.kind === 'supplier' ? 'to' : 'from'} ${proposal.name}`

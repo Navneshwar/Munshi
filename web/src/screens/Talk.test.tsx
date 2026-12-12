@@ -90,6 +90,18 @@ describe('Talk follow-up input', () => {
     expect(screen.getByRole('switch', { name: 'Hands-free' }).getAttribute('aria-checked')).toBe('false')
   })
 
+  it('shows the rows of a shop query as a table and a chart under the answer', async () => {
+    mocks.interpret.mockResolvedValue({ intent: 'ask_business', reply_ta: '', reply_en: 'Ask Munshi' })
+    mocks.askMunshi.mockResolvedValue({ session_id: 's2', reply_ta: '', reply_en: 'Fan Belt A42 sold the most.', table: { columns: ['name', 'units_sold'], rows: [['Fan Belt A42', 429], ['GI Clamp', 330]] } })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'which items sold the most' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByText('Fan Belt A42 sold the most.')).toBeTruthy()
+    expect(screen.getByRole('columnheader', { name: 'units sold' })).toBeTruthy()
+    expect(screen.getByRole('list', { name: /units sold/ })).toBeTruthy()
+  })
+
   it('fills the type box from an example without sending it', () => {
     render(<Talk />)
     fireEvent.click(screen.getByRole('button', { name: 'Last week evlo vithom?' }))
@@ -309,7 +321,7 @@ describe('Talk follow-up input', () => {
     render(<Talk />)
     fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
     browserResult({ text: 'anchor bolt evlo irukku', cutOff: true })
-    expect(await screen.findByText(/Recording stopped at 30 seconds/)).toBeTruthy()
+    expect(await screen.findByText(/Recording stopped at the 100-second limit/)).toBeTruthy()
     await waitFor(() => expect(mocks.interpret).toHaveBeenCalled())
   })
 

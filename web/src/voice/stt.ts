@@ -47,6 +47,12 @@ export function createAudioTranscription(
   let finished = false
   let limitTimer = 0
   let cutOff = false
+  // Sarvam takes about 30 s per request, so a long sentence is recorded in 25 s pieces, each
+  // transcribed on its own and joined in order. Up to 4 pieces (about 100 s), then it stops.
+  const PIECE_MS = 25_000
+  const MAX_PIECES = 4
+  let pieces: Promise<string>[] = []
+  let rotating = false
 
   function stopTracks() {
     audioMonitor?.stop()
@@ -63,6 +69,48 @@ export function createAudioTranscription(
     onResult({ text: '', error: message, reason })
   }
 
+  function startPiece() {
+    if (!stream) return
+    chunks = []
+    let piece: MediaRecorder
+    try { piece = new MediaRecorder(stream) }
+    catch { return fail('Audio recording is unavailable in this browser. Use Type instead.', 'mic') }
+    recorder = piece
+    piece.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
+    piece.onerror = () => fail('Audio recording failed. Please try again.', 'mic')
+    piece.onstop = () => pieceStopped(piece)
+    try { piece.start() }
+    catch { return fail('Could not start audio recording. Check microphone access and try again.', 'mic') }
+    limitTimer = window.setTimeout(() => {
+      if (piece.state !== 'recording') return
+      if (pieces.length + 1 >= MAX_PIECES) cutOff = true
+      else rotating = true
+      piece.stop()
+    }, PIECE_MS)
+  }
+
+  function pieceStopped(piece: MediaRecorder) {
+    window.clearTimeout(limitTimer)
+    if (cancelled || finished) { stopTracks(); return }
+    const audio = new Blob(chunks, { type: piece.mimeType || 'audio/webm' })
+    if (audio.size) pieces.push(transcribe(audio).then(result => result.text.trim()))
+    if (rotating && !stopped) { rotating = false; startPiece(); return } // keep recording: next piece
+    rotating = false
+    stopTracks()
+    if (Date.now() - startedAt < 1000) { finished = true; return onResult({ text: '', error: 'Please speak for at least one second.', reason: 'unclear' }) }
+    if (!pieces.length) return fail('No audio was captured. Please try again.', 'unclear')
+    void Promise.all(pieces).then(texts => {
+      if (cancelled || finished) return
+      finished = true
+      const text = texts.filter(Boolean).join(' ')
+      onResult(text ? (cutOff ? { text, cutOff } : { text }) : { text: '', error: 'I didn’t hear anything. Please try again.', reason: 'unclear' })
+    }).catch(reason => {
+      if (cancelled || finished) return
+      finished = true
+      onResult({ text: '', error: reason instanceof Error ? reason.message : 'Speech transcription failed. Please try again.', reason: 'server' })
+    })
+  }
+
   return {
     supported: true,
     start() {
@@ -70,6 +118,8 @@ export function createAudioTranscription(
       stopped = false
       finished = false
       cutOff = false
+      rotating = false
+      pieces = []
       window.clearTimeout(limitTimer)
       chunks = []
       void navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true } }).then(media => {
@@ -82,36 +132,8 @@ export function createAudioTranscription(
         }
         stream = media
         if (onLevel) { audioMonitor = createAudioLevelMonitor(onLevel, media); audioMonitor.start() }
-        try { recorder = new MediaRecorder(media) }
-        catch { return fail('Audio recording is unavailable in this browser. Use Type instead.', 'mic') }
-        recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
-        recorder.onerror = () => {
-          fail('Audio recording failed. Please try again.', 'mic')
-        }
-        recorder.onstop = () => {
-          window.clearTimeout(limitTimer)
-          stopTracks()
-          if (cancelled || finished) return
-          if (Date.now() - startedAt < 1000) { finished = true; return onResult({ text: '', error: 'Please speak for at least one second.', reason: 'unclear' }) }
-          const audio = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' })
-          if (!audio.size) return fail('No audio was captured. Please try again.', 'unclear')
-          void transcribe(audio).then(result => {
-            if (cancelled || finished) return
-            finished = true
-            const text = result.text.trim()
-            onResult(text ? (cutOff ? { text, cutOff } : { text }) : { text: '', error: 'I didn’t hear anything. Please try again.', reason: 'unclear' })
-          }).catch(reason => {
-            if (cancelled || finished) return
-            finished = true
-            onResult({ text: '', error: reason instanceof Error ? reason.message : 'Speech transcription failed. Please try again.', reason: 'server' })
-          })
-        }
         startedAt = Date.now()
-        try { recorder.start() }
-        catch { return fail('Could not start audio recording. Check microphone access and try again.', 'mic') }
-        limitTimer = window.setTimeout(() => {
-          if (recorder?.state === 'recording') { cutOff = true; recorder.stop() }
-        }, 29_000)
+        startPiece()
       }).catch(reason => {
         if (cancelled) return
         const name = reason instanceof DOMException ? reason.name : ''

@@ -208,3 +208,32 @@ describe('browser speech recognition', () => {
     time.mockRestore()
   })
 })
+describe('long recordings', () => {
+  it('records in 25-second pieces, transcribes each, and sends one joined sentence', async () => {
+    vi.useFakeTimers()
+    const stream = { getTracks: () => [{ stop: vi.fn() }] } as unknown as MediaStream
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn().mockResolvedValue(stream) } })
+    class MockRecorder {
+      state = 'inactive'; mimeType = 'audio/webm'
+      ondataavailable: ((event: { data: Blob }) => void) | null = null
+      onerror: (() => void) | null = null
+      onstop: (() => void) | null = null
+      start() { this.state = 'recording' }
+      stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob(['audio']) }); this.onstop?.() }
+    }
+    Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: MockRecorder })
+    const transcribe = vi.fn().mockResolvedValueOnce({ text: '3 fan belt vithom.' }).mockResolvedValueOnce({ text: '2 GI clamp vithom.' })
+    const onResult = vi.fn()
+    const speech = createAudioTranscription(onResult, transcribe)
+    speech.start()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(25_000) // first piece ends, second starts
+    expect(transcribe).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    speech.stop()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transcribe).toHaveBeenCalledTimes(2)
+    expect(onResult).toHaveBeenCalledWith({ text: '3 fan belt vithom. 2 GI clamp vithom.' })
+    vi.useRealTimers()
+  })
+})

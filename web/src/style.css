@@ -1237,3 +1237,7 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 .action-chip.move { background:#e3f1e8; color:#1b5236; border-color:#bcdcc8; }
 .action-chip.both { background:#fbe7de; color:#7d3414; border-color:#efc3ae; }
 .action-chip.ok { background:#eef1ee; color:#46564d; border-color:#d9e0da; }
+
+/* Ask Munshi answers with data: table (and chart) under the reply text. */
+.reply-table { display:grid; gap:10px; margin-top:10px; }
+.reply-table .transaction-table-wrap { max-height:320px; overflow:auto; }

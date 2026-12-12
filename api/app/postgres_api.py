@@ -291,7 +291,7 @@ class SupplierProductIn(BaseModel):
 
 
 class InterpretBody(BaseModel):
-    text: str = Field(min_length=1, max_length=500)
+    text: str = Field(min_length=1, max_length=2000)  # a long recording is sent in pieces and joined
     item_id: uuid.UUID | None = None
     alternatives: list[str] = Field(default_factory=list, max_length=5)
 
@@ -671,6 +671,9 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
     interpretation = orchestration.interpretation
     operations = list(interpretation.operations) if interpretation is not None else []
     if len(operations) > 1:
+        bill = _voice_multi_line_bill(db, operations)
+        if bill is not None:
+            return bill
         legacy = orchestration.legacy
         return {
             "intent": "unknown",
@@ -1074,6 +1077,47 @@ def _cancel_proposal(db: Session, proposal_id: uuid.UUID, *, commit: bool = True
 @router.post("/cancel")
 def cancel(body: CancelBody, db: Session = Depends(get_db)):
     return _cancel_proposal(db, body.proposal_id)
+
+
+def _voice_multi_line_bill(db: Session, operations: list) -> dict | None:
+    """'3 fan belt, 2 GI clamp vithom' -> one draft bill with a line per item and one read-back.
+    Only when every request is a sale whose item, quantity and unit are clear; otherwise None and
+    the caller says what it heard without doing any of it."""
+    from . import voice_legacy_adapter, voice_units
+    from .voice_schema import OperationAction
+    if not all(op.action == OperationAction.SALE for op in operations):
+        return None
+    lines, customer_name = [], None
+    for op in operations:
+        slots = voice_legacy_adapter.slots_for_operation(op)
+        if not slots or not slots.get("qty") or not slots.get("item"):
+            return None
+        product, candidates = _find_product(db, slots.get("item"), slots.get("size"), slots.get("brand"))
+        if product is None or candidates:
+            return None
+        spoken_unit = voice_units.canonical_unit(slots.get("unit"))
+        if spoken_unit and spoken_unit != voice_units.canonical_unit(product["base_unit"]):
+            return None  # "box" for an item counted in pcs: the one-item path asks about packaging
+        qty = Decimal(str(slots["qty"]))
+        if qty <= 0 or qty != qty.to_integral_value():
+            return None
+        lines.append((product, int(qty)))
+        customer_name = customer_name or slots.get("customer")
+    if len({str(product["id"]) for product, _ in lines}) != len(lines):
+        return None  # the same item twice: let the owner say it once with the total
+    customer = _one(db, "SELECT id FROM customers WHERE shop_id=:shop AND status='active' AND lower(name)=lower(:name) LIMIT 1",
+                    shop=_shop(db), name=customer_name) if customer_name else None
+    draft = _create_bill(BillIn(idempotency_key=str(uuid.uuid4()), customer_id=customer["id"] if customer else None,
+        lines=[BillLineIn(product_id=product["id"], quantity=Decimal(qty)) for product, qty in lines]), db, transactional=False)
+    prop = _save_voice_proposal(db, "sale", "sales_bill", draft["id"],
+        {"type": "bill", "bill_id": str(draft["id"]), "lines": [{"product_id": str(p["id"]), "quantity": q} for p, q in lines]})
+    spoken = ", ".join(f"{qty} {product['base_unit']} {product['name']}" for product, qty in lines)
+    return {"intent": "sale", "confirmation_required": True,
+            "reply_ta": f"{spoken}. Total ₹{draft['grand_total']}. Bill confirm pannattuma?",
+            "reply_en": f"Bill for {spoken}. Total ₹{draft['grand_total']}. Confirm?",
+            "proposal": {"id": prop["id"], "type": "bill", "bill_id": draft["id"], "amount_inr": draft["grand_total"],
+                         "lines": [{"item_id": product["id"], "item_label": product["name"], "qty": qty,
+                                    "unit": product["base_unit"]} for product, qty in lines]}}
 
 
 def _confirm_proposal(db: Session, proposal_id: uuid.UUID, idempotency_key: str, *, commit: bool = True):

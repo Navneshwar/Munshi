@@ -47,6 +47,7 @@ def plain_reply(content):
 class ToolArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     query: str = Field(default="", max_length=200)
+    sql: str = Field(default="", max_length=3000)
     section: Literal["overview", "price_history", "batches", "movements", "sales_history", "purchase_history", "suppliers"] = "overview"
     year: int | None = Field(default=None, ge=2000, le=2100)
     month: int | None = Field(default=None, ge=1, le=12)
@@ -59,6 +60,8 @@ class ToolArguments(BaseModel):
 
 
 TOOLS = {
+    "shop_schema": "This shop's tables and columns; call before query_shop.",
+    "query_shop": "One read-only PostgreSQL SELECT over shop_schema tables, when other tools cannot answer. Tables hold only this shop; no shop_id filter. Aggregate in SQL; few rows.",
     "receipts": "Recent original physical receipts, with receipt IDs and current batch totals. Find and clarify the exact receipt before receipt_correct; sold/transferred batches cannot be corrected.",
     "finance_summary": "Profit or loss: sales, cost of goods sold (from purchase costs), expenses and profit for the last N days, a year/month, or all_time. Use it for any profit, loss, laabam or nashtam question. Distinguish capital from revenue and unknown costs from zero.",
     "finance_ledger": "Recent opening capital, contributions, withdrawals and operating expenses.",
@@ -122,7 +125,10 @@ def execute_tool(db, name: str, raw: dict):
                 "bill_payments", "supplier_products", "supplier_quotes", "request_history", "reminder_history", "purchase_bill_payments"}
     if name in needs_id and args.record_id is None:
         raise ValueError("record_id is required; search first and clarify ambiguous matches.")
+    from . import ask_sql
     handlers = {
+        "shop_schema": lambda: ask_sql.schema(db),
+        "query_shop": lambda: ask_sql.run(db, args.sql),
         "receipts": lambda: api._all(db, """SELECT m.id,p.name,p.brand,m.quantity AS original_quantity,
             b.received_quantity AS current_quantity,b.remaining_quantity,b.status,l.name AS location,m.created_at
             FROM stock_movements m JOIN stock_batches b ON b.shop_id=m.shop_id AND b.id=m.batch_id
@@ -376,6 +382,10 @@ def _model(messages):
             fields.append("section")
         if name == "finance_summary":
             fields = ["days", "year", "month", "all_time"]
+        if name == "shop_schema":
+            fields = []
+        if name == "query_shop":
+            fields = ["sql"]
         if name == "profit_estimate":
             fields.extend(["quantity", "selling_price"])
         if name == "search_products":
@@ -486,6 +496,7 @@ def answer(db, message: str, history: list[dict]):
     sources = []
     call_count = model_calls = 0
     nudged = False
+    table = None  # rows of the last query_shop result, shown in the app as a table or chart
     try:
         for _ in range(5):  # 4 rounds of tools, plus one nudge
             model_calls += 1
@@ -506,7 +517,10 @@ def answer(db, message: str, history: list[dict]):
                         clarification = "Which product, customer or business information should I look up?"
                     return {"reply_ta": "", "reply_en": clarification}
                 spoken, shown = split_spoken(reply.get("content") or "No answer was returned.")
-                return {"reply_ta": spoken, "reply_en": plain_reply(shown), "sources": sources}
+                answer_reply = {"reply_ta": spoken, "reply_en": plain_reply(shown), "sources": sources}
+                if table and table["rows"]:
+                    answer_reply["table"] = jsonable_encoder({"columns": table["columns"], "rows": table["rows"][:50]})
+                return answer_reply
             if len(calls) > 4 or call_count + len(calls) > 8:
                 break
             messages.append({"role": "assistant", "content": reply.get("content"), "tool_calls": calls})
@@ -532,6 +546,8 @@ def answer(db, message: str, history: list[dict]):
                     db.execute(text("SET LOCAL statement_timeout = '3s'"))
                     result = execute_tool(db, name, raw)
                     db.rollback()
+                    if name == "query_shop":
+                        table = result
                     if name != "operation_schema":
                         sources.append(name)
                 except (ValueError, HTTPException, Conflict, NotFound) as error:

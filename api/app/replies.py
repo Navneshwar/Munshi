@@ -133,3 +133,9 @@ def nothing_to_forget() -> dict:
 
 def not_supported_yet() -> dict:
     return _r("Idhu innum ready illa.", "This is not ready yet.")
+
+
+def ask_business() -> dict:
+    """A report-style question; the app passes it to Ask Munshi. Shown only if Ask Munshi cannot answer."""
+    return _r("Indha kelvi-ku Munshi AI venum. Ippo AI kidaikkala, konjam neram kazhichu kelunga.",
+              "This question needs Munshi's AI, which is not available right now. Please ask again in a moment.")

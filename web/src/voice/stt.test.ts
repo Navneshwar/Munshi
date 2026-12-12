@@ -94,7 +94,7 @@ describe('browser speech recognition', () => {
     recognitions[0].onend?.()
 
     expect(onResult).toHaveBeenCalledOnce()
-    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'Please speak for at least one second.' })
+    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'Please speak for at least one second.', reason: 'unclear' })
   })
 
   it('keeps listening through silence until the owner stops the recording', () => {
@@ -163,7 +163,7 @@ describe('browser speech recognition', () => {
     speech.start()
 
     await vi.waitFor(() => expect(onResult).toHaveBeenCalledOnce())
-    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'Microphone permission was denied. Allow microphone access and try again.' })
+    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'Microphone permission was denied. Allow microphone access and try again.', reason: 'mic' })
   })
 
   it('catches MediaRecorder startup failures without leaving the mic open', async () => {
@@ -175,7 +175,7 @@ describe('browser speech recognition', () => {
     createAudioTranscription(onResult, vi.fn()).start()
 
     await vi.waitFor(() => expect(onResult).toHaveBeenCalledOnce())
-    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'Audio recording is unavailable in this browser. Use Type instead.' })
+    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'Audio recording is unavailable in this browser. Use Type instead.', reason: 'mic' })
     expect(track.stop).toHaveBeenCalledOnce()
   })
 
@@ -203,7 +203,7 @@ describe('browser speech recognition', () => {
     time.mockReturnValue(1200)
     speech.stop()
 
-    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'No audio was captured. Please try again.' })
+    expect(onResult).toHaveBeenCalledWith({ text: '', error: 'No audio was captured. Please try again.', reason: 'unclear' })
     expect(transcribe).not.toHaveBeenCalled()
     time.mockRestore()
   })

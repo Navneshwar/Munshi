@@ -1,6 +1,8 @@
 import { createAudioLevelMonitor } from './level'
 
-export type SpeechResult = { text: string; alternatives?: string[]; error?: string }
+// reason: 'unclear' = too short or nothing heard; 'server' = the speech service failed; 'mic' = no microphone access.
+// cutOff: the 29-second limit stopped the recording, so the end of the sentence may be missing.
+export type SpeechResult = { text: string; alternatives?: string[]; error?: string; reason?: 'unclear' | 'server' | 'mic'; cutOff?: boolean }
 type RecognitionResult = { [index: number]: { transcript: string }; isFinal: boolean; length?: number }
 type RecognitionEvent = { resultIndex: number; results: ArrayLike<RecognitionResult> }
 type RecognitionError = { error: string }
@@ -44,6 +46,7 @@ export function createAudioTranscription(
   let stopped = false
   let finished = false
   let limitTimer = 0
+  let cutOff = false
 
   function stopTracks() {
     audioMonitor?.stop()
@@ -52,12 +55,12 @@ export function createAudioTranscription(
     stream = null
   }
 
-  function fail(message: string) {
+  function fail(message: string, reason?: SpeechResult['reason']) {
     window.clearTimeout(limitTimer)
     stopTracks()
     if (cancelled || finished) return
     finished = true
-    onResult({ text: '', error: message })
+    onResult({ text: '', error: message, reason })
   }
 
   return {
@@ -66,6 +69,7 @@ export function createAudioTranscription(
       cancelled = false
       stopped = false
       finished = false
+      cutOff = false
       window.clearTimeout(limitTimer)
       chunks = []
       void navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true } }).then(media => {
@@ -73,50 +77,50 @@ export function createAudioTranscription(
         if (stopped) {
           media.getTracks().forEach(track => track.stop())
           finished = true
-          onResult({ text: '', error: 'Recording stopped before the microphone was ready. Please try again.' })
+          onResult({ text: '', error: 'Recording stopped before the microphone was ready. Please try again.', reason: 'unclear' })
           return
         }
         stream = media
         if (onLevel) { audioMonitor = createAudioLevelMonitor(onLevel, media); audioMonitor.start() }
         try { recorder = new MediaRecorder(media) }
-        catch { return fail('Audio recording is unavailable in this browser. Use Type instead.') }
+        catch { return fail('Audio recording is unavailable in this browser. Use Type instead.', 'mic') }
         recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
         recorder.onerror = () => {
-          fail('Audio recording failed. Please try again.')
+          fail('Audio recording failed. Please try again.', 'mic')
         }
         recorder.onstop = () => {
           window.clearTimeout(limitTimer)
           stopTracks()
           if (cancelled || finished) return
-          if (Date.now() - startedAt < 1000) { finished = true; return onResult({ text: '', error: 'Please speak for at least one second.' }) }
+          if (Date.now() - startedAt < 1000) { finished = true; return onResult({ text: '', error: 'Please speak for at least one second.', reason: 'unclear' }) }
           const audio = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' })
-          if (!audio.size) return fail('No audio was captured. Please try again.')
+          if (!audio.size) return fail('No audio was captured. Please try again.', 'unclear')
           void transcribe(audio).then(result => {
             if (cancelled || finished) return
             finished = true
             const text = result.text.trim()
-            onResult(text ? { text } : { text: '', error: 'I didn’t hear anything. Please try again.' })
+            onResult(text ? (cutOff ? { text, cutOff } : { text }) : { text: '', error: 'I didn’t hear anything. Please try again.', reason: 'unclear' })
           }).catch(reason => {
             if (cancelled || finished) return
             finished = true
-            onResult({ text: '', error: reason instanceof Error ? reason.message : 'Speech transcription failed. Please try again.' })
+            onResult({ text: '', error: reason instanceof Error ? reason.message : 'Speech transcription failed. Please try again.', reason: 'server' })
           })
         }
         startedAt = Date.now()
         try { recorder.start() }
-        catch { return fail('Could not start audio recording. Check microphone access and try again.') }
+        catch { return fail('Could not start audio recording. Check microphone access and try again.', 'mic') }
         limitTimer = window.setTimeout(() => {
-          if (recorder?.state === 'recording') recorder.stop()
+          if (recorder?.state === 'recording') { cutOff = true; recorder.stop() }
         }, 29_000)
       }).catch(reason => {
         if (cancelled) return
         const name = reason instanceof DOMException ? reason.name : ''
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-          fail('Microphone permission was denied. Allow microphone access and try again.')
+          fail('Microphone permission was denied. Allow microphone access and try again.', 'mic')
         } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          fail('No microphone was found. Connect a microphone or use Type instead.')
+          fail('No microphone was found. Connect a microphone or use Type instead.', 'mic')
         } else {
-          fail('Could not access the microphone. Check browser permissions and try again.')
+          fail('Could not access the microphone. Check browser permissions and try again.', 'mic')
         }
       })
     },
@@ -193,7 +197,7 @@ export function createSpeechRecognition(onResult: (result: SpeechResult) => void
       const message = event.error === 'not-allowed' || event.error === 'service-not-allowed'
         ? 'Microphone permission was denied. Allow microphone access and try again.'
         : 'Speech recognition had a problem. Please try again.'
-      finish({ text: '', error: message })
+      finish({ text: '', error: message, reason: event.error === 'not-allowed' || event.error === 'service-not-allowed' || event.error === 'audio-capture' ? 'mic' : undefined })
     }
     instance.onend = () => {
       if (finished || recognition !== instance) return
@@ -202,8 +206,8 @@ export function createSpeechRecognition(onResult: (result: SpeechResult) => void
         try { recognition?.start() } catch { finish({ text: '', error: 'Speech recognition could not continue. Please try again.' }) }
         return
       }
-      if (Date.now() - startedAt < 1000) return finish({ text: '', error: 'Please speak for at least one second.' })
-      if (!transcript.trim()) return finish({ text: '', error: 'I didn’t hear anything. Please try again.' })
+      if (Date.now() - startedAt < 1000) return finish({ text: '', error: 'Please speak for at least one second.', reason: 'unclear' })
+      if (!transcript.trim()) return finish({ text: '', error: 'I didn’t hear anything. Please try again.', reason: 'unclear' })
       const text = transcript.trim()
       const others = [...new Set(alternatives.map(guess => guess.trim()))].filter(guess => guess && guess !== text)
       finish(others.length ? { text, alternatives: others } : { text })

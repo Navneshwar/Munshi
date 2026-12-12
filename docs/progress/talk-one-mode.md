@@ -21,8 +21,8 @@ sentence, so one input can do both.
 - [x] Branch created; CLAUDE.md: "freeze Sat 12 Dec, 4 pm" removed (there is no freeze)
 - [x] `parser_rules.py`: `ask_business` intent for report-style questions + rows in `api/tests/sentences.csv`
 - [x] Postgres Talk route (`postgres_api.py`) and legacy route answer `ask_business` like `unknown`
-- [ ] `Talk.tsx`: remove the mode tabs; one input; fall back to Ask on `unknown`/`ask_business`
-- [ ] Talk UI polish: clearer empty state, example sentences that fill the type box (never auto-send)
+- [x] `Talk.tsx`: remove the mode tabs; one input; fall back to Ask on `unknown`/`ask_business`
+- [x] Talk UI polish: clearer empty state, example sentences that fill the type box (never auto-send)
 - [ ] Tests: `pytest` (api/tests: 540 pass after the backend step) (api/tests), `npx vitest run`, `npm run build`
 - [ ] Check in Chrome with `docker compose up --build` (no .env), Talk open beside a page
 - [ ] PR to main, merge

@@ -31,19 +31,43 @@ describe('Talk follow-up input', () => {
     mocks.transcribeAudio.mockReset()
   })
 
-  it('routes Ask mode to the read-only endpoint and retains its conversation', async () => {
+  it('sends report questions to Ask Munshi and keeps its conversation', async () => {
+    mocks.interpret.mockResolvedValue({ intent: 'ask_business', reply_ta: '', reply_en: 'Needs AI.' })
     render(<Talk />)
-    fireEvent.click(screen.getByRole('button', { name: 'Ask Munshi' }))
+    expect(screen.queryByRole('button', { name: 'Ask Munshi' })).toBeNull() // one input, no mode tabs
     fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
-    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'What is the selling price?' } })
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Last week evlo vithom?' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await screen.findByText('The selling price is ₹320.')
-    expect(mocks.askMunshi).toHaveBeenCalledWith('What is the selling price?', undefined)
-    expect(mocks.interpret).not.toHaveBeenCalled()
+    expect(mocks.askMunshi).toHaveBeenCalledWith('Last week evlo vithom?', undefined)
+    mocks.interpret.mockResolvedValue({ intent: 'unknown', reply_ta: '', reply_en: 'Please clarify.' })
     fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
     fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'And its cost?' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(mocks.askMunshi).toHaveBeenCalledWith('And its cost?', 'ask-session'))
+  })
+
+  it('keeps counter answers on the counter path and shows the counter reply if Ask Munshi is down', async () => {
+    mocks.interpret.mockResolvedValueOnce({ intent: 'ask_stock', reply_ta: 'Showcase-la 2, godown-la 8.', reply_en: 'Showcase 2, godown 8.' })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'PVC pipe evlo irukku?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('Showcase 2, godown 8.')
+    expect(mocks.askMunshi).not.toHaveBeenCalled()
+    mocks.interpret.mockResolvedValueOnce({ intent: 'ask_business', reply_ta: '', reply_en: 'This question needs AI.' })
+    mocks.askMunshi.mockRejectedValueOnce(new Error('Groq key not set'))
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'Who owes me the most?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('This question needs AI.')
+  })
+
+  it('fills the type box from an example without sending it', () => {
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Who owes me the most?' }))
+    expect((screen.getByLabelText('Type what happened') as HTMLInputElement).value).toBe('Who owes me the most?')
+    expect(mocks.interpret).not.toHaveBeenCalled()
   })
 
   it('routes an unrecognized operation into the approved tool workflow', async () => {

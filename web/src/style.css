@@ -1139,3 +1139,13 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 .stock-table tbody td:nth-child(8) { min-width:9rem; white-space:normal; } /* supplier */
 .perf-bands .transaction-table { min-width:0; }
 .card-top > button, .card-top > .row-actions button { white-space:nowrap; }
+
+/* Talk: one input. Example sentences fill the type box; they never send by themselves. */
+.example-groups { display:grid; gap:16px; width:min(100%,560px); margin-top:22px; text-align:left; }
+.example-group > span { display:block; margin-bottom:8px; color:var(--color-muted); font-size:13px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
+.example-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.example-chip { min-height:48px; padding:8px 16px; border:1px solid var(--color-border); border-radius:999px; background:var(--color-surface); color:var(--color-ink); font-size:16px; text-align:left; transition:background .15s, border-color .15s; }
+.example-chip:hover:not(:disabled) { border-color:var(--color-brand); background:var(--color-secondary); }
+.example-chip:focus-visible { outline:2px solid var(--color-brand); outline-offset:2px; }
+.example-chip:disabled { opacity:.5; }
+.welcome .example-note { margin-top:14px; color:var(--color-muted); font-size:14px; }

@@ -1229,3 +1229,11 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
   .stock-search { flex-wrap:wrap; }
   .stock-search input { flex:1 1 100%; min-width:0; }
 }
+
+/* Action chips: soft tint + dark text of the same hue (contrast >= 7:1). Amber = order from supplier,
+   green = bring from godown, rust = both, grey = nothing to do. */
+.action-chip { border:1px solid transparent; font-weight:650; }
+.action-chip.reorder { background:#fdf1dc; color:#6b4208; border-color:#f1d29b; }
+.action-chip.move { background:#e3f1e8; color:#1b5236; border-color:#bcdcc8; }
+.action-chip.both { background:#fbe7de; color:#7d3414; border-color:#efc3ae; }
+.action-chip.ok { background:#eef1ee; color:#46564d; border-color:#d9e0da; }

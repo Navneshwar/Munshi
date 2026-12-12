@@ -35,7 +35,8 @@ Any value not clearly said must be null. Never guess."""
 # Providers use the existing chat-completions contract. Groq stays first; Gemini is its fallback.
 # (key variable, address, model variable, default model).
 PROVIDERS = [
-    ("GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "GROQ_MODEL", "openai/gpt-oss-120b"),
+    # The counter parser is a short, strict-JSON job: a small fast model. Ask Munshi keeps GROQ_MODEL (large).
+    ("GROQ_API_KEY", "https://api.groq.com/openai/v1/chat/completions", "GROQ_PARSER_MODEL", "openai/gpt-oss-20b"),
     ("GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "GEMINI_MODEL", "gemini-2.5-flash"),
     ("OPENAI_API_KEY", "https://api.openai.com/v1/chat/completions", "OPENAI_MODEL", "gpt-4o-mini"),
 ]

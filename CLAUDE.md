@@ -146,7 +146,9 @@ Source: shop-visit deliverables in `Munshi-review-for-finals/` (4 PDFs, outside 
 - **Understanding:** the LLM parser is the main path: Groq (`GROQ_API_KEY`), else Gemini
   (`GEMINI_API_KEY`), else local Ollama. The rule parser (`parser_rules.py`) is the fallback when no
   key is set, the provider fails or a free-tier rate limit is hit. Both parsers return the same JSON.
-  The LLM may only pick items and categories from the shop's own data.
+  The LLM may only pick items and categories from the shop's own data. Routing (12 Dec 2026): the counter parser uses a
+  small model (`GROQ_PARSER_MODEL`, default `openai/gpt-oss-20b`); Ask Munshi uses `GROQ_MODEL` (large). Speech-to-text gets
+  the shop's top 40 product names plus customers and suppliers as a hint (Sarvam `keyterms`, Whisper `prompt`).
 - **Embeddings / vector search:** Gemini embeddings (`GEMINI_API_KEY`, free tier), stored in SQLite and
   compared in memory (300 to 3,000 items fit). No pgvector. No key means rapidfuzz only.
 - **No paid-only providers** (OpenAI support may stay in code but is not used in the finale).

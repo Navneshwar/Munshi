@@ -141,3 +141,38 @@ def test_tts_sends_tamil_to_sarvam_and_returns_mp3(monkeypatch):
     assert result.body == b"mp3-bytes" and result.media_type == "audio/mpeg"
     assert FakeClient.last["url"] == "https://api.sarvam.ai/text-to-speech"
     assert FakeClient.last["json"]["language_code"] == "ta-IN" and FakeClient.last["json"]["model"] == "bulbul:v3"
+
+
+def test_sarvam_gets_the_shop_vocabulary_as_keyterms(monkeypatch):
+    import json
+    monkeypatch.setenv("VOICE_STT_PROVIDER", "sarvam")
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-not-real")
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(main, "stt_vocabulary", lambda db: ["Fan Belt A42", "Murugan"])
+    asyncio.run(main.stt(request_with_audio()))
+    assert json.loads(FakeClient.last["data"]["keyterms"]) == ["Fan Belt A42", "Murugan"]
+
+
+def test_groq_gets_the_shop_vocabulary_as_prompt(monkeypatch):
+    monkeypatch.setenv("VOICE_STT_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test-not-real")
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(main, "stt_vocabulary", lambda db: ["Fan Belt A42", "Murugan"])
+    asyncio.run(main.stt(request_with_audio()))
+    assert FakeClient.last["data"]["prompt"] == "Fan Belt A42, Murugan"
+
+
+def test_no_vocabulary_means_no_keyterms(monkeypatch):
+    monkeypatch.setenv("VOICE_STT_PROVIDER", "sarvam")
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-not-real")
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    asyncio.run(main.stt(request_with_audio()))
+    assert "keyterms" not in FakeClient.last["data"]
+
+
+def test_the_counter_parser_uses_a_small_model_by_default(monkeypatch):
+    from app import parser_llm
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test-not-real")
+    monkeypatch.delenv("GROQ_PARSER_MODEL", raising=False)
+    monkeypatch.setenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    assert parser_llm.provider()[2] == "openai/gpt-oss-20b"

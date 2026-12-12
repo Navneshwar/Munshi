@@ -554,7 +554,9 @@ button:disabled { opacity: .6; cursor: pointer; }
   border-color:#ccd9cf;
   box-shadow:0 4px 14px #1c29220a;
 }
-.talk-controls .keyboard-hint { margin:0; color:var(--color-muted); font-size:15px; font-weight:450; }
+.talk-controls .keyboard-hint { display:none; margin:0; color:var(--color-muted); font-size:15px; font-weight:450; }
+/* Shortcuts only where there is a keyboard and a mouse; a phone has neither. */
+@media (hover:hover) and (pointer:fine) { .talk-controls .keyboard-hint { display:block; } }
 .side-nav-group button:active, .bottom-nav button:active, .quick-actions button:active,
 .row-actions button:active { transform:translateY(1px); }
 
@@ -1144,7 +1146,7 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 
 /* Talk: one input. Example sentences fill the type box; they never send by themselves. */
 .example-groups { display:grid; gap:16px; width:min(100%,560px); margin-top:22px; text-align:left; }
-.example-group > span { display:block; margin-bottom:8px; color:var(--color-muted); font-size:13px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
+.example-group > span { display:block; margin-bottom:8px; color:var(--color-muted); font-size:15px; font-weight:700; }
 .example-chips { display:flex; flex-wrap:wrap; gap:8px; }
 .example-chip { min-height:48px; padding:8px 16px; border:1px solid var(--color-border); border-radius:999px; background:var(--color-surface); color:var(--color-ink); font-size:16px; text-align:left; transition:background .15s, border-color .15s; }
 .example-chip:hover:not(:disabled) { border-color:var(--color-brand); background:var(--color-secondary); }
@@ -1171,3 +1173,17 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 .balance-tile.actionable { transition:background-color .15s ease,border-color .15s ease,transform .1s ease-out; }
 .balance-tile.actionable:active { transform:scale(.98); }
 @media (prefers-reduced-motion:reduce) { .balance-tile.actionable { transition:none; } }
+
+/* Talk: one switch for spoken replies, at the top, instead of a button on every reply. */
+.talk-toolbar { display:flex; justify-content:flex-end; padding:4px 16px 0; }
+.voice-switch { min-height:48px; display:inline-flex; align-items:center; gap:10px; padding:0 8px; border:0; background:transparent; color:var(--color-ink); font-size:16px; font-weight:650; }
+.voice-switch-track { position:relative; width:44px; height:26px; border-radius:999px; background:#b9c2bb; transition:background-color .15s; }
+.voice-switch-track i { position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; transition:transform .15s; }
+.voice-switch[aria-checked="true"] .voice-switch-track { background:var(--color-accent); }
+.voice-switch[aria-checked="true"] .voice-switch-track i { transform:translateX(18px); }
+.voice-switch:focus-visible { outline:2px solid var(--color-brand); outline-offset:2px; border-radius:10px; }
+@media (prefers-reduced-motion:reduce) { .voice-switch-track, .voice-switch-track i { transition:none; } }
+/* Welcome screen: centred when there is room, starts at the top (and scrolls) when the screen is short, instead of losing its top. */
+.welcome { flex:0 0 auto; margin-block:auto; justify-content:flex-start; }
+/* Short phone screens: give the room to the words and the example sentences, not the big mark. */
+@media (max-height:760px) { .welcome-mark { display:none; } .welcome h2 { margin-top:0; font-size:26px; } .welcome p { font-size:17px; } .example-groups { margin-top:14px; } }

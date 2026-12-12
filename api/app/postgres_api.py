@@ -957,8 +957,16 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
                 return {"intent": "unknown", "reply_ta": "Indha product-oda Brand / Company enna?",
                         "reply_en": "What is the product's Brand / Company?", "_clarification_slots": parsed}
             from .voice_mutations import propose_operations
-            return propose_operations(db, {"operations": [{"action": "product_create", "parameters": {
+            result = propose_operations(db, {"operations": [{"action": "product_create", "parameters": {
                 "name": name, "brand": parsed["brand"], "base_unit": parsed.get("unit") or "pcs"}}]}, commit=False)
+            # Same name under another brand is allowed, but the owner should know before confirming.
+            same_name = _all(db, """SELECT name,brand FROM products WHERE shop_id=:shop AND status='active'
+                AND lower(btrim(name))=lower(btrim(:name)) ORDER BY brand""", shop=_shop(db), name=name)
+            if same_name and result.get("proposal"):
+                brands = ", ".join(row["brand"] or "no brand" for row in same_name)
+                result = {**result, "reply_ta": f"{same_name[0]['name']} already irukku ({brands}). " + result.get("reply_ta", ""),
+                          "reply_en": f"{same_name[0]['name']} already exists ({brands}). " + result.get("reply_en", "")}
+            return result
         entity_type = "product" if intent == "add_item" else "customer" if intent == "add_customer" else "supplier"
         payload = {"type": intent, "name": name, "phone": parsed.get("phone") or parsed.get("whatsapp")}
         prop = _save_voice_proposal(db, intent, entity_type, uuid.uuid4(), payload)

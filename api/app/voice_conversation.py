@@ -60,7 +60,7 @@ class ToolArguments(BaseModel):
 
 TOOLS = {
     "receipts": "Recent original physical receipts, with receipt IDs and current batch totals. Find and clarify the exact receipt before receipt_correct; sold/transferred batches cannot be corrected.",
-    "finance_summary": "Verified capital, operating profit/loss and cost-coverage summary for year/month or all_time. Distinguish capital from revenue and unknown costs from zero.",
+    "finance_summary": "Profit or loss: sales, cost of goods sold (from purchase costs), expenses and profit for the last N days, a year/month, or all_time. Use it for any profit, loss, laabam or nashtam question. Distinguish capital from revenue and unknown costs from zero.",
     "finance_ledger": "Recent opening capital, contributions, withdrawals and operating expenses.",
     "purchase_bill_payments": "Payment allocation history for a supplier purchase bill. Requires purchase bill record_id.",
     "inventory_reconciliation": "Read-only discrepancy check between stock balances and stock lots.",
@@ -130,7 +130,8 @@ def execute_tool(db, name: str, raw: dict):
             JOIN stock_locations l ON l.shop_id=m.shop_id AND l.id=b.location_id
             WHERE m.shop_id=:shop AND m.movement_type='receipt' AND (:q='' OR p.name ILIKE :pattern)
             ORDER BY m.created_at DESC,m.id DESC LIMIT 50""", shop=api._shop(db),q=args.query,pattern=f"%{args.query}%"),
-        "finance_summary": lambda: finance_routes.finance_summary(year=args.year, month=args.month, all_time=args.all_time, db=db),
+        "finance_summary": lambda: (finance.summary(db, 0, 0, days=args.days) if "days" in raw and not (args.year or args.month or args.all_time)
+                                    else finance_routes.finance_summary(year=args.year, month=args.month, all_time=args.all_time, db=db)),
         "finance_ledger": lambda: finance.ledger(db, 50),
         "purchase_bill_payments": lambda: payments.purchase_bill_payment_history(db, args.record_id),
         "inventory_reconciliation": lambda: inventory.reconcile_inventory(db),
@@ -208,7 +209,11 @@ Never claim a change was made or that an order was physically received. Never pr
 Keep answers concise, in plain sentences. Never use Markdown tables, pipes, bold markers or tool names in replies.
 For lists, put one item per line. Include the product name, brand, unit and stock location when relevant.
 Mention missing information and limited record windows. For weather or unrelated questions, explain that you can help with shop records.
-Return a natural answer only after retrieving relevant facts. If you cannot retrieve them, say so."""
+Return a natural answer only after retrieving relevant facts. If you cannot retrieve them, say so.
+Always call a tool before answering a question about the shop; never ask which product when the question is about the whole shop or a period.
+Periods: today = days 1, last week = days 7, this month or last 30 days = days 30.
+Tanglish: vithom, vithen, vittaan, vittom, vikkala, sale aagala = sold / not sold; evlo, evvalavu = how much;
+ethana, eththanai = how many; nashtam = loss; laabam = profit; kadan, udhaar = credit owed; kudukkanum = has to pay."""
 
 # Sent only when the question may change something (see WRITE_WORDS); read questions save these tokens.
 WRITE_RULES = """
@@ -359,7 +364,7 @@ def _model(messages):
         if name == "product_information":
             fields.append("section")
         if name == "finance_summary":
-            fields = ["year", "month", "all_time"]
+            fields = ["days", "year", "month", "all_time"]
         if name == "profit_estimate":
             fields.extend(["quantity", "selling_price"])
         if name == "search_products":
@@ -469,11 +474,20 @@ def answer(db, message: str, history: list[dict]):
     messages = [{"role": "system", "content": system}, *context, {"role": "user", "content": message}]
     sources = []
     call_count = model_calls = 0
+    nudged = False
     try:
-        for _ in range(4):
+        for _ in range(5):  # 4 rounds of tools, plus one nudge
             model_calls += 1
             reply = _model(messages)
             calls = reply.get("tool_calls") or []
+            content = str(reply.get("content") or "").strip()
+            is_question = content.endswith("?") and len(content) <= 400
+            if not calls and not sources and not nudged and not is_question:
+                # The model answered from nothing (not a clarifying question): ask once more, telling it to fetch the facts first.
+                nudged = True
+                messages.append({"role": "assistant", "content": reply.get("content") or ""})
+                messages.append({"role": "user", "content": "Use the tools to look this up in the shop records first, then answer."})
+                continue
             if not calls:
                 if not sources:
                     clarification = str(reply.get("content") or "").strip()

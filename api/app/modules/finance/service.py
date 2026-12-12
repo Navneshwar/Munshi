@@ -1,6 +1,7 @@
 """Cash capital ledger and a transparent, cost-aware operating P&L summary."""
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from uuid import UUID
 
@@ -73,10 +74,15 @@ def add_entry(db: Session, *, entry_type: str, amount: Decimal, reason: str,
             "category": category, "occurred_at": occurred_at}
 
 
-def summary(db: Session, year: int, month: int, all_time: bool = False) -> dict:
+def summary(db: Session, year: int, month: int, all_time: bool = False, days: int | None = None) -> dict:
+    """days: the last N days including today (Asia/Kolkata), instead of a calendar month."""
     shop = _shop(db)
-    start = date(year, month, 1)
-    end = date(year + (month == 12), month % 12 + 1, 1)
+    if days:
+        end = datetime.now(ZoneInfo("Asia/Kolkata")).date() + timedelta(days=1)
+        start = end - timedelta(days=days)
+    else:
+        start = date(year, month, 1)
+        end = date(year + (month == 12), month % 12 + 1, 1)
     opening_row = db.execute(text("SELECT amount,occurred_at FROM capital_entries WHERE shop_id=:shop AND entry_type='opening'"),
                              {"shop": shop}).mappings().first()
     opening = opening_row["amount"] if opening_row else None

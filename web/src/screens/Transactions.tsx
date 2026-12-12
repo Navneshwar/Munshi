@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getBills, getCustomers, getPayments, getPurchases, getSuppliers, type Bill, type CustomerProfile, type Payment, type PurchaseBill, type RecordId, type SupplierProfile } from '../api'
 import DataButtons from '../components/DataButtons'
 import Pagination from '../components/Pagination'
+import { money } from '../components/ui'
 
 type Filter = 'all' | 'sales' | 'purchases' | 'payments'
 type Row = { id: string; group: Exclude<Filter, 'all'>; date: string; type: string; reference: string; party: string; amount: number; status: string; detail: string }
@@ -40,7 +41,7 @@ export default function Transactions() {
     {busy && rows.length === 0 && <p className="status-card">Loading transactions…</p>}
     {error && <div className="error-card" role="alert">{error} <button onClick={() => void refresh()}>Try again</button></div>}
     {!busy && !error && visibleRows.length === 0 && <p className="empty-card">No {filter === 'all' ? '' : `${filter} `}transactions recorded.</p>}
-    {visibleRows.length > 0 && <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Date</th><th>Type</th><th>Reference</th><th>Party</th><th>Amount</th><th>Status</th></tr></thead><tbody>{pageRows.map(row => <tr key={row.id}><td>{formatDate(row.date)}</td><td><strong>{row.type}</strong><small>{row.detail}</small></td><td>{row.reference}</td><td>{row.party}</td><td>₹{row.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</td><td><span className="transaction-status">{row.status}</span></td></tr>)}</tbody></table></div>}
+    {visibleRows.length > 0 && <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Date</th><th>Type</th><th>Reference</th><th>Party</th><th>Amount</th><th>Status</th></tr></thead><tbody>{pageRows.map(row => <tr key={row.id}><td>{formatDate(row.date)}</td><td><strong>{row.type}</strong><small>{row.detail}</small></td><td>{row.reference}</td><td>{row.party}</td><td>{money(Number(row.amount))}</td><td><span className="transaction-status">{row.status}</span></td></tr>)}</tbody></table></div>}
     <Pagination total={visibleRows.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
   </section>
 }

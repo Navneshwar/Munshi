@@ -28,6 +28,9 @@ export function LineChart({ points, unit, granularity = 'day', title }: { points
   const y = (value: number) => 100 - value / (4 * step) * 100
   const line = points.map((p, i) => `${x(i)},${y(p.value)}`).join(' ')
   const every = Math.max(1, Math.ceil(points.length / 8))
+  const shown = points.map((_, i) => i % every === 0 || i === points.length - 1)
+  // Every other shown label (never the first or last) is "minor"; CSS hides minor labels when the chart is narrow.
+  const minor = (i: number) => i > 0 && i < points.length - 1 && shown.slice(0, i).filter(Boolean).length % 2 === 1
   const current = active === null ? null : points[active]
   const yTitle = unit.kind === 'inr' ? 'Amount (₹)' : `Quantity (${unit.label})`
   return <figure className="line-chart" aria-label={title}>
@@ -46,7 +49,7 @@ export function LineChart({ points, unit, granularity = 'day', title }: { points
       </div>
       <div />
       <div />
-      <div className="line-chart-xaxis" aria-hidden="true">{points.map((p, i) => i % every === 0 || i === points.length - 1 ? <span key={p.date} style={{ left: `${x(i)}%` }}>{pointLabel(p.date, granularity)}</span> : null)}</div>
+      <div className="line-chart-xaxis" aria-hidden="true">{points.map((p, i) => shown[i] ? <span key={p.date} className={minor(i) ? 'minor' : undefined} style={{ left: `${x(i)}%` }}>{pointLabel(p.date, granularity)}</span> : null)}</div>
     </div>
     <figcaption className="line-chart-xtitle">{granularity === 'month' ? 'Month' : 'Date'}</figcaption>
   </figure>

@@ -258,10 +258,9 @@ describe('main navigation', () => {
     })
 
     for (const destination of [
-      'Customers',
-      'Suppliers',
-      'Business',
-      'Credit & payments',
+      'People',
+      'Credit',
+      'Transactions',
       'Settings',
     ]) {
       expect(
@@ -269,8 +268,8 @@ describe('main navigation', () => {
       ).toBeTruthy()
     }
 
-    // Merged into Items, Suppliers, Billing, Business, Follow-ups and Settings.
-    for (const merged of ['Catalogue', 'Product info', 'Purchasing', 'Transactions', 'Capital & P&L', 'Reminders', 'Import & export', 'Audit Logs']) {
+    // Shown as sections of Items, People, Follow-ups, Settings, or the business report opened from Home.
+    for (const merged of ['Catalogue', 'Product info', 'Suppliers', 'Purchasing', 'Business', 'Intelligence', 'Capital & P&L', 'Reminders', 'Import & export', 'Audit Logs']) {
       expect(within(workspace).queryByRole('button', { name: merged })).toBeNull()
     }
 
@@ -298,10 +297,7 @@ describe('main navigation', () => {
     fireEvent.click(
       within(
         screen.getByRole('navigation', { name: 'Workspace navigation' }),
-      ).getByRole('button', { name: 'Billing' }),
-    )
-    fireEvent.click(
-      within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Transactions' }),
+      ).getByRole('button', { name: 'Transactions' }),
     )
 
     expect(
@@ -636,14 +632,16 @@ describe('main navigation', () => {
     ).toBe('true')
   })
 
-  it('keeps Talk closed alongside the Intelligence screen until requested', async () => {
+  it('opens the business report from Home, with capital and P&L on the same screen, and keeps Talk closed', async () => {
     render(<App />)
 
-    fireEvent.click(
-      within(
-        screen.getByRole('navigation', { name: 'Workspace navigation' }),
-      ).getByRole('button', { name: 'Business' }),
-    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Business report' }))
+
+    expect(await screen.findByRole('heading', { name: 'Capital & P&L' })).toBeTruthy()
+    expect(
+      within(screen.getByRole('navigation', { name: 'Workspace navigation' }))
+        .getByRole('button', { name: 'Dashboard' }).getAttribute('aria-current'),
+    ).toBe('page')
 
     expect(
       await screen.findByRole('heading', {
@@ -685,15 +683,17 @@ describe('main navigation', () => {
       name: 'Workspace navigation',
     })
 
-    fireEvent.click(within(nav).getByRole('button', { name: 'Suppliers' }))
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Purchasing' }))
+    window.history.pushState(null, '', '#purchases')
+    window.dispatchEvent(new PopStateEvent('popstate'))
 
     expect(
       await screen.findByRole('heading', { name: 'Purchases' }),
     ).toBeTruthy()
 
-    expect(window.location.hash).toBe('#purchases')
-
+    // Purchases sit with the suppliers on the People screen, with no sub-tab row.
+    expect(screen.getByRole('heading', { name: 'Suppliers' })).toBeTruthy()
+    expect(within(nav).getByRole('button', { name: 'People' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.queryByRole('navigation', { name: 'Sections' })).toBeNull()
     expect(
       screen.queryByRole('navigation', { name: 'Shop operations' }),
     ).toBeNull()
@@ -708,8 +708,9 @@ describe('main navigation', () => {
       name: 'Workspace navigation',
     })
 
+    // Requests and reminders are one screen.
     fireEvent.click(within(nav).getByRole('button', { name: 'Follow-ups' }))
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Reminders' }))
+    expect(await screen.findByRole('heading', { name: 'Requests' })).toBeTruthy()
 
     expect(
       await screen.findByRole('heading', {
@@ -729,7 +730,7 @@ describe('main navigation', () => {
     fireEvent.click(within(nav).getByRole('button', { name: 'Talk with Munshi' }))
     expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
 
-    fireEvent.click(within(nav).getByRole('button', { name: 'Customers' }))
+    fireEvent.click(within(nav).getByRole('button', { name: 'People' }))
 
     expect(screen.getByRole('dialog', { name: 'Talk to Munshi' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Customers' })).toBeTruthy()
@@ -742,14 +743,14 @@ describe('main navigation', () => {
     const nav = screen.getByRole('navigation', { name: 'Workspace navigation' })
     const search = within(nav).getByRole('searchbox', { name: 'Search tabs' })
     fireEvent.change(search, { target: { value: 'udhaar' } })
-    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['Credit & payments'])
+    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['Credit'])
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(window.location.hash).toBe('#payments-credit')
     expect((search as HTMLInputElement).value).toBe('')
     fireEvent.change(search, { target: { value: 'zzz' } })
     expect(within(nav).getByRole('status').textContent).toContain('No tab matches')
     fireEvent.keyDown(search, { key: 'Escape' })
-    expect(within(nav).getAllByRole('button').length).toBe(10)
+    expect(within(nav).getAllByRole('button').length).toBe(9)
   })
 
   it('tab search finds a page inside a merged tab and opens that page', async () => {
@@ -761,7 +762,7 @@ describe('main navigation', () => {
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(window.location.hash).toBe('#import-export')
     expect(within(nav).getByRole('button', { name: 'Settings' }).getAttribute('aria-current')).toBe('page')
-    const sections = screen.getByRole('navigation', { name: 'Sections' })
-    expect(within(sections).getByRole('button', { name: 'Import & export' }).getAttribute('aria-pressed')).toBe('true')
+    // The page searched for comes first on the shared screen.
+    expect(document.querySelector('.stacked-screens > div')?.id).toBe('import-export')
   })
 })

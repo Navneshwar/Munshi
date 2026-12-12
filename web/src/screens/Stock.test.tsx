@@ -154,4 +154,17 @@ describe('Stock for a brand-new shop', () => {
     expect(screen.getByRole('button', { name: 'Download CSV template' })).toBeTruthy()
     expect(screen.getByLabelText('Import products file')).toBeTruthy()
   })
+
+  it('opens the details of the product on that row', async () => {
+    const base = { name: 'x', size: null, unit: 'pcs', price_inr: 10, reorder_level: 5, supplier: 'Ravi', low: false, showcase: 1, godown: 2, total: 3 }
+    mocks.getInventory.mockReset().mockResolvedValue([{ ...base, id: 7, label: 'Hinge 3 inch' }])
+    mocks.getInventoryAttention.mockReset().mockResolvedValue([])
+    mocks.getMovements.mockReset().mockResolvedValue([])
+    mocks.getSuppliers.mockReset().mockResolvedValue([])
+    const onDetails = vi.fn()
+    render(<Stock onPurchase={vi.fn()} onDetails={onDetails} />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'All inventory (1)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(onDetails).toHaveBeenCalledWith(7)
+  })
 })

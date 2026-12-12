@@ -10,6 +10,7 @@ import Modules, { type ModuleArea } from './screens/Modules'
 import Business from './screens/Business'
 import Transactions from './screens/Transactions'
 import Finance from './screens/Finance'
+import ProductInfo from './screens/ProductInfo'
 import type { RecordId } from './api'
 
 type Page =
@@ -83,7 +84,6 @@ const tabs: Destination[] = ['Home', 'Talk', 'Billing', 'Stock', 'Requests']
 
 const moduleAreas: Partial<Record<Page, ModuleArea>> = {
   Catalogue: 'catalogue',
-  'Product information': 'product-info',
   Purchases: 'purchases',
   'Payments & credit': 'payments',
   'Import & export': 'data',
@@ -91,29 +91,33 @@ const moduleAreas: Partial<Record<Page, ModuleArea>> = {
   'Audit logs': 'logs',
 }
 
-// Merged tabs: the first page is the one in the side menu; the rest open from a row of buttons on top of it.
+// Pages that share one screen: the first is the side-menu entry, the others are sections on the same screen.
+// No sub-tabs: the page that was asked for is shown first, the rest follow below it.
 const sections: Page[][] = [
-  ['Stock', 'Catalogue', 'Product information'],
-  ['Suppliers', 'Purchases'],
-  ['Billing', 'Transactions'],
-  ['Intelligence', 'Finance'],
+  ['Stock', 'Product information', 'Catalogue'],
+  ['Customers', 'Suppliers', 'Purchases'],
   ['Requests', 'Reminders'],
+  ['Intelligence', 'Finance'],
   ['Settings', 'Import & export', 'Audit logs'],
 ]
 
 const sectionOf = (page: Page) => sections.find(group => group.includes(page)) ?? [page]
 
-// Side-menu name of a merged tab, when it differs from its first page's own name.
+// The business report opens from Home, so Home stays highlighted there.
+const menuEntry = (page: Page): Page => sectionOf(page)[0] === 'Intelligence' ? 'Home' : sectionOf(page)[0]
+
+// Side-menu name, when it differs from the page's own name.
 const sectionLabels: Partial<Record<Destination, string>> = {
   Stock: 'Items',
-  Intelligence: 'Business',
+  Customers: 'People',
   Requests: 'Follow-ups',
+  'Payments & credit': 'Credit',
 }
 
 const navGroups: { label: string; destinations: Destination[] }[] = [
-  { label: 'Workspace', destinations: ['Home', 'Talk', 'Stock'] },
-  { label: 'Records', destinations: ['Suppliers', 'Customers'] },
-  { label: 'Operations', destinations: ['Billing', 'Requests', 'Payments & credit', 'Intelligence'] },
+  { label: 'Workspace', destinations: ['Home', 'Talk', 'Stock', 'Billing'] },
+  { label: 'People', destinations: ['Customers', 'Requests'] },
+  { label: 'Money', destinations: ['Payments & credit', 'Transactions'] },
   { label: 'Manage', destinations: ['Settings'] },
 ]
 
@@ -163,9 +167,10 @@ const matchesPage = (page: Destination, query: string) => {
   return words.every(word => text.includes(word))
 }
 
-// A merged tab matches when any of its pages does.
-const matchesNav = (name: Destination, query: string) =>
-  (name === 'Talk' ? [name] : sectionOf(name)).some(page => matchesPage(page, query))
+const pagesUnder = (name: Destination): Destination[] => name === 'Talk' ? [name] : pages.filter(page => menuEntry(page) === name)
+
+// A menu entry matches when any page on its screen does.
+const matchesNav = (name: Destination, query: string) => pagesUnder(name).some(page => matchesPage(page, query))
 
 const slug = (page: Page) => page.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
@@ -183,6 +188,7 @@ export default function App() {
   const [voiceRevision, setVoiceRevision] = useState(0)
   const [talkRatio, setTalkRatio] = useState(0.5)
   const [purchaseProductId, setPurchaseProductId] = useState<RecordId | null>(null)
+  const [detailId, setDetailId] = useState<RecordId | null>(null)
   const [creditTarget, setCreditTarget] = useState<{ kind: 'customer' | 'supplier'; id?: RecordId } | null>(null)
 
   const workspaceRef = useRef<HTMLDivElement>(null)
@@ -248,39 +254,63 @@ export default function App() {
     navigate('Payments & credit')
   }
 
+  const modules = (name: Page) => (
+    <Modules standalone initialArea={moduleAreas[name]} initialProductId={name === 'Purchases' ? purchaseProductId : null} initialCreditTarget={name === 'Payments & credit' ? creditTarget : null} onNavigate={navigate} />
+  )
+
+  const people = (
+    <People
+      initialKind={active === 'Customers' ? 'customers' : 'suppliers'}
+      onOpenCredit={openCredit}
+      onKindChange={kind => navigate(kind === 'suppliers' ? 'Suppliers' : 'Customers')}
+    />
+  )
+
+  // Every section a shared screen can show; a missing entry is not shown (Purchases only with suppliers, Product information only when asked).
+  const parts: Partial<Record<Page, React.ReactNode>> = {
+    Stock: <Stock onPurchase={productId => { setPurchaseProductId(productId); navigate('Purchases') }} onDetails={productId => { setDetailId(productId); navigate('Product information') }} />,
+    ...(active === 'Product information' ? {
+      'Product information': (
+        <section className="data-screen">
+          <div className="screen-heading"><div><span className="eyebrow">ITEM DETAILS</span><h2>Product information</h2></div><button className="refresh" onClick={() => navigate('Stock')}>Close</button></div>
+          <ProductInfo productId={detailId} />
+        </section>
+      ),
+    } : {}),
+    Catalogue: modules('Catalogue'),
+    ...(active === 'Customers' ? { Customers: people } : { Suppliers: people, Purchases: modules('Purchases') }),
+    Requests: <Requests />,
+    Reminders: modules('Reminders'),
+    Intelligence: <Business />,
+    Finance: <Finance />,
+    Settings: <Settings onBack={() => navigate('Home')} />,
+    'Import & export': modules('Import & export'),
+    'Audit logs': modules('Audit logs'),
+  }
+
+  const group = sectionOf(active)
   const page =
     active === 'Home'
       ? <Dashboard onNavigate={navigate} onOpenBalance={kind => openCredit(kind)} />
       : active === 'Billing'
         ? <Billing />
-        : active === 'Stock'
-          ? <Stock onPurchase={productId => { setPurchaseProductId(productId); navigate('Purchases') }} />
-          : active === 'Requests'
-            ? <Requests />
-            : active === 'People' || active === 'Customers' || active === 'Suppliers'
-              ? (
-                <People
-                  initialKind={active === 'Suppliers' ? 'suppliers' : 'customers'}
-                  onOpenCredit={openCredit}
-                  onKindChange={kind =>
-                    navigate(kind === 'suppliers' ? 'Suppliers' : 'Customers')
-                  }
-                />
-              )
-              : active === 'Business' || active === 'Intelligence'
-                ? <Business />
-                : active === 'Transactions'
-                  ? <Transactions />
-                  : active === 'Finance'
-                    ? <Finance />
-                  : active === 'Settings'
-                    ? <Settings onBack={() => navigate('Home')} />
-                    : <Modules standalone initialArea={moduleAreas[active]} initialProductId={active === 'Purchases' ? purchaseProductId : null} initialCreditTarget={active === 'Payments & credit' ? creditTarget : null} onNavigate={navigate} />
+        : active === 'Transactions'
+          ? <Transactions />
+          : group.length === 1
+            ? modules(active)
+            : (
+              <div className="data-screen stacked-screens">
+                {[active, ...group.filter(name => name !== active)].filter(name => parts[name]).map(name => (
+                  <div id={slug(name)} key={name}>{parts[name]}</div>
+                ))}
+              </div>
+            )
 
   // A new tab starts at its top; with Talk docked the panels wrapper is what scrolls, and it is not remounted.
   useEffect(() => {
     workspaceRef.current?.scrollTo?.(0, 0)
-  }, [active])
+    document.querySelector('.stacked-screens')?.scrollTo?.(0, 0)
+  }, [active, detailId])
 
   useEffect(() => {
     const syncPage = () => setActive(pageFromHash())
@@ -348,7 +378,7 @@ export default function App() {
           const first = navGroups.flatMap(group => group.destinations).find(name => matchesNav(name, navQuery))
           if (!first) return
           if (first === 'Talk') setTalkOpen(true)
-          else navigate(sectionOf(first).find(page => matchesPage(page, navQuery)) ?? first)
+          else navigate((pagesUnder(first).find(page => matchesPage(page, navQuery)) ?? first) as Page)
           setNavQuery('')
         }}
       />
@@ -408,7 +438,7 @@ export default function App() {
             <h2>{group.label}</h2>
 
             {group.destinations.map(name => {
-              const selected = name !== 'Talk' && sectionOf(active)[0] === name
+              const selected = name !== 'Talk' && menuEntry(active) === name
               const talkSelected = name === 'Talk' && talkOpen
 
               return (
@@ -497,16 +527,7 @@ export default function App() {
           />
         )}
 
-        <div className="screen-content" key={`${active}-${voiceRevision}`}>
-          {sectionOf(active).length > 1 && (
-            <nav className="section-tabs" aria-label="Sections">
-              {sectionOf(active).map(name => (
-                <button key={name} aria-pressed={active === name} onClick={() => navigate(name)}>
-                  {navLabels[name]}
-                </button>
-              ))}
-            </nav>
-          )}
+        <div className="screen-content" key={`${sectionOf(active)[0]}-${active === 'Customers' ? 'c' : 's'}-${voiceRevision}`}>
           {page}
         </div>
       </div>

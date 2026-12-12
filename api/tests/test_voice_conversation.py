@@ -283,3 +283,9 @@ def test_finance_summary_can_cover_the_last_n_days(monkeypatch):
     monkeypatch.setattr(finance, "summary", lambda db, year, month, all_time=False, days=None: seen.update(days=days) or {"ok": 1})
     voice.execute_tool(SimpleNamespace(info={"shop_id": uuid4()}), "finance_summary", {"days": 7})
     assert seen["days"] == 7
+
+
+def test_the_spoken_tamil_line_is_split_from_the_shown_answer():
+    assert voice.split_spoken("Last week sales were 50,471 rupees.\nSPOKEN: போன வாரம் 50,471 ரூபாய்க்கு விற்றோம்.") == (
+        "போன வாரம் 50,471 ரூபாய்க்கு விற்றோம்.", "Last week sales were 50,471 rupees.")
+    assert voice.split_spoken("No spoken line here.") == ("", "No spoken line here.")

@@ -29,3 +29,22 @@ it('waits for Chrome to load its voices before the first reply, so the Tamil voi
   expect(spoken?.text).toBe('Showcase-la 2 irukku.')
   expect(spoken?.lang).toBe('ta-IN')
 })
+
+it('plays the Sarvam voice when the server has it, and falls back to the browser voice on error', async () => {
+  const { useServerVoice } = await import('./tts')
+  let spoken: { text: string } | undefined
+  vi.stubGlobal('SpeechSynthesisUtterance', class { text: string; onend?: () => void; constructor(text: string) { this.text = text } })
+  vi.stubGlobal('speechSynthesis', { cancel: vi.fn(), getVoices: () => [{ lang: 'en-IN' }], speak: (utterance: { text: string; onend: () => void }) => { spoken = utterance; utterance.onend() } })
+  const played: string[] = []
+  vi.stubGlobal('Audio', class { src: string; onended?: () => void; constructor(src: string) { this.src = src } play() { played.push(this.src); this.onended?.(); return Promise.resolve() } pause() {} })
+  vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:voice', revokeObjectURL: vi.fn() })
+  const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, blob: () => Promise.resolve(new Blob(['mp3'])) }).mockResolvedValueOnce({ ok: false, status: 502 })
+  vi.stubGlobal('fetch', fetchMock)
+  useServerVoice(true)
+  await speak('போன வாரம் விற்றோம்', 'Sold last week.')
+  expect(played).toEqual(['blob:voice'])
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ text: 'போன வாரம் விற்றோம்', language: 'ta-IN' })
+  await speak('', 'Sold last week.')
+  expect(spoken?.text).toBe('Sold last week.')
+  useServerVoice(false)
+})

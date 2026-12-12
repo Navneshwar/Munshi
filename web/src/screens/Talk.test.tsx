@@ -74,6 +74,22 @@ describe('Talk follow-up input', () => {
     expect(mocks.askMunshi).toHaveBeenCalledWith('eththanai item 1 koota sale aakala?', undefined)
   })
 
+  it('hands-free: sends after the turn, then listens again; "pothum" turns it off', async () => {
+    let browserResult: (result: { text: string }) => void = () => undefined
+    const start = vi.fn()
+    mocks.createSpeechRecognition.mockImplementation((onResult: typeof browserResult) => { browserResult = onResult; return { supported: true, start, stop: vi.fn(), cancel: vi.fn() } })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('switch', { name: 'Hands-free' }))
+    expect(start).toHaveBeenCalledTimes(1)
+    browserResult({ text: 'anchor bolt evlo irukku' })
+    await screen.findByText('Showcase 2, godown 8.')
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(2))
+    browserResult({ text: 'pothum' })
+    expect(await screen.findByText('Hands-free off.')).toBeTruthy()
+    expect(mocks.interpret).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('switch', { name: 'Hands-free' }).getAttribute('aria-checked')).toBe('false')
+  })
+
   it('fills the type box from an example without sending it', () => {
     render(<Talk />)
     fireEvent.click(screen.getByRole('button', { name: 'Last week evlo vithom?' }))

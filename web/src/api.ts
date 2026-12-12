@@ -29,7 +29,7 @@ export type ReceiveResult = {
   balances: { showcase: number; godown: number; total: number }
   callbacks: (RequestItem & Reply)[]
 }
-export type Health = { ok: boolean; keys: { openai: boolean; groq: boolean; local_ai: boolean; google_tts: boolean; gemini?: boolean; elevenlabs?: boolean; sarvam?: boolean; krisp?: boolean; voice_stt_provider?: string; voice_stt_ready?: boolean } }
+export type Health = { ok: boolean; keys: { openai: boolean; groq: boolean; local_ai: boolean; google_tts: boolean; gemini?: boolean; elevenlabs?: boolean; sarvam?: boolean; krisp?: boolean; voice_stt_provider?: string; voice_stt_ready?: boolean; voice_tts_ready?: boolean } }
 export type CustomerProfile = { id: RecordId; name: string; phone: string | null; requests: RequestItem[] }
 export type Insights = { days: number; turned_away_count: number; turned_away_value_inr: number; turned_away_unknown_count: number; called_back_count: number; called_back_value_inr: number; most_asked: { item: string; count: number }[]; shortages: number; deliveries: number }
 export type SalesBillRow = { id: RecordId; bill_number: string; bill_date: string; bill_type: 'cash' | 'credit'; payment_status: string; grand_total: number; tax_total: number; customer: string | null }
@@ -117,6 +117,12 @@ export async function transcribeAudio(audio: Blob): Promise<{ text: string }> {
   const data = await response.json().catch(() => ({})) as { text?: string; detail?: string }
   if (!response.ok) throw new Error(data.detail || `Speech transcription failed (${response.status}).`)
   return { text: data.text?.trim() ?? '' }
+}
+// Natural spoken reply from Sarvam (/api/tts); the caller falls back to the browser voice on any error.
+export async function fetchSpeech(text: string, language: string): Promise<Blob> {
+  const response = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeader()) }, body: JSON.stringify({ text: text.slice(0, 2500), language }) })
+  if (!response.ok) throw new Error(`Spoken reply failed (${response.status}).`)
+  return response.blob()
 }
 export const confirm = (proposalId: RecordId, idempotencyKey: string) => request<Reply>('confirm', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId, idempotency_key: idempotencyKey }) })
 export const cancel = (proposalId: RecordId) => request<Reply>('cancel', { method: 'POST', body: JSON.stringify({ proposal_id: proposalId }) })

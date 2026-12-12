@@ -119,3 +119,25 @@ def test_groq_lets_whisper_detect_the_language_for_tanglish(monkeypatch):
 
     assert result == {"text": "Anchor bolt"}
     assert "language" not in FakeClient.last["data"]
+
+
+def test_tts_without_a_key_tells_the_app_to_use_the_browser_voice(monkeypatch):
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    result = asyncio.run(main.tts(main.TtsIn(text="Vanakkam")))
+    assert result.status_code == 501
+
+
+def test_tts_sends_tamil_to_sarvam_and_returns_mp3(monkeypatch):
+    import base64
+
+    class TtsClient(FakeClient):
+        async def post(self, url, **kwargs):
+            FakeClient.last = {"url": url, **kwargs}
+            return FakeResponse({"audios": [base64.b64encode(b"mp3-bytes").decode()]})
+
+    monkeypatch.setenv("SARVAM_API_KEY", "sarvam-test-not-real")
+    monkeypatch.setattr(main.httpx, "AsyncClient", TtsClient)
+    result = asyncio.run(main.tts(main.TtsIn(text="வணக்கம்", language="ta-IN")))
+    assert result.body == b"mp3-bytes" and result.media_type == "audio/mpeg"
+    assert FakeClient.last["url"] == "https://api.sarvam.ai/text-to-speech"
+    assert FakeClient.last["json"]["language_code"] == "ta-IN" and FakeClient.last["json"]["model"] == "bulbul:v3"

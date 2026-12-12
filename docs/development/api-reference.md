@@ -7,7 +7,7 @@ All HTTP routes are mounted below `/api` and reached through the web Nginx proxy
 | Area | Routes |
 | --- | --- |
 | Health and shop | `GET /health`, `GET/PATCH /settings`, `POST /sample-data`, `POST /settings/sample-store` |
-| Talk | `POST /interpret`, `POST /confirm`, `POST /cancel`, `POST /stt` |
+| Talk | `POST /interpret`, `POST /confirm`, `POST /cancel`, `POST /stt`, `POST /tts` (Sarvam speech, `{text, language}` -> audio/mpeg; 501 without `SARVAM_API_KEY`) |
 | Catalogue | `GET /products`, `GET/POST /items`, `GET/PATCH /items/{id}`, `POST /products`, `PATCH /products/{id}`, `/catalogue/categories`, `/catalogue/products`, product resolve and price history routes |
 | Customers and suppliers | `GET/POST /customers`, `GET/PATCH/DELETE /customers/{id}`, corresponding `/suppliers` routes, supplier product mappings and quote history |
 | Requests | `GET/POST /requests`, `GET /requests/{id}`, `PATCH /requests/{id}/status`, `POST /requests/{id}/called`, `POST /requests/{id}/undo` |

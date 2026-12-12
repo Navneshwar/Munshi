@@ -213,7 +213,9 @@ Return a natural answer only after retrieving relevant facts. If you cannot retr
 Always call a tool before answering a question about the shop; never ask which product when the question is about the whole shop or a period.
 Periods: today = days 1, last week = days 7, this month or last 30 days = days 30.
 Tanglish: vithom, vithen, vittaan, vittom, vikkala, sale aagala = sold / not sold; evlo, evvalavu = how much;
-ethana, eththanai = how many; nashtam = loss; laabam = profit; kadan, udhaar = credit owed; kudukkanum = has to pay."""
+ethana, eththanai = how many; nashtam = loss; laabam = profit; kadan, udhaar = credit owed; kudukkanum = has to pay.
+After the answer, add one last line that starts with "SPOKEN:" and says the answer in one or two short
+spoken Tamil sentences in Tamil script, with the same numbers. It is read aloud; keep product names as they are."""
 
 # Sent only when the question may change something (see WRITE_WORDS); read questions save these tokens.
 WRITE_RULES = """
@@ -316,6 +318,15 @@ def for_model(name: str, result) -> str:
             container[f"{key}_shown"] = f"{len(container[key])} of {original}; ask for a narrower query for the rest"
         encoded = json.dumps(data, ensure_ascii=False)
     return encoded
+
+
+def split_spoken(content: str) -> tuple[str, str]:
+    """('<Tamil line to speak>', '<answer to show>') from a reply ending in 'SPOKEN: ...'.
+    No SPOKEN line: ('', reply), and the app speaks the shown answer as before."""
+    match = re.search(r"\s*SPOKEN:\s*(.+?)\s*$", content, re.S)
+    if not match:
+        return "", content
+    return match.group(1).strip(), content[:match.start()].strip()
 
 
 def _compact(node, field_names=False):
@@ -494,7 +505,8 @@ def answer(db, message: str, history: list[dict]):
                     if not clarification.endswith("?") or len(clarification) > 400:
                         clarification = "Which product, customer or business information should I look up?"
                     return {"reply_ta": "", "reply_en": clarification}
-                return {"reply_ta": "", "reply_en": plain_reply(reply.get("content") or "No answer was returned."), "sources": sources}
+                spoken, shown = split_spoken(reply.get("content") or "No answer was returned.")
+                return {"reply_ta": spoken, "reply_en": plain_reply(shown), "sources": sources}
             if len(calls) > 4 or call_count + len(calls) > 8:
                 break
             messages.append({"role": "assistant", "content": reply.get("content"), "tool_calls": calls})

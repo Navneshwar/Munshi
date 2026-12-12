@@ -1,8 +1,17 @@
+import { fetchSpeech } from '../api'
+
+// Sarvam speaks natural Tamil on any device; set from /api/health (voice_tts_ready).
+let serverVoice = false
+export function useServerVoice(ready: boolean) { serverVoice = ready }
+let playing: HTMLAudioElement | null = null
+
 // Bumped by every speak/stop, so a reply that was still waiting for voices is dropped once it is stale.
 let generation = 0
 
 export function stopSpeaking() {
   generation += 1
+  playing?.pause()
+  playing = null
   if ('speechSynthesis' in window) window.speechSynthesis.cancel()
 }
 
@@ -19,10 +28,30 @@ function loadVoices(): Promise<SpeechSynthesisVoice[]> {
   })
 }
 
+async function speakOnServer(text: string, mine: number) {
+  const blob = await fetchSpeech(text, /[஀-௿]/.test(text) ? 'ta-IN' : 'en-IN')
+  if (mine !== generation) return
+  const url = URL.createObjectURL(blob)
+  const audio = new Audio(url)
+  playing = audio
+  try {
+    await new Promise<void>((resolve, reject) => {
+      audio.onended = () => resolve()
+      audio.onpause = () => resolve() // stopSpeaking() pauses it
+      audio.onerror = () => reject(new Error('Could not play the spoken reply.'))
+      audio.play().catch(reject)
+    })
+  } finally { URL.revokeObjectURL(url); if (playing === audio) playing = null }
+}
+
 export async function speak(tamil: string, english: string): Promise<void> {
-  if (!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) throw new Error('Spoken replies are not available in this browser.')
   stopSpeaking()
   const mine = generation
+  if (serverVoice) {
+    try { return await speakOnServer(tamil.trim() || english.trim(), mine) }
+    catch { if (mine !== generation) return } // fall back to the browser voice
+  }
+  if (!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) throw new Error('Spoken replies are not available in this browser.')
   const voices = await loadVoices()
   if (mine !== generation) return
   const tamilVoice = voices.find(item => item.lang.toLowerCase().startsWith('ta'))

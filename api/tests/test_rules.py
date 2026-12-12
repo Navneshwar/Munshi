@@ -178,7 +178,7 @@ def test_api_without_keys(db):
     assert client.get("/api/health").json() == {"ok": True, "keys": {
         "openai": False, "groq": False, "gemini": False, "elevenlabs": False,
         "sarvam": False, "krisp": False, "voice_stt_provider": "sarvam",
-        "voice_stt_ready": False, "local_ai": False, "google_tts": False,
+        "voice_stt_ready": False, "voice_tts_ready": False, "local_ai": False, "google_tts": False,
     }}
     sample = client.post("/api/sample-data").json()
     assert sample["status"] == "already_loaded" and sample["loaded"] is False  # idempotent

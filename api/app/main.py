@@ -1,10 +1,11 @@
+import base64
 import logging
 import os
 from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -184,6 +185,7 @@ def _keys() -> dict:
             "krisp": bool(os.environ.get("KRISP_API_KEY")),
             "voice_stt_provider": stt_provider,
             "voice_stt_ready": bool(os.environ.get(stt_keys.get(stt_provider, ""))),
+            "voice_tts_ready": bool(os.environ.get("SARVAM_API_KEY")),
             "local_ai": parser_llm.local_model_ready(), "google_tts": bool(os.environ.get("GOOGLE_TTS_API_KEY"))}
 
 
@@ -461,6 +463,33 @@ async def stt(request: Request):
         raise HTTPException(502, "Speech transcription failed. Try again or use Type instead.")
 
 
+class TtsIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2500)
+    language: str = Field(default="ta-IN", pattern=r"^[a-z]{2}-IN$")
+
+
+@api.post("/tts")
+async def tts(body: TtsIn):
+    """Speak a reply with Sarvam (natural Tamil on any device). No key or a provider error: 501/502,
+    and the app falls back to the browser's own voice."""
+    key = os.environ.get("SARVAM_API_KEY")
+    if not key:
+        return JSONResponse({"detail": "Sarvam speech is not configured; using the browser voice."}, status_code=501)
+    payload = {"text": body.text, "language_code": body.language, "output_audio_codec": "mp3",
+               "model": os.environ.get("SARVAM_TTS_MODEL", "bulbul:v3")}
+    if os.environ.get("SARVAM_TTS_SPEAKER"):
+        payload["speaker"] = os.environ["SARVAM_TTS_SPEAKER"]
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            r = await client.post("https://api.sarvam.ai/text-to-speech", headers={"api-subscription-key": key}, json=payload)
+            r.raise_for_status()
+            audio = base64.b64decode(r.json()["audios"][0])
+    except (httpx.HTTPError, KeyError, IndexError, ValueError):
+        logging.warning("text-to-speech provider request failed (sarvam)")
+        raise HTTPException(502, "Spoken reply failed; using the browser voice.")
+    return Response(content=audio, media_type="audio/mpeg")
+
+
 if engine.dialect.name == "postgresql":
     # Production PostgreSQL schema uses shop-scoped UUID records. The SQLite
     # prototype handlers below remain wired only for the isolated test suite.
@@ -478,6 +507,7 @@ if engine.dialect.name == "postgresql":
     app.include_router(analytics_router, prefix="/api")
     app.include_router(finance_router, prefix="/api")
     app.add_api_route("/api/stt", stt, methods=["POST"], dependencies=[Depends(get_db)])
+    app.add_api_route("/api/tts", tts, methods=["POST"], dependencies=[Depends(get_db)])
 else:
     app.include_router(api)
     app.include_router(catalogue_router, prefix="/api")

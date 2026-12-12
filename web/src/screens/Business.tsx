@@ -42,7 +42,7 @@ function MonthlyReport() {
     <div className="screen-heading contacts-heading"><div><h3>Monthly shop report</h3><p className="settings-description">Recorded activity for the selected calendar month.</p></div><label className="field-label">Month<input aria-label="Report month" type="month" value={month} onChange={event => { if (event.target.value) setMonth(event.target.value) }} /></label></div>
     {busy && <p className="status-card">Loading monthly report…</p>}{error && <p className="error-card" role="alert">{error}</p>}
     {data && <>
-      <div className="summary-grid"><div className="metric"><span>Posted sales</span><strong>₹{data.posted_sales_inr.toLocaleString('en-IN')}</strong><span>{data.posted_bill_count} completed bills</span></div><div className="metric"><span>Customer requests</span><strong>{data.customer_request_count}</strong><span>{data.fulfilled_request_count} fulfilled follow-ups</span></div><div className="metric"><span>Estimated request value</span><strong>₹{data.estimated_request_value_inr.toLocaleString('en-IN')}</strong><span>{data.request_value_unknown_count} with unknown value</span></div><div className="metric"><span>Stock receipts</span><strong>{data.receipt_count}</strong><span>{data.products_received} products · {data.units_received} units</span></div><div className="metric"><span>Recorded shortages</span><strong>{data.shortage_count}</strong><span>Shortage events</span></div></div>
+      <div className="summary-grid"><div className="metric"><span>Posted sales</span><strong>{money(Number(data.posted_sales_inr))}</strong><span>{data.posted_bill_count} completed bills</span></div><div className="metric"><span>Customer requests</span><strong>{data.customer_request_count}</strong><span>{data.fulfilled_request_count} fulfilled follow-ups</span></div><div className="metric"><span>Estimated request value</span><strong>{money(Number(data.estimated_request_value_inr))}</strong><span>{data.request_value_unknown_count} with unknown value</span></div><div className="metric"><span>Stock receipts</span><strong>{data.receipt_count}</strong><span>{data.products_received} products · {data.units_received} units</span></div><div className="metric"><span>Recorded shortages</span><strong>{data.shortage_count}</strong><span>Shortage events</span></div></div>
       <article className="data-card"><strong>Attribution limits</strong><p>{data.request_value_basis}</p><p>Recovered sales from callbacks and reorders completed in time are unavailable because the saved records do not link a request to a sale or record whether a reorder prevented a lost sale.</p></article>
     </>}
   </section>
@@ -124,8 +124,8 @@ function DemandInsights() {
     {error && <p className="error-card" role="alert">{error}</p>}
     {data && <>
       <div className="summary-grid">
-        <div className="metric"><span>Turned away</span><strong>₹{data.turned_away_value_inr}</strong><span>{data.turned_away_count} request{data.turned_away_count === 1 ? '' : 's'}</span></div>
-        <div className="metric"><span>Called back</span><strong>₹{data.called_back_value_inr}</strong><span>{data.called_back_count} customer{data.called_back_count === 1 ? '' : 's'}</span></div>
+        <div className="metric"><span>Turned away</span><strong>{money(Number(data.turned_away_value_inr))}</strong><span>{data.turned_away_count} request{data.turned_away_count === 1 ? '' : 's'}</span></div>
+        <div className="metric"><span>Called back</span><strong>{money(Number(data.called_back_value_inr))}</strong><span>{data.called_back_count} customer{data.called_back_count === 1 ? '' : 's'}</span></div>
         <div className="metric"><span>Ran out</span><strong>{data.shortages}</strong><span>item{data.shortages === 1 ? '' : 's'}</span></div>
         <div className="metric"><span>Deliveries</span><strong>{data.deliveries}</strong><span>stock received</span></div>
       </div>

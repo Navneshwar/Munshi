@@ -755,14 +755,15 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 .screen-content table thead th, .talk-overlay table thead th { background:var(--color-accent); color:#fff; }
 .screen-content table thead { background:var(--color-accent); }
 /* Requests: cards laid out as aligned table-like rows. */
-.request-rows { display:grid; gap:0; border:1px solid var(--color-border); border-radius:8px; overflow:hidden; background:#fff; }
+.request-rows { container-type:inline-size; display:grid; gap:0; border:1px solid var(--color-border); border-radius:8px; overflow:hidden; background:#fff; }
 .request-rows .request-row { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,.8fr) minmax(0,.8fr) minmax(0,1fr) 18rem; gap:12px; align-items:center; padding:12px 14px; border-bottom:1px solid var(--color-border); font-size:16px; }
 .request-rows .request-row:last-child { border-bottom:0; }
 .request-rows .request-head { background:var(--color-accent); color:#fff; font-weight:650; font-size:15px; }
 .request-rows .request-row small { display:block; color:var(--color-muted); font-size:13px; }
 .request-rows .request-row .row-actions { justify-content:flex-end; flex-wrap:wrap; }
 .request-rows .request-history { grid-column:1 / -1; }
-@media (max-width:899px) {
+/* Card rows whenever the table itself is narrow: on phones and with Talk docked beside it. */
+@container (max-width:860px) {
   .request-rows .request-head { display:none; }
   .request-rows .request-row { grid-template-columns:minmax(0,1fr) auto; }
   .request-rows .request-row > [data-label]::before { content:attr(data-label) ": "; color:var(--color-muted); font-size:14px; }
@@ -788,7 +789,8 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 .line-chart-dot.active span { width:14px; height:14px; box-shadow:0 0 0 3px #bcd8c4; }
 .line-chart-tip { position:absolute; z-index:5; pointer-events:none; min-width:100px; padding:6px 10px; border:1px solid var(--color-border); border-radius:8px; background:#fff; color:var(--color-muted); font-size:13px; box-shadow:0 4px 12px #0001; }
 .line-chart-tip strong { display:block; color:var(--color-ink); font-size:14px; }
-.line-chart-xaxis { position:relative; margin-top:6px; }
+.line-chart-xaxis { position:relative; margin-top:6px; container-type:inline-size; }
+@container (max-width:460px) { .line-chart-xaxis .minor { display:none; } }
 .line-chart-xaxis span { position:absolute; transform:translateX(-50%); white-space:nowrap; }
 .line-chart-xtitle { text-align:center; font-size:13px; font-weight:600; color:var(--color-muted); margin-top:4px; }
 /* Ranked values as dot-on-a-line. */
@@ -1123,3 +1125,17 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
   .header-search input:focus-visible { outline:2px solid var(--color-brand); outline-offset:-2px; }
 }
 @media (max-width:899px) and (prefers-reduced-motion: reduce) { .header-search input { transition:none; } }
+
+/* 12 Dec UI check: nothing squeezed or spilling out of its box, even with Talk docked beside a page. */
+.request-rows .request-row > * { min-width:0; overflow-wrap:break-word; }
+.screen-heading { gap:12px; flex-wrap:wrap; }
+.screen-heading .row-actions button { white-space:nowrap; }
+.talk-open .section-tabs button { white-space:nowrap; }
+/* Typing: the keyboard is the input, so the mic block steps aside and the conversation keeps the room. */
+.talk-controls.typing > :not(.type-link) { display:none; }
+/* Wide tables wrap long names instead of pushing columns off the edge. */
+.stock-table { min-width:960px; }
+.stock-table tbody th { min-width:11rem; white-space:normal; }
+.stock-table tbody td:nth-child(8) { min-width:9rem; white-space:normal; } /* supplier */
+.perf-bands .transaction-table { min-width:0; }
+.card-top > button, .card-top > .row-actions button { white-space:nowrap; }

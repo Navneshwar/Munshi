@@ -40,7 +40,7 @@ describe('Business section', () => {
     render(<Business />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Demand insights' }))
-    expect((await screen.findAllByText('₹2550')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('₹2,550')).length).toBeGreaterThan(0)
     expect(screen.getAllByText('3 requests').length).toBeGreaterThan(0)
     expect(screen.getByText('Truck air filter')).toBeTruthy()
     expect(screen.getByText('3 requests', { selector: '.dot-value' })).toBeTruthy()

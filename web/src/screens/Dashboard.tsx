@@ -115,15 +115,16 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
           <p className="mt-2 mb-0 text-[23px] leading-tight font-bold tracking-[-.7px] tabular-nums">{value}</p><p className="mt-1 mb-0 text-sm text-muted">{note}</p>
         </section>)}
       </div>
-      <div className="grid gap-5 min-[1100px]:grid-cols-[minmax(0,2.15fr)_minmax(0,1fr)]">
+      {/* Side by side only when this area is wide; Talk docked beside it makes it narrow. */}
+      <div className="@container"><div className="grid gap-5 @min-[860px]:grid-cols-[minmax(0,2.15fr)_minmax(0,1fr)]">
         <SalesGraph week={briefing.sales_last_7_days ?? []} />
         <section className={`${card} flex flex-col`}><CardHeader title="Quick actions" />
           <div className="flex flex-1 flex-col gap-2.5 p-4">
-            {actions.map(({ title, note, icon, page }, i) => <button key={title} aria-label={title} onClick={() => onNavigate(page)} className={`flex min-h-[55px] flex-1 items-center gap-3 rounded-lg border px-3 py-1.5 text-left ${i === 0 ? 'border-[#d9e8dc] bg-[#edf5ee] hover:bg-[#e4f0e7]' : 'border-line bg-white hover:bg-canvas'}`}><span className={`grid size-8 shrink-0 place-items-center rounded-lg ${i === 0 ? 'bg-pine text-white' : 'bg-mint text-pine'}`}><Icon name={icon} size={17} /></span><span className="flex-1"><span className="block text-sm font-semibold text-ink">{title}</span><span className="mt-0.5 block text-sm leading-tight text-muted">{note}</span></span><Icon name="chevron" size={16} className="shrink-0 text-muted" /></button>)}
+            {actions.map(({ title, note, icon, page }, i) => <button key={title} aria-label={title} onClick={() => onNavigate(page)} className={`flex min-h-[55px] shrink-0 grow items-center gap-3 rounded-lg border px-3 py-1.5 text-left ${i === 0 ? 'border-[#d9e8dc] bg-[#edf5ee] hover:bg-[#e4f0e7]' : 'border-line bg-white hover:bg-canvas'}`}><span className={`grid size-8 shrink-0 place-items-center rounded-lg ${i === 0 ? 'bg-pine text-white' : 'bg-mint text-pine'}`}><Icon name={icon} size={17} /></span><span className="flex-1"><span className="block text-sm font-semibold text-ink">{title}</span><span className="mt-0.5 block text-sm leading-tight text-muted">{note}</span></span><Icon name="chevron" size={16} className="shrink-0 text-muted" /></button>)}
           </div>
         </section>
-      </div>
-      <div className="mt-5 grid gap-5 lg:grid-cols-2">
+      </div></div>
+      <div className="@container mt-5"><div className="grid gap-5 @min-[720px]:grid-cols-2">
         <section className={`${card} overflow-hidden`}><CardHeader title="Low stock alerts" icon="alert" action={link('View inventory', 'Stock')} />
           <div className="overflow-x-auto"><table className="w-full border-collapse text-left text-sm"><thead className="border-b border-line bg-[#f3f6f3] text-muted"><tr>{['Product', 'In stock', 'Reorder at'].map(h => <th key={h} scope="col" className="px-4 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">{briefing.low_stock.slice(0, 5).map(item => <tr key={item.id}><th scope="row" className="px-4 py-2.5 font-medium">{item.label}</th><td className="px-4 py-2.5"><Badge tone="amber">{item.total} {item.unit}</Badge></td><td className="px-4 py-2.5 text-muted">{item.reorder_level} {item.unit}</td></tr>)}{!briefing.low_stock.length && <tr><td colSpan={3} className="px-4 py-2.5 text-muted">No items below their reorder level.</td></tr>}</tbody></table></div>
@@ -146,7 +147,7 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
         <section className={`${card} overflow-hidden`}><CardHeader title="Upcoming shipments" icon="truck" action={link('View purchases', 'Purchases')} />
           <ul className="m-0 list-none divide-y divide-line p-0">{upcomingShipments.map(shipment => <li className="flex min-h-[61px] items-center gap-3 px-5 py-2" key={shipment.id}><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name="calendar" size={16} /></span><div className="min-w-0 flex-1"><div className="text-sm font-semibold">{shipment.lines.filter(line => Number(line.received_quantity) < Number(line.quantity)).map(line => `${line.product_name_snapshot || line.description_snapshot} (${Number(line.quantity) - Number(line.received_quantity)} ${line.unit})`).join(', ')}</div><div className="mt-0.5 text-sm text-muted">Due {parseApiDate(`${shipment.due_date}T00:00:00`).toLocaleDateString('en-IN')} · {shipment.bill_number || `Purchase #${shipment.id}`}</div></div><Badge tone="amber">Awaiting</Badge></li>)}{!upcomingShipments.length && <li className="p-5 text-sm text-muted">No upcoming shipments scheduled.</li>}</ul>
         </section>
-      </div>
+      </div></div>
     </>}
   </section>
 }

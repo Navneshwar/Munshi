@@ -97,7 +97,7 @@ describe('Catalogue, purchasing, and data tools', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Credit & payments' }))
     await screen.findByRole('heading', { name: 'Credit & payments' })
     fireEvent.change(await screen.findByLabelText('Customer'), { target: { value: 'customer-1' } })
-    expect((await screen.findAllByText('₹0.00')).length).toBe(3)
+    expect((await screen.findAllByText('₹0')).length).toBe(3)
     fireEvent.change(screen.getByLabelText('Amount (₹)'), { target: { value: '120' } })
     fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'UPI' } })
     fireEvent.click(screen.getByRole('button', { name: 'Record payment' }))

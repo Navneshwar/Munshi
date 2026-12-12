@@ -254,6 +254,11 @@ export default function App() {
                     ? <Settings onBack={() => navigate('Home')} />
                     : <Modules standalone initialArea={moduleAreas[active]} initialProductId={active === 'Purchases' ? purchaseProductId : null} initialCreditTarget={active === 'Payments & credit' ? creditTarget : null} onNavigate={navigate} />
 
+  // A new tab starts at its top; with Talk docked the panels wrapper is what scrolls, and it is not remounted.
+  useEffect(() => {
+    workspaceRef.current?.scrollTo?.(0, 0)
+  }, [active])
+
   useEffect(() => {
     const syncPage = () => setActive(pageFromHash())
 

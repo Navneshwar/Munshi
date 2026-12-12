@@ -73,7 +73,7 @@ export default function Finance() {
     finally { setBusy(false) }
   }
 
-  return <section className="data-section">
+  return <section className="data-screen"><div className="screen-heading"><div><span className="eyebrow">SHOP OPERATIONS</span><h2>Capital &amp; P&amp;L</h2></div></div><section className="data-section">
     <div className="card-top"><div><h3>Business capital &amp; profit/loss</h3><p className="settings-description">Track the cash the business started with, money in and out, expenses and profit.</p></div><button className="refresh" disabled={busy} onClick={() => void refresh()}>Refresh</button></div>
     {error && <p className="error-card" role="alert">{error}</p>}{notice && <p className="success-card" role="status">{notice}</p>}
     {summary && !summary.opening_set && <article className="data-card"><h4>Set up your starting capital</h4><p>Enter the money available to run the business when you begin using Munshi. This is a cash-capital simulation, not a bank connection.</p><form className="receive-form" onSubmit={event => void saveOpening(event)}><label>Starting capital (₹)<input name="amount" type="number" min="0" step="0.01" required defaultValue="0"/></label><label>Starting date and time<input name="occurred_at" type="datetime-local" required defaultValue={localNow()}/></label><button className="primary-action" disabled={busy}>Set starting capital</button></form></article>}
@@ -86,5 +86,5 @@ export default function Finance() {
       {!entries.length ? <p className="empty-note">No capital movements recorded yet.</p> : <div className="transaction-table-wrap"><table className="transaction-table"><thead><tr><th>Date</th><th>Entry</th><th>Category / method</th><th>In</th><th>Out</th></tr></thead><tbody>{entries.map(entry => <tr key={`${entry.id}-${entry.entry_type}`}><td>{new Date(entry.occurred_at).toLocaleString('en-IN')}</td><td>{entry.description}</td><td>{entry.category || entry.entry_type.replaceAll('_', ' ')}</td><td>{entry.direction === 'in' ? money(entry.amount) : '—'}</td><td>{entry.direction === 'out' ? money(entry.amount) : '—'}</td></tr>)}</tbody></table></div>}
       <p className="settings-description">Profit/loss uses posted sales before tax and recorded batch costs. It is marked incomplete when sold stock has unknown cost. The capital balance is a running simulation based on the entries recorded in Munshi; it is not synced with a bank account.</p>
     </>}
-  </section>
+  </section></section>
 }

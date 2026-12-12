@@ -4,10 +4,15 @@ import { createAudioTranscription, createSpeechRecognition } from '../voice/stt'
 import { createAudioLevelMonitor } from '../voice/level'
 import { speak, stopSpeaking } from '../voice/tts'
 
+// Examples only fill the type box; the owner still presses Send.
+const EXAMPLES = [
+  { title: 'At the counter', sentences: ['Anchor bolt 10 mm illa', 'PVC pipe evlo irukku?', '5 box anchor bolt godown-la irundhu showcase-ku'] },
+  { title: 'About your shop', sentences: ['Last week evlo vithom?', 'Who owes me the most?', 'Innaiku enna order pannanum?'] },
+]
+
 type Turn = { transcript: string; reply: Reply | null }
 type PendingTurn = { text: string; alternatives?: string[]; itemId?: RecordId; key: string }
 export default function Talk({ active = true, recordingRequest = 0, cancelRecordingRequest = 0, onChanged }: { active?: boolean; recordingRequest?: number; cancelRecordingRequest?: number; onChanged?: () => void }) {
-  const [mode, setMode] = useState<'operations' | 'ask'>('operations')
   const askSession = useRef<string | undefined>(undefined)
   const [transcript, setTranscript] = useState('')
   const [interim, setInterim] = useState('')
@@ -181,9 +186,12 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
     retryTurn.current = { text: clean, alternatives, itemId, key }
     busy.current = true; setTranscript(clean); setReply(null); setError(''); setLoading(true)
     try {
-      let result = mode === 'ask' ? await askMunshi(clean, askSession.current) : await interpret(clean, itemId, alternatives, key)
-      if (mode === 'operations' && result.intent === 'unknown' && !result.proposal && !result.candidates && !itemId) {
-        result = await askMunshi(clean, askSession.current)
+      // One input: the counter rules answer first; report questions ('ask_business') and anything the
+      // rules do not understand go to Ask Munshi. If Ask Munshi cannot answer, the counter reply stands.
+      let result = await interpret(clean, itemId, alternatives, key)
+      if ((result.intent === 'unknown' || result.intent === 'ask_business') && !result.proposal && !result.candidates && !itemId) {
+        const counterReply = result
+        result = await askMunshi(clean, askSession.current).catch(() => counterReply)
       }
       if ('session_id' in result) askSession.current = String(result.session_id)
       retryTurn.current = null
@@ -223,10 +231,9 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
   }
 
   return <section className="talk-screen">
-    <div className="section-tabs" aria-label="Talk mode"><button disabled={loading || recording || !!reply?.proposal} aria-pressed={mode === 'operations'} onClick={() => setMode('operations')}>Operations</button><button disabled={loading || recording || !!reply?.proposal} aria-pressed={mode === 'ask'} onClick={() => setMode('ask')}>Ask Munshi</button></div>
     <div className="conversation" aria-live="polite">
       {history.map((turn, index) => <div className="history-turn" key={`${index}-${turn.transcript}`}><div className="transcript chat-message user-message"><span>You said</span><p>{turn.transcript}</p></div>{turn.reply && <article className="reply-card chat-message munshi-message"><span className="card-label">MUNSHI SAYS</span><p className="tanglish">{turn.reply.reply_ta}</p><p className="translation" style={{ whiteSpace: 'pre-line' }}>{turn.reply.reply_en}</p></article>}</div>)}
-      {transcript ? <div className="transcript chat-message user-message"><span>You said</span>{editTranscript ? <form onSubmit={event => { event.preventDefault(); setEditTranscript(false); void submit(text) }}><input aria-label="Edit transcript" value={text} onChange={event => setText(event.target.value)} /><button disabled={loading}>Send</button></form> : <p>{transcript}</p>}<button className="inline-action" onClick={() => { setText(transcript); setEditTranscript(value => !value) }}>Edit</button></div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at your shop.</p><p className="examples">“Anchor bolt evlo irukku?”</p></div>}
+      {transcript ? <div className="transcript chat-message user-message"><span>You said</span>{editTranscript ? <form onSubmit={event => { event.preventDefault(); setEditTranscript(false); void submit(text) }}><input aria-label="Edit transcript" value={text} onChange={event => setText(event.target.value)} /><button disabled={loading}>Send</button></form> : <p>{transcript}</p>}<button className="inline-action" onClick={() => { setText(transcript); setEditTranscript(value => !value) }}>Edit</button></div> : <div className="welcome"><div className="welcome-mark">வ</div><h2>Vanakkam!</h2><p>Tell me what happened at the counter, or ask anything about your shop.</p><div className="example-groups">{EXAMPLES.map(group => <div className="example-group" key={group.title}><span>{group.title}</span><div className="example-chips">{group.sentences.map(sentence => <button key={sentence} type="button" className="example-chip" disabled={loading || recording} onClick={() => { setText(sentence); setTyping(true) }}>{sentence}</button>)}</div></div>)}</div><p className="example-note">Tap an example to put it in the type box. Nothing is sent until you press Send.</p></div>}
       {recording && interim && <p className="interim-transcript" aria-live="polite">Listening: {interim}</p>}
       {loading && <div className="status-card"><span className="spinner" />Sending to Munshi…</div>}
       {error && <div className="error-card" role="alert">{error}{retryTurn.current && <button className="small-action" disabled={loading} onClick={() => { const turn = retryTurn.current; if (turn) void submit(turn.text, turn.alternatives, turn.itemId, turn.key) }}>Retry</button>}</div>}

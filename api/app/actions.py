@@ -186,6 +186,8 @@ def _answer(db: Session, question: dict, p: dict) -> dict:
 
 def _handle(db: Session, p: dict, pending: Proposal | None, item_id: int | None, heard: str = "") -> dict:
     intent = p["intent"]
+    if intent == "ask_business":
+        return {**replies.ask_business(), "intent": intent}
     if intent == "yes":
         return confirm(db, pending.id, str(uuid.uuid4())) if pending else replies.no_pending()
     # "thappu, moonu box", or just "moonu box" / "anju" after "Anju-va, aimbadhu-va?": change only the quantity.

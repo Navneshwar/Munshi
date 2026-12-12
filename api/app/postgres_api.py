@@ -622,6 +622,10 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
     brands = [x["brand"] for x in _all(db, "SELECT DISTINCT brand FROM products WHERE shop_id=:shop AND status='active' AND brand IS NOT NULL AND btrim(brand)<>'' ORDER BY brand", shop=_shop(db))]
     pending = _pending_proposal(db)
     text_input = body.text.strip()
+    # A report-style question goes to Ask Munshi (the app sends it there). Decided before the
+    # orchestrator so it costs no LLM call here and can never become a sale or other change.
+    if parser_rules.parse(text_input, pending is not None, names, suppliers, brands)["intent"] == "ask_business":
+        return {**replies.ask_business(), "intent": "ask_business"}
 
     # Hydrate context BEFORE planning. Persisted canonical interpretations do
     # not contain trusted execution/approval outcomes, so every restored

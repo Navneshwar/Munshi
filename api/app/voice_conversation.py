@@ -433,5 +433,6 @@ def answer(db, message: str, history: list[dict]):
         if status in {413, 429}:
             return {"reply_ta": "AI service busy-a irukku. Oru nimisham kazhichu muyarchi pannunga. Stock kelvi (e.g. GI clamp evlo irukku) ippovum velai seiyum.",
                     "reply_en": "The AI service is busy or has reached its free limit. Please try again in a minute. Stock questions for one item, and the stock list, still work without AI.", "unavailable": True}
-        return {"reply_ta": "", "reply_en": "Ask Munshi is unavailable. Try again or use Operations for supported commands.", "unavailable": True}
+        from . import replies
+        return {**replies.ask_business(), "unavailable": True}
     return {"reply_ta": "", "reply_en": "This question needs more steps. Please narrow it to one product or period."}

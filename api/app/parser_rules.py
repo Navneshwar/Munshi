@@ -25,6 +25,12 @@ REFUSED_NO = r"\b(illa|illai)\b"
 YES = r"\b(sari|seri|aama|aamaa|ama|aamam|ok|okay|confirm)\b"
 NO = r"\b(illa|illai|venaam|venam|vendam|vendaam|venda|thappu|cancel)\b"
 FORGET = r"\b(maranthudu|forget)"
+# Report-style questions about the past or the whole shop go to Ask Munshi, never to the counter
+# rules: "last week evlo fan belt vithom?" is a question, not a new sale.
+ASK_BUSINESS = (r"\b(last|past|previous|this)\s+(week|month|year)\b|\breport\b|\bprofit\b|\bloss\b"
+                r"|\bbest[\s-]*sell\w*|\btop\s+(\d+\s+)?(items?|products?|customers?|suppliers?)\b"
+                r"|\btotal\s+sales\b|\bhow\s+much\s+(did\s+(we|i)\s+)?(sell|sold)\b|\bevlo\s+vith\w*"
+                r"|\bwho\s+owes\b|\bwhich\s+(items?|products?|customers?|suppliers?)\b")
 SEND = r"\b(anupp?\w*|send)"
 TODAY = r"\b(enna|pannanum|panna|venum|today|indru|list)\b"
 
@@ -100,6 +106,8 @@ def _intent(low: str, supplier: str | None, pending: bool) -> str:
         return "record_payment"
     if re.search(CREDIT_POLICY, low):
         return "set_credit_policy"
+    if re.search(ASK_BUSINESS, low):
+        return "ask_business"
     if re.search(r"\b(balance|outstanding|credit|udhaar|owe|due)\b", low):
         return "ask_balance"
     if re.search(RULES[0][1], low):
@@ -188,7 +196,7 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
     policy_match = re.search(r"\b(weekly|monthly|none)\b", low)
     drop = {w.lower() for w in re.findall(r"[A-Za-z]+", rest)
             if any(_is_name(w, n) for n in (customer, supplier) if n)}
-    item = _item_text(rest, drop) if intent not in ("briefing", "send_order", "yes", "forget", "add_customer", "add_supplier", "record_payment", "set_credit_policy", "ask_balance") else None
+    item = _item_text(rest, drop) if intent not in ("ask_business", "briefing", "send_order", "yes", "forget", "add_customer", "add_supplier", "record_payment", "set_credit_policy", "ask_balance") else None
     contact_name = phone = whatsapp = None
     if intent in ("add_customer", "add_supplier"):
         kind = "customer" if intent == "add_customer" else "supplier"

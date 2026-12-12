@@ -65,8 +65,8 @@ describe('Talk follow-up input', () => {
 
   it('fills the type box from an example without sending it', () => {
     render(<Talk />)
-    fireEvent.click(screen.getByRole('button', { name: 'Who owes me the most?' }))
-    expect((screen.getByLabelText('Type what happened') as HTMLInputElement).value).toBe('Who owes me the most?')
+    fireEvent.click(screen.getByRole('button', { name: 'Last week evlo vithom?' }))
+    expect((screen.getByLabelText('Type what happened') as HTMLInputElement).value).toBe('Last week evlo vithom?')
     expect(mocks.interpret).not.toHaveBeenCalled()
   })
 
@@ -175,8 +175,12 @@ describe('Talk follow-up input', () => {
       fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'anchor bolt evlo irukku' } })
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
-      expect(await screen.findByRole('button', { name: 'Voice on' })).toBeTruthy()
+      await screen.findByText('Showcase 2, godown 8.')
+      expect(screen.getByRole('switch', { name: 'Spoken replies' }).getAttribute('aria-checked')).toBe('true')
+      expect(screen.queryByRole('button', { name: /^Voice (on|off)$/ })).toBeNull()
       expect(speak).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('switch', { name: 'Spoken replies' }))
+      expect(screen.getByRole('switch', { name: 'Spoken replies' }).getAttribute('aria-checked')).toBe('false')
     } finally {
       Reflect.deleteProperty(window, 'speechSynthesis')
       Reflect.deleteProperty(window, 'SpeechSynthesisUtterance')
@@ -299,5 +303,62 @@ describe('Talk follow-up input', () => {
     expect(await screen.findByRole('button', { name: 'Undo (10s)' })).toBeTruthy()
     expect(mocks.interpret).toHaveBeenLastCalledWith('Customer asked for truck oil filter but illa', 7, undefined, expect.any(String))
     time.mockRestore()
+  })
+
+  it('offers four examples and no all-caps labels', () => {
+    render(<Talk />)
+    expect(document.querySelectorAll('.example-chip').length).toBe(4)
+    expect(screen.queryByText('MUNSHI SAYS')).toBeNull()
+    expect(screen.queryByText('You said')?.className ?? 'sr-only').toContain('sr-only')
+  })
+
+  it('fixes what was heard with one inline edit, from Change on the confirm card', async () => {
+    mocks.interpret.mockResolvedValueOnce({
+      reply_ta: 'Kumar-ku monthly credit limit set pannattuma?',
+      reply_en: "Set Kumar's monthly credit limit to ₹5000?",
+      proposal: { id: 'proposal-1', type: 'credit_policy', customer_id: 'customer-1', kind: 'customer', name: 'Kumar', amount_inr: 5000, policy_type: 'monthly' },
+    })
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'kumar credit 5000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByRole('button', { name: 'Confirm' })
+    // While a confirm card waits, "Change" is the only way to edit; there is no second Edit button.
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    const input = screen.getByLabelText('Edit transcript') as HTMLInputElement
+    expect(input.value).toBe('kumar credit 5000')
+    fireEvent.change(input, { target: { value: 'kumar credit 6000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(mocks.interpret).toHaveBeenLastCalledWith('kumar credit 6000', undefined, undefined, expect.any(String)))
+  })
+
+  it('offers Edit under a reply with nothing to confirm, and Cancel closes the editor', async () => {
+    render(<Talk />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'anchor bolt evlo irukku' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('Showcase 2, godown 8.')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Edit transcript')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('Edit transcript')).toBeNull()
+  })
+
+  it('starts the welcome screen at its top and scrolls to the newest message once there is one', async () => {
+    const scrollTo = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollTo })
+    try {
+      render(<Talk />)
+      expect(scrollTo).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+      fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'anchor bolt evlo irukku' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await screen.findByText('Showcase 2, godown 8.')
+      expect(scrollTo).toHaveBeenCalled()
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo')
+    }
   })
 })

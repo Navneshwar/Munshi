@@ -245,7 +245,7 @@ describe('main navigation', () => {
       }),
     ).toBeTruthy()
 
-    for (const destination of ['Talk with Munshi', 'Billing', 'Inventory', 'Requests']) {
+    for (const destination of ['Talk with Munshi', 'Billing', 'Items', 'Follow-ups']) {
       expect(
         within(
           screen.getByRole('navigation', { name: 'Workspace navigation' }),
@@ -260,21 +260,18 @@ describe('main navigation', () => {
     for (const destination of [
       'Customers',
       'Suppliers',
-      'Intelligence',
-      'Transactions',
-      'Catalogue',
-      'Product information',
-      'Purchasing',
-      'Inventory',
+      'Business',
       'Credit & payments',
-      'Import & export',
-      'Reminders',
-      'Audit Logs',
       'Settings',
     ]) {
       expect(
         within(workspace).getByRole('button', { name: destination }),
       ).toBeTruthy()
+    }
+
+    // Merged into Items, Suppliers, Billing, Business, Follow-ups and Settings.
+    for (const merged of ['Catalogue', 'Product info', 'Purchasing', 'Transactions', 'Capital & P&L', 'Reminders', 'Import & export', 'Audit Logs']) {
+      expect(within(workspace).queryByRole('button', { name: merged })).toBeNull()
     }
 
     expect(
@@ -301,7 +298,10 @@ describe('main navigation', () => {
     fireEvent.click(
       within(
         screen.getByRole('navigation', { name: 'Workspace navigation' }),
-      ).getByRole('button', { name: 'Transactions' }),
+      ).getByRole('button', { name: 'Billing' }),
+    )
+    fireEvent.click(
+      within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Transactions' }),
     )
 
     expect(
@@ -351,7 +351,7 @@ describe('main navigation', () => {
     fireEvent.click(
       within(
         screen.getByRole('navigation', { name: 'Workspace navigation' }),
-      ).getByRole('button', { name: 'Inventory' }),
+      ).getByRole('button', { name: 'Items' }),
     )
 
     expect(
@@ -642,7 +642,7 @@ describe('main navigation', () => {
     fireEvent.click(
       within(
         screen.getByRole('navigation', { name: 'Workspace navigation' }),
-      ).getByRole('button', { name: 'Intelligence' }),
+      ).getByRole('button', { name: 'Business' }),
     )
 
     expect(
@@ -685,7 +685,8 @@ describe('main navigation', () => {
       name: 'Workspace navigation',
     })
 
-    fireEvent.click(within(nav).getByRole('button', { name: 'Purchasing' }))
+    fireEvent.click(within(nav).getByRole('button', { name: 'Suppliers' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Purchasing' }))
 
     expect(
       await screen.findByRole('heading', { name: 'Purchases' }),
@@ -707,7 +708,8 @@ describe('main navigation', () => {
       name: 'Workspace navigation',
     })
 
-    fireEvent.click(within(nav).getByRole('button', { name: 'Reminders' }))
+    fireEvent.click(within(nav).getByRole('button', { name: 'Follow-ups' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Sections' })).getByRole('button', { name: 'Reminders' }))
 
     expect(
       await screen.findByRole('heading', {
@@ -747,6 +749,19 @@ describe('main navigation', () => {
     fireEvent.change(search, { target: { value: 'zzz' } })
     expect(within(nav).getByRole('status').textContent).toContain('No tab matches')
     fireEvent.keyDown(search, { key: 'Escape' })
-    expect(within(nav).getAllByRole('button').length).toBeGreaterThan(10)
+    expect(within(nav).getAllByRole('button').length).toBe(10)
+  })
+
+  it('tab search finds a page inside a merged tab and opens that page', async () => {
+    render(<App />)
+    const nav = screen.getByRole('navigation', { name: 'Workspace navigation' })
+    const search = within(nav).getByRole('searchbox', { name: 'Search tabs' })
+    fireEvent.change(search, { target: { value: 'csv' } })
+    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['Settings'])
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(window.location.hash).toBe('#import-export')
+    expect(within(nav).getByRole('button', { name: 'Settings' }).getAttribute('aria-current')).toBe('page')
+    const sections = screen.getByRole('navigation', { name: 'Sections' })
+    expect(within(sections).getByRole('button', { name: 'Import & export' }).getAttribute('aria-pressed')).toBe('true')
   })
 })

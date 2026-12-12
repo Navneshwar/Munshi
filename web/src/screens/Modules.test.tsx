@@ -48,13 +48,12 @@ describe('Catalogue, purchasing, and data tools', () => {
     mocks.commitImport.mockResolvedValue({ id: 'job-1', status: 'committed', counts: { committed: 1 } })
     render(<Modules />)
     fireEvent.click(screen.getByRole('button', { name: 'Import & export' }))
+    expect(screen.getAllByRole('button', { name: 'Export items as Excel' }).length).toBe(1)
     const file = new File(['name,base_unit\nPVC pipe,pcs'], 'products.csv', { type: 'text/csv' })
-    fireEvent.change(screen.getByLabelText('Import file'), { target: { files: [file] } })
-    fireEvent.click(screen.getByRole('button', { name: 'Preview import' }))
-    expect(await screen.findByText('Row 2: PVC pipe · valid')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Commit valid import' }))
+    fireEvent.change(screen.getByLabelText('Import products file'), { target: { files: [file] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 records' }))
     await waitFor(() => expect(mocks.commitImport).toHaveBeenCalledWith('job-1'))
-    expect(await screen.findByText('1 records imported successfully.')).toBeTruthy()
+    expect(await screen.findByText('1 records imported.')).toBeTruthy()
   })
 
   it('confirms an order only after WhatsApp, then records each physical receipt as a lot', async () => {

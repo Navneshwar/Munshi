@@ -5,7 +5,8 @@ import { Icon, Modal } from './ui'
 type ImportModule = 'products' | 'customers' | 'suppliers'
 
 // Export (CSV / Excel) and, where the backend supports it, a checked import: preview first, then commit.
-export default function DataButtons({ exports, importModule, onImported }: { exports: { module: ExportModule; label: string }[]; importModule?: ImportModule; onImported?: () => void }) {
+// labelled: show words on the buttons (Download Excel / Upload file) instead of bare icons.
+export default function DataButtons({ exports, importModule, onImported, labelled = false, importLabel = 'Upload file' }: { exports: { module: ExportModule; label: string }[]; importModule?: ImportModule; onImported?: () => void; labelled?: boolean; importLabel?: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -24,10 +25,10 @@ export default function DataButtons({ exports, importModule, onImported }: { exp
 
   return <div className="data-buttons">
     {exports.map(item => <span className="data-button-group" key={item.module}>
-      <button type="button" className="small-action data-icon-button" aria-label={`Export ${item.label} as CSV`} title={`Export ${item.label} as CSV`} disabled={busy} onClick={() => void run(() => downloadExport(item.module, 'csv'))}><Icon name="download" /></button>
-      <button type="button" className="small-action data-icon-button" aria-label={`Export ${item.label} as Excel`} title={`Export ${item.label} as Excel`} disabled={busy} onClick={() => void run(() => downloadExport(item.module, 'xlsx'))}><Icon name="file-spreadsheet" /></button>
+      <button type="button" className={labelled ? 'small-action' : 'small-action data-icon-button'} aria-label={`Export ${item.label} as CSV`} title={`Export ${item.label} as CSV`} disabled={busy} onClick={() => void run(() => downloadExport(item.module, 'csv'))}><Icon name="download" />{labelled && ' Download CSV'}</button>
+      <button type="button" className={labelled ? 'small-action' : 'small-action data-icon-button'} aria-label={`Export ${item.label} as Excel`} title={`Export ${item.label} as Excel`} disabled={busy} onClick={() => void run(() => downloadExport(item.module, 'xlsx'))}><Icon name="file-spreadsheet" />{labelled && ' Download Excel'}</button>
     </span>)}
-    {importModule && <><button type="button" className="small-action data-icon-button" aria-label="Import CSV or Excel file" title="Import CSV or Excel file" disabled={busy} onClick={() => file.current?.click()}><Icon name="upload" /></button>
+    {importModule && <><button type="button" className={labelled ? 'small-action' : 'small-action data-icon-button'} aria-label="Import CSV or Excel file" title="Import CSV or Excel file" disabled={busy} onClick={() => file.current?.click()}><Icon name="upload" />{labelled && ` ${importLabel}`}</button>
       <input ref={file} type="file" hidden accept=".csv,.xlsx,.xlsm" aria-label={`Import ${importModule} file`} onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} /></>}
     {error && <p className="error-card" role="alert">{error}</p>}
     {message && <p className="success-card" role="status">{message}</p>}

@@ -750,7 +750,7 @@ describe('main navigation', () => {
     fireEvent.change(search, { target: { value: 'zzz' } })
     expect(within(nav).getByRole('status').textContent).toContain('No tab matches')
     fireEvent.keyDown(search, { key: 'Escape' })
-    expect(within(nav).getAllByRole('button').length).toBe(9)
+    expect(within(nav).getAllByRole('button').length).toBe(10)
   })
 
   it('tab search finds a page inside a merged tab and opens that page', async () => {
@@ -764,5 +764,16 @@ describe('main navigation', () => {
     expect(within(nav).getByRole('button', { name: 'Settings' }).getAttribute('aria-current')).toBe('page')
     // The page searched for comes first on the shared screen.
     expect(document.querySelector('.stacked-screens > div')?.id).toBe('import-export')
+  })
+})
+
+describe('header help', () => {
+  it('has Help instead of a Settings button in the header, and Help opens the help desk', () => {
+    render(<App />)
+    const header = document.querySelector('.app-header') as HTMLElement
+    expect(within(header).queryByRole('button', { name: /Settings/ })).toBeNull()
+    fireEvent.click(within(header).getByRole('button', { name: 'Help' }))
+    expect(window.location.hash).toBe('#help')
+    expect(screen.getByRole('heading', { name: 'Help' })).toBeTruthy()
   })
 })

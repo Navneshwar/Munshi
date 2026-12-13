@@ -40,8 +40,8 @@ export function LineChart({ points, unit, granularity = 'day', title, reveal = f
       <div className="line-chart-plot" onMouseLeave={() => setActive(null)}>
         {[0, 25, 50, 75, 100].map(n => <div key={n} className="line-chart-rule" style={{ top: `${n}%` }} />)}
         <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
-          <polygon points={`${x(0)},100 ${line} ${x(points.length - 1)},100`} fill="#edf5ef" fillOpacity=".8" />
-          <polyline points={line} vectorEffect="non-scaling-stroke" fill="none" stroke="#397750" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+          <polygon points={`${x(0)},100 ${line} ${x(points.length - 1)},100`} style={{ fill: 'var(--color-mint)' }} fillOpacity=".8" />
+          <polyline points={line} vectorEffect="non-scaling-stroke" fill="none" style={{ stroke: 'var(--color-brand-2)' }} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
         </svg>
         {points.map((p, i) => <button key={p.date} type="button" className={`line-chart-dot ${active === i ? 'active' : ''}`} aria-label={`${pointLabel(p.date, granularity)}: ${formatValue(p.value, unit)}`}
           style={{ left: `${x(i)}%`, top: `${y(p.value)}%`, '--i': i } as React.CSSProperties} onMouseEnter={() => setActive(i)} onFocus={() => setActive(i)} onBlur={() => setActive(null)} onClick={() => setActive(i)}><span /></button>)}

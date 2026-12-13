@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getBriefing, getFinanceSummary, getPurchases, getReminders, getSalesInsights, getSettings, parseApiDate, type Briefing, type FinanceSummary, type Reminder, type RequestItem, type PurchaseBill } from '../api'
-import { Badge, CardHeader, Icon, card, money, screen, textLink } from '../components/ui'
+import { Badge, CardHeader, Icon, InfoTip, button, card, money, primary, screen, textLink } from '../components/ui'
+import { markTourDone, tourDone } from '../components/Tutorial'
 import { LineChart } from '../components/charts'
 import Balance from '../components/BalanceTiles'
 import { Tally } from '../components/motion'
@@ -43,7 +44,8 @@ function SalesGraph({ week }: { week: Day[] }) {
   </section>
 }
 
-export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (page: Page) => void; onOpenBalance?: (kind: 'customer' | 'supplier') => void }) {
+export default function Dashboard({ onNavigate, onOpenBalance, onStartTour }: { onNavigate: (page: Page) => void; onOpenBalance?: (kind: 'customer' | 'supplier') => void; onStartTour?: () => void }) {
+  const [showTourBanner, setShowTourBanner] = useState(() => !!onStartTour && !tourDone())
   const [briefing, setBriefing] = useState<Briefing | null>(null)
   const [reminders, setReminders] = useState<Reminder[]>([])
   const [purchasesToday, setPurchasesToday] = useState<number | null>(null)
@@ -107,14 +109,15 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
         <button className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold text-pine hover:bg-canvas disabled:opacity-50" disabled={busy} onClick={() => void refresh()}>{busy && <span className="refresh-spinner" aria-hidden="true" />}Refresh</button>
       </div>
     </div>
+    {showTourBanner && <div className="tour-banner" role="note"><span><strong>New to Munshi?</strong> Take the one-minute tour.</span><span className="flex gap-2"><button className={primary} onClick={() => { setShowTourBanner(false); onStartTour?.() }}>Start the tour</button><button className={button} onClick={() => { markTourDone(); setShowTourBanner(false) }}>Not now</button></span></div>}
     {busy && !briefing && <p className={`${card} p-5 text-sm text-muted`}>Loading your shop overview…</p>}
     {error && <div className="mb-5 rounded-lg bg-[#fbf0df] p-3 text-sm font-medium text-[#724616]" role="alert">{error} <button className={`${textLink} border-0 bg-transparent p-0`} onClick={() => void refresh()}>Try again</button></div>}
-    {finance && !finance.opening_set && <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-mint px-4 py-3 text-left hover:bg-[#e1eee4]" onClick={() => onNavigate('Finance')}><span><strong className="block">Set up your business capital</strong><small className="text-muted">Enter the cash the business started with, so Munshi can track money in, money out and profit.</small></span><span className="font-semibold text-pine">Set up capital</span></button>}
+    {finance && !finance.opening_set && <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-mint px-4 py-3 text-left hover:bg-mint" onClick={() => onNavigate('Finance')}><span><strong className="block">Set up your business capital</strong><small className="text-muted">Enter the cash the business started with, so Munshi can track money in, money out and profit.</small></span><span className="font-semibold text-pine">Set up capital</span></button>}
     {briefing && <>
       <Balance onOpen={onOpenBalance} tally />
       <div className="mb-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-3.5" aria-label="Shop overview metrics">
         {metrics.map(([title, value, note, icon]) => <section key={title} className={`${card} px-4 py-3.5`}>
-          <div className="flex min-h-9 items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name={icon} size={17} /></span><h2 className="m-0 text-sm leading-tight font-semibold">{title}</h2></div>
+          <div className="flex min-h-9 items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name={icon} size={17} /></span><h2 className="m-0 text-sm leading-tight font-semibold">{title}</h2>{metricHelp[title] && <InfoTip text={metricHelp[title]} />}</div>
           <p className="mt-2 mb-0 text-[23px] leading-tight font-bold tracking-[-.7px] tabular-nums">{value}</p><p className="mt-1 mb-0 text-sm text-muted">{note}</p>
         </section>)}
       </div>
@@ -123,7 +126,7 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
         <SalesGraph week={briefing.sales_last_7_days ?? []} />
         <section className={`${card} flex flex-col`}><CardHeader title="Quick actions" />
           <div className="flex flex-1 flex-col gap-2.5 p-4">
-            {actions.map(({ title, note, icon, page }, i) => <button key={title} aria-label={title} onClick={() => onNavigate(page)} className={`flex min-h-[55px] shrink-0 grow items-center gap-3 rounded-lg border px-3 py-1.5 text-left transition-transform duration-100 active:scale-[.98] motion-reduce:transition-none ${i === 0 ? 'border-[#d9e8dc] bg-[#edf5ee] hover:bg-[#e4f0e7]' : 'border-line bg-white hover:bg-canvas'}`}><span className={`grid size-8 shrink-0 place-items-center rounded-lg ${i === 0 ? 'bg-pine text-white' : 'bg-mint text-pine'}`}><Icon name={icon} size={17} /></span><span className="flex-1"><span className="block text-sm font-semibold text-ink">{title}</span><span className="mt-0.5 block text-sm leading-tight text-muted">{note}</span></span><Icon name="chevron" size={16} className="shrink-0 text-muted" /></button>)}
+            {actions.map(({ title, note, icon, page }, i) => <button key={title} aria-label={title} onClick={() => onNavigate(page)} className={`flex min-h-[55px] shrink-0 grow items-center gap-3 rounded-lg border px-3 py-1.5 text-left transition-transform duration-100 active:scale-[.98] motion-reduce:transition-none ${i === 0 ? 'border-line bg-mint hover:brightness-95' : 'border-line bg-white hover:bg-canvas'}`}><span className={`grid size-8 shrink-0 place-items-center rounded-lg ${i === 0 ? 'bg-pine text-white' : 'bg-mint text-pine'}`}><Icon name={icon} size={17} /></span><span className="flex-1"><span className="block text-sm font-semibold text-ink">{title}</span><span className="mt-0.5 block text-sm leading-tight text-muted">{note}</span></span><Icon name="chevron" size={16} className="shrink-0 text-muted" /></button>)}
           </div>
         </section>
       </div></div>
@@ -170,4 +173,14 @@ export function briefingText(briefing: Briefing, shopName: string) {
   if (briefing.low_stock.length) lines.push(`Low stock: ${briefing.low_stock.slice(0, 10).map(item => `${item.label} (${item.total} ${item.unit})`).join(', ')}`)
   for (const order of briefing.reorder) lines.push(`Order from ${order.supplier}: ${order.lines.map(line => `${line.label} ${line.qty} ${line.unit}`).join(', ')}`)
   return lines.join('\n')
+}
+
+// What each Home number means (shown by the small "i").
+const metricHelp: Record<string, string> = {
+  'Today’s sales': 'Total of bills completed today, compared with yesterday.',
+  'Today’s purchases': 'Supplier purchase bills posted today.',
+  'Waiting customers': 'Customers turned away (“illa”) who are still waiting. The rupee value counts only items with a price.',
+  'Callbacks ready': 'Items customers asked for that are back in stock. Call them back from Follow-ups.',
+  'Low stock products': 'Items whose showcase + godown stock is at or below the reorder level.',
+  'Business capital': 'Cash the business started with, plus money in, minus money out.',
 }

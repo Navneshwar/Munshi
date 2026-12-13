@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { getHealth, getMe, getSettings, getTeam, inviteStaff, loadSampleData, removeStaff, transcribeAudio, updateSettings, type Health, type Me, type ShopSettings, type TeamMember } from '../api'
 import { authEnabled, signOut } from '../auth'
 import DataButtons from '../components/DataButtons'
+import { InfoTip } from '../components/ui'
+import { applyTheme, getTheme, themes, type ThemeId } from '../theme'
 import { getVoicePrefs, saveVoicePrefs, type VoicePrefs } from '../voice/prefs'
 import { createAudioTranscription, createSpeechRecognition, type SpeechRecognitionController, type SpeechResult } from '../voice/stt'
 import { speak, stopSpeaking, useServerVoice } from '../voice/tts'
@@ -24,6 +26,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
   const [team, setTeam] = useState<TeamMember[]>([])
   const [inviteEmail, setInviteEmail] = useState('')
   const [voice, setVoice] = useState<VoicePrefs>(getVoicePrefs)
+  const [theme, setTheme] = useState<ThemeId>(getTheme)
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [testing, setTesting] = useState(false)
   const [heard, setHeard] = useState('')
@@ -136,9 +139,9 @@ export default function Settings({ onBack }: { onBack: () => void }) {
     {shop && <section className="data-section"><h3>Shop rules</h3>
       <form className="receive-form contact-form" onSubmit={event => void save(event, { default_reorder_level: Number(shop.default_reorder_level), confirm_quantity_above: Number(shop.confirm_quantity_above) }, 'Shop rules saved.')}>
         {field('default_reorder_level', 'Reorder when stock falls to', { type: 'number', min: '0', step: '1', required: 'required' })}
-        <p className="settings-description">Used for items that have no reorder level of their own.</p>
+        <p className="settings-description">Used for items that have no reorder level of their own. <InfoTip text="Example: with 5, an item with no level of its own shows in Low stock and the supplier order when showcase + godown is 5 or less." /></p>
         {field('confirm_quantity_above', 'Ask again when a quantity is above', { type: 'number', min: '1', step: '1', required: 'required' })}
-        <p className="settings-description">Munshi double-checks big numbers before saving, e.g. “60-a? Sariya-nu paarunga.”</p>
+        <p className="settings-description">Munshi double-checks big numbers before saving, e.g. “60-a? Sariya-nu paarunga.” <InfoTip text="Catches “anju” heard as “aimbadhu” (5 vs 50). Applies to goods received, stock moves, bills and purchases made by voice." /></p>
         {isOwner && <button className="primary-action" disabled={savingSettings}>{savingSettings ? 'Saving…' : 'Save shop rules'}</button>}
       </form>
     </section>}
@@ -152,7 +155,7 @@ export default function Settings({ onBack }: { onBack: () => void }) {
       <button className="small-action" onClick={() => void signOut()}>Sign out</button>
     </section>}
 
-    <section className="data-section"><h3>Voice on this phone</h3>
+    <section className="data-section"><h3>Voice on this phone <InfoTip text="Saved on this phone only, so each counter phone can have its own voice and speed." /></h3>
       <label className="check-row"><input type="checkbox" checked={voice.speak} onChange={event => changeVoice({ speak: event.target.checked })} />Speak replies out loud</label>
       <div className="section-tabs" role="group" aria-label="Spoken reply language">
         <button type="button" aria-pressed={voice.language === 'tamil'} onClick={() => changeVoice({ language: 'tamil' })}>Tamil / Tanglish</button>
@@ -174,7 +177,12 @@ export default function Settings({ onBack }: { onBack: () => void }) {
       {heard && <p className="status-card" role="status">{heard}</p>}
     </section>
 
-    <section className="data-section"><h3>Services</h3>
+    <section className="data-section"><h3>Colour theme <InfoTip text="Changes the colour of buttons, tabs and highlights on this device. Text stays dark on light backgrounds for easy reading." /></h3>
+      <div className="theme-options" role="group" aria-label="Colour theme">{themes.map(option => <button type="button" key={option.id} aria-pressed={theme === option.id}
+        onClick={() => { applyTheme(option.id); setTheme(option.id) }}><span className="theme-swatch" aria-hidden="true"><span style={{ background: option.brand }} /><span style={{ background: option.tint }} /></span>{option.name}</button>)}</div>
+    </section>
+
+    <section className="data-section"><h3>Services <InfoTip text="Green means a faster or better online service is set up. Grey means Munshi is using the free built-in backup, which still works." /></h3>
       {loading && <p className="status-card">Checking service status…</p>}
       {keys && <>
         <Status on={!!keys.voice_stt_ready} name="Hearing" detail={keys.voice_stt_ready ? `${keys.voice_stt_provider ?? 'Server'} speech recognition, with the browser as backup.` : 'Browser speech recognition. Typing always works.'} />

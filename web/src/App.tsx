@@ -6,6 +6,9 @@ import Stock from './screens/Stock'
 import People from './screens/People'
 import Billing from './screens/Billing'
 import Settings from './screens/Settings'
+import Help from './screens/Help'
+import Tutorial, { type TourPlace } from './components/Tutorial'
+import { Icon } from './components/ui'
 import Modules, { type ModuleArea } from './screens/Modules'
 import Business from './screens/Business'
 import Transactions from './screens/Transactions'
@@ -33,6 +36,7 @@ type Page =
   | 'Reminders'
   | 'Audit logs'
   | 'Settings'
+  | 'Help'
 
 type Destination = Page | 'Talk'
 
@@ -57,6 +61,7 @@ const icons: Record<Page | 'Talk', React.ReactNode> = {
   'Import & export': <><path d="M12 3v12M7 8l5-5 5 5M5 14v6h14v-6" /></>,
   Reminders: <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></>,
   'Audit logs': <><path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5" /></>,
+  Help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01" /></>,
   Settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M2.5 12h3M18.5 12h3M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1" /></>,
 }
 
@@ -78,6 +83,7 @@ const pages: Page[] = [
   'Payments & credit',
   'Finance',
   'Settings',
+  'Help',
 ]
 
 const tabs: Destination[] = ['Home', 'Talk', 'Billing', 'Stock', 'Requests']
@@ -118,7 +124,7 @@ const navGroups: { label: string; destinations: Destination[] }[] = [
   { label: 'Workspace', destinations: ['Home', 'Talk', 'Stock', 'Billing'] },
   { label: 'People', destinations: ['Customers', 'Requests'] },
   { label: 'Money', destinations: ['Payments & credit', 'Transactions'] },
-  { label: 'Manage', destinations: ['Settings'] },
+  { label: 'Manage', destinations: ['Settings', 'Help'] },
 ]
 
 const navLabels: Record<Destination, string> = {
@@ -142,6 +148,7 @@ const navLabels: Record<Destination, string> = {
   Reminders: 'Reminders',
   'Audit logs': 'Audit Logs',
   Settings: 'Settings',
+  Help: 'Help',
 }
 
 // Everyday words people type when looking for a tab; matched with the tab's own label.
@@ -158,7 +165,22 @@ const navKeywords: Partial<Record<Destination, string>> = {
   Finance: 'capital profit loss expense',
   'Import & export': 'csv excel upload download',
   'Audit logs': 'history activity log',
-  Settings: 'shop account login',
+  Settings: 'shop account login colour color theme voice',
+  Help: 'help tutorial tour faq support question',
+}
+
+// Shown when the mouse rests on a menu entry.
+const navHints: Partial<Record<Destination, string>> = {
+  Home: 'Today: sales, customers waiting, callbacks and what to reorder',
+  Talk: 'Speak or type one sentence; Munshi reads it back before saving (Shift+Space)',
+  Stock: 'Showcase and godown stock for every item',
+  Billing: 'Make bills and see bill history',
+  Customers: 'Customers and suppliers, with their phone numbers',
+  Requests: 'Customers turned away and who to call back',
+  'Payments & credit': 'Udhaar: what customers owe and payments received',
+  Transactions: 'Every bill, purchase and payment in one list',
+  Settings: 'Shop profile, rules, voice, colours and your data',
+  Help: 'Tour, example sentences and answers',
 }
 
 const matchesPage = (page: Destination, query: string) => {
@@ -190,6 +212,7 @@ export default function App() {
   const [purchaseProductId, setPurchaseProductId] = useState<RecordId | null>(null)
   const [detailId, setDetailId] = useState<RecordId | null>(null)
   const [creditTarget, setCreditTarget] = useState<{ kind: 'customer' | 'supplier'; id?: RecordId } | null>(null)
+  const [tourOpen, setTourOpen] = useState(false)
 
   const workspaceRef = useRef<HTMLDivElement>(null)
 
@@ -291,7 +314,9 @@ export default function App() {
   const group = sectionOf(active)
   const page =
     active === 'Home'
-      ? <Dashboard onNavigate={navigate} onOpenBalance={kind => openCredit(kind)} />
+      ? <Dashboard onNavigate={navigate} onOpenBalance={kind => openCredit(kind)} onStartTour={() => setTourOpen(true)} />
+      : active === 'Help'
+        ? <Help onStartTour={() => setTourOpen(true)} onBack={() => navigate('Home')} />
       : active === 'Billing'
         ? <Billing />
         : active === 'Transactions'
@@ -409,25 +434,13 @@ export default function App() {
         {tabSearch('nav-search header-search')}
 
         <button
-          className="header-settings"
-          aria-label="Settings"
-          aria-current={active === 'Settings' ? 'page' : undefined}
-          onClick={() => navigate('Settings')}
+          className="header-help"
+          aria-current={active === 'Help' ? 'page' : undefined}
+          title="Help: tour, example sentences and answers"
+          onClick={() => navigate('Help')}
         >
-          <svg
-            className="nav-icon"
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.7 2.9-.2-.1a1.7 1.7 0 0 0-1.8 0l-.2.1h-3.4l-.1-.2a1.7 1.7 0 0 0-1.5-.9 1.7 1.7 0 0 0-1.5.9l-.1.2H6l-1.7-2.9.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3V9l.2-.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.2L6 3h3.3l.1.2a1.7 1.7 0 0 0 3 0l.1-.2h3.4l.2.1a1.7 1.7 0 0 0 1.8 0l.2-.1 1.7 2.9-.1.2a1.7 1.7 0 0 0-.3 1.8 1.7 1.7 0 0 0 1.5 1l.2.1v5l-.2.1a1.7 1.7 0 0 0-1.5.9Z" />
-          </svg>
-          <span>Settings</span>
+          <Icon name="help" size={22} />
+          <span>Help</span>
         </button>
       </header>
 
@@ -459,6 +472,7 @@ export default function App() {
                   }
                   aria-current={selected ? 'page' : undefined}
                   aria-pressed={name === 'Talk' ? talkOpen : undefined}
+                  title={navHints[name]}
                   onClick={() =>
                     name === 'Talk'
                       ? setTalkOpen(true)
@@ -536,6 +550,7 @@ export default function App() {
           {page}
         </div>
       </div>
+      {tourOpen && <Tutorial onClose={() => setTourOpen(false)} onGo={(place: TourPlace) => place === 'Talk' ? setTalkOpen(true) : navigate(place)} />}
     </main>
   )
 }

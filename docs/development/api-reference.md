@@ -6,10 +6,10 @@ All HTTP routes are mounted below `/api` and reached through the web Nginx proxy
 
 | Area | Routes |
 | --- | --- |
-| Health and shop | `GET /health`, `GET/PATCH /settings`, `POST /sample-data`, `POST /settings/sample-store` |
-| Talk | `POST /interpret`, `POST /confirm`, `POST /cancel`, `POST /stt`, `POST /tts` (Sarvam speech, `{text, language}` -> audio/mpeg; 501 without `SARVAM_API_KEY`) |
+| Health and shop | `GET /health`, `GET/PATCH /settings` (`shop_name`, `phone`, `address`, `gstin`, `owner_whatsapp`, `default_reorder_level` for items with no level of their own, `confirm_quantity_above` for the large-quantity check in voice read-backs; a blank text field clears it), `POST /sample-data`, `POST /settings/sample-store` |
+| Talk | `POST /interpret`, `POST /confirm`, `POST /cancel`, `POST /stt`, `POST /tts` (Sarvam speech, `{text, language, pace?}` -> audio/mpeg, pace 0.5-2.0; 501 without `SARVAM_API_KEY`) |
 | Catalogue | `GET /products`, `GET/POST /items`, `GET/PATCH /items/{id}`, `POST /products`, `PATCH /products/{id}`, `/catalogue/categories`, `/catalogue/products`, product resolve and price history routes |
-| Customers and suppliers | `GET/POST /customers`, `GET/PATCH/DELETE /customers/{id}`, corresponding `/suppliers` routes, supplier product mappings and quote history |
+| Customers and suppliers | `GET/POST /customers`, `GET/PATCH/DELETE /customers/{id}` (`phone_consent: true/false` sets or clears `phone_consent_at`), corresponding `/suppliers` routes, supplier product mappings and quote history |
 | Requests | `GET/POST /requests`, `GET /requests/{id}`, `PATCH /requests/{id}/status`, `POST /requests/{id}/called`, `POST /requests/{id}/undo` |
 | Inventory | `GET /inventory`, `GET /inventory/attention`, `GET /inventory/movements`, `POST /inventory/transfers`, `POST /inventory/receive`, compatibility `POST /receive` |
 | Sales | `GET/POST /bills`, `GET /bills/{id}`, `POST /bills/{id}/complete`, `POST /bills/{id}/cancel` |
@@ -20,7 +20,7 @@ All HTTP routes are mounted below `/api` and reached through the web Nginx proxy
 | Monthly shop report | `GET /monthly-report?year=2026&month=12` (calendar-month sales, requests, receipts and recorded shortages) |
 | Reminders | `GET/POST /reminders`, `PATCH /reminders/{id}`, `POST /reminders/{id}/snooze`, `/complete`, `/cancel`, `GET /reminders/{id}/history` |
 | Audit logs | `GET /logs?q=&event_type=&limit=&offset=` |
-| Imports and exports | `POST /data/imports/{products\|customers\|suppliers}/preview`, `POST /data/imports/{job_id}/commit`, `GET /data/exports/{module}?format=csv\|xlsx` |
+| Imports and exports | `POST /data/imports/{products\|customers\|suppliers}/preview`, `POST /data/imports/{job_id}/commit`, `GET /data/exports/{module}?format=csv\|xlsx`; `module=all` with `format=xlsx` is the full backup, one sheet per export |
 
 ## Runtime and identifier notes
 

@@ -17,7 +17,7 @@ def product_information(db: Session, product_id: UUID, days: int = 30, start: da
     if shop is None:
         raise Conflict("shop context is required")
     product = db.execute(text("""SELECT p.*,c.name AS category_name,
-        COALESCE(rt.minimum_quantity,0) AS reorder_level FROM products p
+        COALESCE(rt.minimum_quantity,(SELECT default_reorder_level FROM shops WHERE id=p.shop_id)) AS reorder_level FROM products p
         LEFT JOIN categories c ON c.shop_id=p.shop_id AND c.id=p.category_id
         LEFT JOIN inventory_reorder_thresholds rt ON rt.shop_id=p.shop_id AND rt.product_id=p.id
         WHERE p.shop_id=:shop AND p.id=:product"""),

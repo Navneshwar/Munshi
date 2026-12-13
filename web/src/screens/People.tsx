@@ -18,6 +18,7 @@ export default function People({ initialKind = 'customers', onKindChange, onOpen
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [contact, setContact] = useState('')
+  const [consent, setConsent] = useState(false)
   const [mappingSupplier, setMappingSupplier] = useState<SupplierProfile | null>(null)
   const term = query.trim().toLowerCase()
   const matches = (row: CustomerProfile | SupplierProfile) => !term || `${row.name} ${'phone' in row ? row.phone ?? '' : row.whatsapp ?? ''}`.toLowerCase().includes(term)
@@ -47,9 +48,9 @@ export default function People({ initialKind = 'customers', onKindChange, onOpen
     setBusy(true)
     try {
       if (editing) {
-        if (kind === 'customers') await updateCustomer(editing.id, { name: name.trim(), phone: contact.trim() || null })
+        if (kind === 'customers') await updateCustomer(editing.id, { name: name.trim(), phone: contact.trim() || null, phone_consent: consent })
         else await updateSupplier(editing.id, { name: name.trim(), whatsapp: contact.trim() })
-      } else if (kind === 'customers') await createCustomer({ name: name.trim(), phone: contact.trim() || null })
+      } else if (kind === 'customers') await createCustomer({ name: name.trim(), phone: contact.trim() || null, phone_consent: consent })
       else await createSupplier({ name: name.trim(), whatsapp: contact.trim() })
       setAdding(false); setEditing(null); setName(''); setContact(''); await refresh()
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save this contact.') }
@@ -59,6 +60,7 @@ export default function People({ initialKind = 'customers', onKindChange, onOpen
   function edit(row: CustomerProfile | SupplierProfile) {
     setEditing({ id: row.id, name: row.name, contact: kind === 'customers' ? (row as CustomerProfile).phone ?? '' : (row as SupplierProfile).whatsapp ?? '' })
     setName(row.name); setContact(kind === 'customers' ? (row as CustomerProfile).phone ?? '' : (row as SupplierProfile).whatsapp ?? '')
+    setConsent(kind === 'customers' && !!(row as CustomerProfile).phone_consent_at)
   }
 
   async function remove(row: CustomerProfile | SupplierProfile) {
@@ -82,13 +84,13 @@ export default function People({ initialKind = 'customers', onKindChange, onOpen
     finally { setBusy(false) }
   }
 
-  return <section className="data-screen"><div className="screen-heading"><h2>{kind === 'customers' ? 'Customers' : 'Suppliers'}</h2>{!adding && !editing && <button className="primary-action" onClick={() => { setAdding(true); setName(''); setContact('') }}>＋ Add {kind === 'customers' ? 'customer' : 'supplier'}</button>}</div>
+  return <section className="data-screen"><div className="screen-heading"><h2>{kind === 'customers' ? 'Customers' : 'Suppliers'}</h2>{!adding && !editing && <button className="primary-action" onClick={() => { setAdding(true); setName(''); setContact(''); setConsent(false) }}>＋ Add {kind === 'customers' ? 'customer' : 'supplier'}</button>}</div>
     <div className="section-tabs" aria-label="People type"><button aria-pressed={kind === 'customers'} onClick={() => { setKind('customers'); onKindChange?.('customers'); setQuery(''); setPage(1); setAdding(false); setEditing(null) }}>Customers</button><button aria-pressed={kind === 'suppliers'} onClick={() => { setKind('suppliers'); onKindChange?.('suppliers'); setQuery(''); setPage(1); setAdding(false); setEditing(null) }}>Suppliers</button></div>
     <form className="stock-search" onSubmit={event => event.preventDefault()}><input type="search" value={query} onChange={event => { setQuery(event.target.value); setPage(1) }} placeholder={`Search ${kind}`} aria-label={`Search ${kind}`} /></form>
-    {(adding || editing) && <form className="receive-form contact-form" onSubmit={event => void save(event)}><h3>{editing ? 'Edit' : 'Add'} {kind === 'customers' ? 'customer' : 'supplier'}</h3><label>Name<input required autoFocus value={name} onChange={event => setName(event.target.value)} /></label><label>{kind === 'customers' ? 'Phone' : 'WhatsApp'}<input value={contact} onChange={event => setContact(event.target.value)} /></label><div className="row-actions"><button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button><button type="button" className="refresh" onClick={() => { setAdding(false); setEditing(null); setError('') }}>Cancel</button></div></form>}
+    {(adding || editing) && <form className="receive-form contact-form" onSubmit={event => void save(event)}><h3>{editing ? 'Edit' : 'Add'} {kind === 'customers' ? 'customer' : 'supplier'}</h3><label>Name<input required autoFocus value={name} onChange={event => setName(event.target.value)} /></label><label>{kind === 'customers' ? 'Phone' : 'WhatsApp'}<input value={contact} onChange={event => setContact(event.target.value)} /></label>{kind === 'customers' && <label className="check-row"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />Customer agreed to be called or messaged on this number</label>}<div className="row-actions"><button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button><button type="button" className="refresh" onClick={() => { setAdding(false); setEditing(null); setError('') }}>Cancel</button></div></form>}
     {error && <p className="error-card" role="alert">{error}</p>}{busy && rows.length === 0 && <p className="status-card">Loading {kind}…</p>}{!busy && !error && rows.length === 0 && <p className="empty-card">No {kind} found.</p>}
     <div className="people-directory-table">
-      {kind === 'customers' ? <div className="directory-table-wrap"><table className="directory-table"><thead><tr><th>Customer</th><th>Contact</th><th>Request history</th><th>Actions</th></tr></thead><tbody>{visibleCustomers.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td>{row.phone ? `+${row.phone.replace(/^\+/, '')}` : '—'}</td><td>{brief(row.requests.map(request => `${request.item}${request.size ? ` · ${request.size}` : ''} · ${request.count == null ? 'Quantity unknown' : request.count} · ${request.status}`)) || 'No recorded requests'}</td><td><div className="directory-actions"><button className="small-action" disabled={busy} onClick={() => onOpenCredit?.('customer', row.id)}>Credit statement</button><button className="small-action" disabled={busy} onClick={() => edit(row)}>Edit</button><button className="small-action contact-delete" disabled={busy} aria-label={`Deactivate ${row.name}`} onClick={() => void remove(row)}>Deactivate</button></div></td></tr>)}</tbody></table></div>
+      {kind === 'customers' ? <div className="directory-table-wrap"><table className="directory-table"><thead><tr><th>Customer</th><th>Contact</th><th>Request history</th><th>Actions</th></tr></thead><tbody>{visibleCustomers.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td>{row.phone ? <>{`+${row.phone.replace(/^\+/, '')}`}<br /><small>{row.phone_consent_at ? 'Agreed to contact' : 'No consent recorded'}</small></> : '—'}</td><td>{brief(row.requests.map(request => `${request.item}${request.size ? ` · ${request.size}` : ''} · ${request.count == null ? 'Quantity unknown' : request.count} · ${request.status}`)) || 'No recorded requests'}</td><td><div className="directory-actions"><button className="small-action" disabled={busy} onClick={() => onOpenCredit?.('customer', row.id)}>Credit statement</button><button className="small-action" disabled={busy} onClick={() => edit(row)}>Edit</button><button className="small-action contact-delete" disabled={busy} aria-label={`Deactivate ${row.name}`} onClick={() => void remove(row)}>Deactivate</button></div></td></tr>)}</tbody></table></div>
         : <div className="directory-table-wrap"><table className="directory-table"><thead><tr><th>Supplier</th><th>WhatsApp</th><th>Linked items</th><th>Actions</th></tr></thead><tbody>{visibleSuppliers.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td>{row.whatsapp ? `+${row.whatsapp.replace(/^\+/, '')}` : '—'}</td><td>{brief(row.items.map(item => `${item.label} · ${item.total} ${item.unit}`)) || 'No linked products'}</td><td><div className="directory-actions"><button className="small-action" disabled={busy} onClick={() => onOpenCredit?.('supplier', row.id)}>Payables</button><button className="small-action" disabled={busy} onClick={() => setMappingSupplier(row)}>{mappingSupplier?.id === row.id ? 'Hide products' : 'Products & quotes'}</button><button className="small-action" disabled={busy} onClick={() => edit(row)}>Edit</button><button className="small-action contact-delete" disabled={busy} aria-label={`Deactivate ${row.name}`} onClick={() => void remove(row)}>Deactivate</button></div></td></tr>)}</tbody></table></div>}
     </div>
     {kind === 'suppliers' && mappingSupplier && <SupplierProductPanel supplier={mappingSupplier} onClose={() => setMappingSupplier(null)} />}

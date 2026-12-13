@@ -30,9 +30,10 @@ describe('People directory', () => {
     fireEvent.click(screen.getByRole('button', { name: '＋ Add customer' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Murugan' } })
     fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '919800000001' } })
+    fireEvent.click(screen.getByLabelText('Customer agreed to be called or messaged on this number'))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(mocks.createCustomer).toHaveBeenCalledWith({ name: 'Murugan', phone: '919800000001' }))
+    await waitFor(() => expect(mocks.createCustomer).toHaveBeenCalledWith({ name: 'Murugan', phone: '919800000001', phone_consent: true }))
   })
 
   it('uses supplier fields and supplier API independently', async () => {

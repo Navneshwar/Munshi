@@ -50,6 +50,7 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
   const [upcomingShipments, setUpcomingShipments] = useState<PurchaseBill[]>([])
   const [finance, setFinance] = useState<FinanceSummary | null>(null)
   const [shopName, setShopName] = useState('')
+  const [ownerWhatsapp, setOwnerWhatsapp] = useState('')
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const [insight, setInsight] = useState<Insight>('stock')
@@ -69,7 +70,7 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
     getPurchases().then(bills => { setPurchasesToday(bills.filter(bill => bill.status === 'posted' && bill.bill_date === dateKey(new Date())).reduce((sum, bill) => sum + bill.grand_total, 0)); setUpcomingShipments(bills.filter(bill => bill.status === 'posted' && bill.due_date && bill.lines.some(line => Number(line.received_quantity) < Number(line.quantity))).sort((a, b) => String(a.due_date).localeCompare(String(b.due_date))).slice(0, 4)) }).catch(() => { setPurchasesToday(null); setUpcomingShipments([]) })
   }
   useEffect(() => { void refresh() }, [])
-  useEffect(() => { void getSettings().then(settings => setShopName(settings.shop_name)).catch(() => setShopName('')) }, [])
+  useEffect(() => { void getSettings().then(settings => { setShopName(settings.shop_name); setOwnerWhatsapp((settings.owner_whatsapp ?? '').replace(/\D/g, '')) }).catch(() => setShopName('')) }, [])
 
   const insights: Record<Insight, { label: string; count: number }> = {
     stock: { label: 'Low stock', count: briefing?.low_stock.length ?? 0 },
@@ -101,6 +102,7 @@ export default function Dashboard({ onNavigate, onOpenBalance }: { onNavigate: (
       <div><h1 className="m-0 text-[30px] leading-tight font-bold tracking-[-1.05px] sm:text-[34px]">{greeting()}</h1><p className="mt-1.5 mb-0 text-sm text-muted sm:text-[15px]">Today at {shopName || 'your shop'}: sales, waiting customers and what to reorder.</p></div>
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex min-h-11 items-center gap-2.5 rounded-lg border border-line bg-white px-3.5 text-sm font-semibold text-muted"><Icon name="calendar" size={17} className="text-pine" />{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</div>
+        {briefing && ownerWhatsapp && <a className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold text-pine no-underline hover:bg-canvas" href={`https://wa.me/${ownerWhatsapp}?text=${encodeURIComponent(briefingText(briefing, shopName))}`} target="_blank" rel="noreferrer">Send briefing to my WhatsApp</a>}
         <button className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold text-pine hover:bg-canvas disabled:opacity-50" onClick={() => onNavigate('Business')}>Business report</button>
         <button className="inline-flex min-h-11 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold text-pine hover:bg-canvas disabled:opacity-50" disabled={busy} onClick={() => void refresh()}>{busy && <span className="refresh-spinner" aria-hidden="true" />}Refresh</button>
       </div>
@@ -159,3 +161,13 @@ function insightRows(insight: Insight, briefing: Briefing): Row[] {
   return requests.map(item => ({ key: String(item.id), title: `${item.customer || 'Customer'} · ${item.item}`, detail: `${item.count} requested · ${item.value_inr == null ? 'Value unknown' : money(item.value_inr)}${insight === 'callbacks' && item.customer_phone ? ` · ${item.customer_phone}` : ''}` }))
 }
 
+// The morning briefing as one WhatsApp message to the owner's own number (Settings > Shop profile).
+export function briefingText(briefing: Briefing, shopName: string) {
+  const lines = [`Munshi briefing: ${shopName || 'my shop'}, ${new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`]
+  if (briefing.sales_today_inr != null) lines.push(`Sales today: ${money(briefing.sales_today_inr)}`)
+  lines.push(`Customers turned away: ${briefing.turned_away.length} (${money(briefing.turned_away_value_inr)}${briefing.turned_away_unknown_count ? `, ${briefing.turned_away_unknown_count} unpriced` : ''})`)
+  if (briefing.callbacks.length) lines.push(`Call back (stock arrived): ${briefing.callbacks.map(item => `${item.customer ?? 'customer'} - ${item.item}`).join(', ')}`)
+  if (briefing.low_stock.length) lines.push(`Low stock: ${briefing.low_stock.slice(0, 10).map(item => `${item.label} (${item.total} ${item.unit})`).join(', ')}`)
+  for (const order of briefing.reorder) lines.push(`Order from ${order.supplier}: ${order.lines.map(line => `${line.label} ${line.qty} ${line.unit}`).join(', ')}`)
+  return lines.join('\n')
+}

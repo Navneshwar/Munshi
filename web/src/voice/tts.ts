@@ -1,4 +1,5 @@
 import { fetchSpeech } from '../api'
+import { getVoicePrefs } from './prefs'
 
 // Sarvam speaks natural Tamil on any device; set from /api/health (voice_tts_ready).
 let serverVoice = false
@@ -28,8 +29,8 @@ function loadVoices(): Promise<SpeechSynthesisVoice[]> {
   })
 }
 
-async function speakOnServer(text: string, mine: number) {
-  const blob = await fetchSpeech(text, /[஀-௿]/.test(text) ? 'ta-IN' : 'en-IN')
+async function speakOnServer(text: string, mine: number, pace: number) {
+  const blob = await fetchSpeech(text, /[஀-௿]/.test(text) ? 'ta-IN' : 'en-IN', pace === 1 ? undefined : pace)
   if (mine !== generation) return
   const url = URL.createObjectURL(blob)
   const audio = new Audio(url)
@@ -47,8 +48,12 @@ async function speakOnServer(text: string, mine: number) {
 export async function speak(tamil: string, english: string): Promise<void> {
   stopSpeaking()
   const mine = generation
-  if (serverVoice) {
-    try { return await speakOnServer(tamil.trim() || english.trim(), mine) }
+  const prefs = getVoicePrefs()
+  if (!prefs.speak) return
+  if (prefs.language === 'english' && english.trim()) tamil = ''
+  // A browser voice the owner picked beats the server voice; 'auto' keeps Sarvam first.
+  if (serverVoice && !prefs.voice) {
+    try { return await speakOnServer(tamil.trim() || english.trim(), mine, prefs.rate) }
     catch { if (mine !== generation) return } // fall back to the browser voice
   }
   if (!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) throw new Error('Spoken replies are not available in this browser.')
@@ -56,10 +61,11 @@ export async function speak(tamil: string, english: string): Promise<void> {
   if (mine !== generation) return
   const tamilVoice = voices.find(item => item.lang.toLowerCase().startsWith('ta'))
   const preferTamil = !!tamil.trim() || /[஀-௿]/.test(english)
-  const voice = (preferTamil ? tamilVoice : undefined) ?? voices.find(item => item.lang.toLowerCase().startsWith('en-in')) ?? voices.find(item => item.lang.toLowerCase().startsWith('en'))
+  const voice = voices.find(item => prefs.voice && item.voiceURI === prefs.voice) ?? (preferTamil ? tamilVoice : undefined) ?? voices.find(item => item.lang.toLowerCase().startsWith('en-in')) ?? voices.find(item => item.lang.toLowerCase().startsWith('en'))
   const text = voice?.lang.toLowerCase().startsWith('ta') ? tamil.trim() || english : english.trim() || tamil
   const utterance = new SpeechSynthesisUtterance(text)
   if (voice) utterance.voice = voice
+  utterance.rate = prefs.rate
   utterance.lang = voice?.lang ?? (/[஀-௿]/.test(text) ? 'ta-IN' : 'en-IN')
   return new Promise((resolve, reject) => {
     utterance.onend = () => resolve()

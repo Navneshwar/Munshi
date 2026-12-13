@@ -501,6 +501,7 @@ async def stt(request: Request, db: Session = Depends(get_db)):
 class TtsIn(BaseModel):
     text: str = Field(min_length=1, max_length=2500)
     language: str = Field(default="ta-IN", pattern=r"^[a-z]{2}-IN$")
+    pace: float | None = Field(default=None, ge=0.5, le=2.0)  # reply speed chosen in Settings
 
 
 @api.post("/tts")
@@ -512,6 +513,8 @@ async def tts(body: TtsIn):
         return JSONResponse({"detail": "Sarvam speech is not configured; using the browser voice."}, status_code=501)
     payload = {"text": body.text, "language_code": body.language, "output_audio_codec": "mp3",
                "model": os.environ.get("SARVAM_TTS_MODEL", "bulbul:v3")}
+    if body.pace:
+        payload["pace"] = body.pace
     if os.environ.get("SARVAM_TTS_SPEAKER"):
         payload["speaker"] = os.environ["SARVAM_TTS_SPEAKER"]
     try:

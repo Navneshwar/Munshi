@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -186,6 +186,7 @@ class ProductPatch(BaseModel):
 class ContactIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     phone: str | None = None
+    phone_consent: bool | None = None  # customers only: they agreed to be contacted on this number
     whatsapp: str | None = None
     email: str | None = None
     address: str | None = None
@@ -200,6 +201,7 @@ class ContactIn(BaseModel):
 class ContactPatch(BaseModel):
     name: str | None = None
     phone: str | None = None
+    phone_consent: bool | None = None  # customers only: they agreed to be contacted on this number
     whatsapp: str | None = None
     email: str | None = None
     address: str | None = None
@@ -264,11 +266,23 @@ class RequestStatusBody(BaseModel):
 
 
 class SettingsBody(BaseModel):
-    shop_name: str | None = None
-    phone: str | None = None
-    address: str | None = None
+    model_config = ConfigDict(str_strip_whitespace=True)
+    shop_name: str | None = Field(default=None, min_length=1, max_length=200)
+    phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9 -]{6,19}$")
+    address: str | None = Field(default=None, max_length=300)
+    gstin: str | None = Field(default=None, pattern=r"^[0-9]{2}[A-Z0-9]{13}$")
+    owner_whatsapp: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9 -]{6,19}$")
+    default_reorder_level: Decimal | None = Field(default=None, ge=0, le=100000, max_digits=14, decimal_places=3)
+    confirm_quantity_above: int | None = Field(default=None, ge=1, le=100000)
     language: str | None = None
     units: dict[str, str] | None = None
+
+    @field_validator("phone", "address", "gstin", "owner_whatsapp", mode="before")
+    @classmethod
+    def blank_is_none(cls, value, info):
+        if isinstance(value, str):
+            value = value.strip() or None
+        return value.upper() if info.field_name == "gstin" and value else value
 
 
 class CategoryIn(BaseModel):
@@ -1269,7 +1283,7 @@ def products(q: str = "", db: Session = Depends(get_db)):
 
 
 def _legacy_item(db: Session, product_id: uuid.UUID) -> dict:
-    row = _one(db, """SELECT p.*, COALESCE(rt.minimum_quantity,0) AS reorder_level,
+    row = _one(db, """SELECT p.*, COALESCE(rt.minimum_quantity,(SELECT default_reorder_level FROM shops WHERE id=p.shop_id)) AS reorder_level,
         s.id AS supplier_id, s.name AS supplier,
         COALESCE(showcase.quantity,0) AS showcase,COALESCE(godown.quantity,0) AS godown
         FROM products p LEFT JOIN LATERAL (SELECT sp.supplier_id FROM supplier_products sp
@@ -1591,7 +1605,7 @@ def catalogue_products(q: str = "", category_id: uuid.UUID | None = None,
                        status: str = "active", db: Session = Depends(get_db)):
     if status not in ("active", "inactive", "archived", "all"):
         raise HTTPException(422, "invalid product status filter")
-    return _all(db, """SELECT p.*,COALESCE(rt.minimum_quantity,0) AS reorder_level
+    return _all(db, """SELECT p.*,COALESCE(rt.minimum_quantity,(SELECT default_reorder_level FROM shops WHERE id=p.shop_id)) AS reorder_level
         FROM products p LEFT JOIN inventory_reorder_thresholds rt
           ON rt.shop_id=p.shop_id AND rt.product_id=p.id
         WHERE p.shop_id=:shop AND (:status='all' OR p.status=:status)
@@ -1718,6 +1732,8 @@ def _insert_contact(db: Session, table: str, body: ContactIn, extra: dict) -> di
     values = {"shop": _shop(db), "name": body.name.strip(), "phone": body.phone or (body.whatsapp if table == "suppliers" else None),
               "email": body.email, "address": body.address, "notes": body.notes}
     values.update({k: v for k, v in extra.items() if k in allowed})
+    if table == "customers" and body.phone_consent:
+        values["phone_consent_at"] = datetime.now(timezone.utc)
     columns = list(values)
     try:
         row = _one(db, f"INSERT INTO {table}({','.join('shop_id' if k=='shop' else k for k in columns)}) "
@@ -1772,8 +1788,11 @@ def _update_contact(db: Session, kind: str, contact_id: uuid.UUID, body: Contact
         raise HTTPException(422, "name cannot be null")
     if "whatsapp" in values and kind == "supplier":
         values["phone"] = values.pop("whatsapp")
+    consent = values.pop("phone_consent", None)
     allowed = {"name", "phone", "email", "address", "notes", "customer_type", "contact_person", "payment_terms", "credit_period_days", "credit_limit"}
     values = {k: v for k, v in values.items() if k in allowed}
+    if kind == "customer" and consent is not None:
+        values["phone_consent_at"] = datetime.now(timezone.utc) if consent else None
     if not values:
         return _contact_view(db, kind, contact_id)
     values.update({"shop": _shop(db), "id": contact_id})
@@ -1947,7 +1966,7 @@ def inventory_list(q: str = "", db: Session = Depends(get_db)):
 def _inventory(db: Session, attention: bool = False):
     loc = _locations(db)
     rows = _all(db, """SELECT p.id AS product_id,p.name,p.product_code,p.base_unit,p.brand,p.size_value,p.size_unit,
-        p.current_selling_price,p.tax_rate,COALESCE(rt.minimum_quantity,0) AS reorder_level,
+        p.current_selling_price,p.tax_rate,COALESCE(rt.minimum_quantity,(SELECT default_reorder_level FROM shops WHERE id=p.shop_id)) AS reorder_level,
         (SELECT sp.supplier_id FROM supplier_products sp JOIN suppliers s ON s.shop_id=sp.shop_id AND s.id=sp.supplier_id
          WHERE sp.shop_id=p.shop_id AND sp.product_id=p.id AND s.status='active' ORDER BY sp.created_at DESC LIMIT 1) AS supplier_id,
         (SELECT s.name FROM supplier_products sp JOIN suppliers s ON s.shop_id=sp.shop_id AND s.id=sp.supplier_id
@@ -2367,10 +2386,13 @@ def load_sample_store(db: Session = Depends(get_db)):
         raise
 
 
+SHOP_PROFILE_FIELDS = ("phone", "address", "gstin", "owner_whatsapp", "default_reorder_level", "confirm_quantity_above")
+
+
 @router.get("/settings")
 def get_settings(db: Session = Depends(get_db)):
-    row = _one(db, "SELECT name AS shop_name FROM shops WHERE id=:shop", shop=_shop(db))
-    return {"shop_name": row["shop_name"], "phone": None, "address": None, "language": "Tamil", "units": {}}
+    row = _one(db, f"SELECT name AS shop_name,{','.join(SHOP_PROFILE_FIELDS)} FROM shops WHERE id=:shop", shop=_shop(db))
+    return {**row, "language": "Tamil", "units": {}}
 
 
 @router.get("/briefing")
@@ -2418,14 +2440,14 @@ def get_briefing(db: Session = Depends(get_db)):
 
 def _reorder_groups(db: Session):
     rows = _all(db, """SELECT s.id AS supplier_id,s.name AS supplier,s.phone AS whatsapp,p.id AS item_id,p.name AS label,
-        p.base_unit AS unit,GREATEST(2*COALESCE(rt.minimum_quantity,0)-COALESCE(sum(ib.quantity),0),0) AS qty
+        p.base_unit AS unit,GREATEST(2*COALESCE(rt.minimum_quantity,(SELECT default_reorder_level FROM shops WHERE id=p.shop_id))-COALESCE(sum(ib.quantity),0),0) AS qty
         FROM products p JOIN supplier_products sp ON sp.shop_id=p.shop_id AND sp.product_id=p.id
         JOIN suppliers s ON s.shop_id=sp.shop_id AND s.id=sp.supplier_id
         LEFT JOIN inventory_reorder_thresholds rt ON rt.shop_id=p.shop_id AND rt.product_id=p.id
         LEFT JOIN inventory_balances ib ON ib.shop_id=p.shop_id AND ib.product_id=p.id
         WHERE p.shop_id=:shop AND p.status='active' AND s.status='active'
         GROUP BY s.id,s.name,s.phone,p.id,p.name,p.base_unit,rt.minimum_quantity
-        HAVING COALESCE(sum(ib.quantity),0)<=COALESCE(rt.minimum_quantity,0) ORDER BY s.name,p.name""", shop=_shop(db))
+        HAVING COALESCE(sum(ib.quantity),0)<=COALESCE(rt.minimum_quantity,(SELECT default_reorder_level FROM shops WHERE id=p.shop_id)) ORDER BY s.name,p.name""", shop=_shop(db))
     grouped = {}
     for row in rows:
         group = grouped.setdefault(str(row["supplier_id"]), {"supplier_id": row["supplier_id"], "supplier": row["supplier"],
@@ -2477,14 +2499,18 @@ def update_settings(body: SettingsBody, db: Session = Depends(get_db)):
     changes = body.model_dump(exclude_unset=True)
     if not changes:
         return get_settings(db)
-    unsupported = {key for key in ("phone", "address", "language", "units") if key in changes
+    unsupported = {key for key in ("language", "units") if key in changes
                    and changes[key] not in (None, "Tamil" if key == "language" else {})}
     if unsupported:
-        raise HTTPException(409, "Shop contact, language and unit preferences are not stored by the current database schema")
-    if "shop_name" in changes:
-        db.execute(text("UPDATE shops SET name=:name,updated_at=now() WHERE id=:shop"),
-                   {"name": changes["shop_name"], "shop": _shop(db)})
-        _audit(db, "shop.settings_updated", "shop", _shop(db), "Updated shop name", after={"name": changes["shop_name"]})
+        raise HTTPException(409, "Language and unit preferences are not stored by the current database schema")
+    columns = {"name" if key == "shop_name" else key: value for key, value in changes.items() if key == "shop_name" or key in SHOP_PROFILE_FIELDS}
+    if None in (columns.get("name", ""), columns.get("default_reorder_level", 0), columns.get("confirm_quantity_above", 1)):
+        raise HTTPException(422, "Shop name and shop rules cannot be empty")
+    if columns:
+        db.execute(text(f"UPDATE shops SET {','.join(f'{key}=:{key}' for key in columns)},updated_at=now() WHERE id=:shop"),
+                   {**columns, "shop": _shop(db)})
+        _audit(db, "shop.settings_updated", "shop", _shop(db), "Updated shop settings: " + ", ".join(sorted(changes)),
+               after=jsonable_encoder(columns))
     db.commit()
     return get_settings(db)
 
@@ -2664,7 +2690,7 @@ def _contact_export(db: Session, module: str):
 REPORT_EXPORTS = {
     "inventory": ("""SELECT p.name,p.brand,p.product_code,p.base_unit,COALESCE(sc.quantity,0) AS showcase,
         COALESCE(gd.quantity,0) AS godown,COALESCE(sc.quantity,0)+COALESCE(gd.quantity,0) AS total,
-        COALESCE(rt.minimum_quantity,0) AS reorder_level,p.current_selling_price,p.tax_rate
+        COALESCE(rt.minimum_quantity,(SELECT default_reorder_level FROM shops WHERE id=p.shop_id)) AS reorder_level,p.current_selling_price,p.tax_rate
         FROM products p
         LEFT JOIN inventory_balances sc ON sc.shop_id=p.shop_id AND sc.product_id=p.id
           AND sc.location_id=(SELECT id FROM stock_locations WHERE shop_id=p.shop_id AND name='Showcase')
@@ -2699,28 +2725,35 @@ REPORT_EXPORTS = {
 
 @router.get("/data/exports/{module}", dependencies=[Depends(require_owner)])
 def export_data(module: str, format: str = Query(default="csv", pattern="^(csv|xlsx)$"), db: Session = Depends(get_db)):
-    if module in REPORT_EXPORTS:
-        rows = _all(db, REPORT_EXPORTS[module], shop=_shop(db))
-        fields = tuple(db.execute(text(REPORT_EXPORTS[module] + " LIMIT 0"), {"shop": _shop(db)}).keys())
-    elif module in ("products", "customers", "suppliers"):
-        fields, rows = _contact_export(db, module)
-    else:
+    def table(name):
+        if name in REPORT_EXPORTS:
+            return (tuple(db.execute(text(REPORT_EXPORTS[name] + " LIMIT 0"), {"shop": _shop(db)}).keys()),
+                    _all(db, REPORT_EXPORTS[name], shop=_shop(db)))
+        if name in ("products", "customers", "suppliers"):
+            return _contact_export(db, name)
         raise HTTPException(422, "unknown export")
-    out = io.StringIO(newline="")
-    writer = csv.DictWriter(out, fieldnames=fields, lineterminator="\r\n")
-    writer.writeheader()
-    writer.writerows({field: row.get(field) for field in fields} for row in rows)
-    content = out.getvalue().encode("utf-8-sig")
+    # "all": every export above as one Excel file, one sheet each (Settings > Your data).
+    if module == "all" and format != "xlsx":
+        raise HTTPException(422, "The full backup is an Excel file; use format=xlsx")
+    sheets = {name: table(name) for name in (["products", "customers", "suppliers", *REPORT_EXPORTS] if module == "all" else [module])}
+    fields, rows = sheets[module] if module != "all" else (tuple(sheets), [row for _, part in sheets.values() for row in part])
+    if format == "csv":
+        out = io.StringIO(newline="")
+        writer = csv.DictWriter(out, fieldnames=fields, lineterminator="\r\n")
+        writer.writeheader()
+        writer.writerows({field: row.get(field) for field in fields} for row in rows)
+        content = out.getvalue().encode("utf-8-sig")
     if format == "xlsx":
         from openpyxl import Workbook
         workbook = Workbook(write_only=True)
-        sheet = workbook.create_sheet(module)
-        sheet.append(list(fields))
-        for row in rows:
-            # Excel cannot store time zones or UUIDs; write local times and text ids.
-            sheet.append([value.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None) if isinstance(value, datetime) else
-                          str(value) if isinstance(value, uuid.UUID) else value
-                          for value in (row[field] for field in fields)])
+        for name, (sheet_fields, sheet_rows) in sheets.items():
+            sheet = workbook.create_sheet(name)
+            sheet.append(list(sheet_fields))
+            for row in sheet_rows:
+                # Excel cannot store time zones or UUIDs; write local times and text ids.
+                sheet.append([value.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None) if isinstance(value, datetime) else
+                              str(value) if isinstance(value, uuid.UUID) else value
+                              for value in (row[field] for field in sheet_fields)])
         buffer = io.BytesIO()
         workbook.save(buffer)
         content = buffer.getvalue()

@@ -26,7 +26,7 @@ def list_inventory(db: Session, query: str = "") -> list[dict]:
                p.base_unit,p.current_selling_price,sl.id AS showcase_location_id,gl.id AS godown_location_id,
                COALESCE(showcase.quantity,0) AS showcase,COALESCE(godown.quantity,0) AS godown,
                COALESCE(showcase.quantity,0)+COALESCE(godown.quantity,0) AS total,
-               COALESCE(t.minimum_quantity,0) AS reorder_level,
+               COALESCE(t.minimum_quantity,(SELECT default_reorder_level FROM shops WHERE id=p.shop_id)) AS reorder_level,
                (SELECT s.id FROM supplier_products sp JOIN suppliers s ON s.shop_id=sp.shop_id
                   AND s.id=sp.supplier_id WHERE sp.shop_id=p.shop_id AND sp.product_id=p.id
                   AND s.status='active' ORDER BY s.name LIMIT 1) AS supplier_id,

@@ -43,6 +43,13 @@ def big_number(qty: int, unit: str, item: str, to: str) -> dict:
               f"Did you say {qty}? Move {qty} {unit} of {item} to {to}. OK?")
 
 
+def large_quantity_check(qty, limit: int) -> dict:
+    """Read-back prefix when a voice change has a quantity above the shop's "ask above" rule."""
+    qty = f"{qty.normalize():f}"  # Decimal("60.000") -> "60"
+    return _r(f"{qty}-a? Idhu {limit}-ku mela. Sariya-nu paarunga. ",
+              f"Check the quantity: {qty} is more than {limit}. ")
+
+
 def move_done(showcase: int, godown: int) -> dict:
     return _r(f"Seri, maathitten. Showcase-la {showcase}, godown-la {godown}.",
               f"Done. Showcase {showcase}, godown {godown}.")

@@ -31,14 +31,14 @@ export type ReceiveResult = {
   callbacks: (RequestItem & Reply)[]
 }
 export type Health = { ok: boolean; keys: { openai: boolean; groq: boolean; local_ai: boolean; google_tts: boolean; gemini?: boolean; elevenlabs?: boolean; sarvam?: boolean; krisp?: boolean; voice_stt_provider?: string; voice_stt_ready?: boolean; voice_tts_ready?: boolean } }
-export type CustomerProfile = { id: RecordId; name: string; phone: string | null; requests: RequestItem[] }
+export type CustomerProfile = { id: RecordId; name: string; phone: string | null; phone_consent_at?: string | null; requests: RequestItem[] }
 export type Insights = { days: number; turned_away_count: number; turned_away_value_inr: number; turned_away_unknown_count: number; called_back_count: number; called_back_value_inr: number; most_asked: { item: string; count: number }[]; shortages: number; deliveries: number }
 export type SalesBillRow = { id: RecordId; bill_number: string; bill_date: string; bill_type: 'cash' | 'credit'; payment_status: string; grand_total: number; tax_total: number; customer: string | null }
 export type SalesInsights = { period_days: number; start: string; end: string; granularity: 'day' | 'month'; total_sales_inr: number; completed_bill_count: number; average_bill_inr: number; tax_total_inr: number; cash_sales_inr: number; credit_sales_inr: number; sales_by_day: { date: string; sales_inr: number; completed_bill_count: number }[]; best_selling: { product_id: RecordId; product_name: string; units_sold: number; sales_inr: number }[]; product_performance: { product_id: RecordId; product_name: string; unit: string; units_sold: number; sales_inr: number; stock: number }[]; sales_by_category: { category_id: RecordId | null; category_name: string; completed_bill_count: number; units_sold: number; sales_inr: number }[]; bills: SalesBillRow[] }
 export type Balances = { total_receivable_inr: number; total_payable_inr: number; customers: { id: RecordId; name: string; outstanding: number; open_bills: number }[]; suppliers: { id: RecordId; name: string; outstanding: number; open_bills: number }[] }
 export type FinanceSummary = { opening_set: boolean; opening_capital: number | null; opened_at: string | null; capital_balance: number; cash_inflows: number; cash_outflows: number; period_start: string; period_end_exclusive: string; sales_before_tax: number; sales_tax: number; known_cost_of_goods_sold: number; unknown_cost_sold_quantity: number; expenses: number; profit_on_known_costs: number; profit_is_incomplete: boolean }
 export type FinanceLedgerEntry = { id: RecordId; entry_type: string; amount: number; description: string; category: string | null; occurred_at: string; direction: 'in' | 'out' }
-export type ExportModule = 'products' | 'customers' | 'suppliers' | 'inventory' | 'lots' | 'sales' | 'purchases' | 'payments' | 'requests'
+export type ExportModule = 'all' | 'products' | 'customers' | 'suppliers' | 'inventory' | 'lots' | 'sales' | 'purchases' | 'payments' | 'requests'
 export type MonthlyReport = { period_start: string; period_end_exclusive: string; posted_sales_inr: number; posted_bill_count: number; customer_request_count: number; fulfilled_request_count: number; estimated_request_value_inr: number; request_value_unknown_count: number; receipt_count: number; products_received: number; units_received: number; shortage_count: number; sales_recovered_from_requests_inr: number | null; reorders_in_time_count: number | null; request_value_basis: string }
 export type SupplierProfile = { id: RecordId; name: string; whatsapp: string | null; items: (StockItem & { quoted_price?: number | null })[] }
 export type SupplierProductMapping = { id: RecordId; supplier_id: RecordId; product_id: RecordId; supplier_product_name: string | null; supplier_product_code: string | null; quoted_price: number | null; currency_code: string; moq: number | null; lead_time_days: number | null; availability_status?: string | null; last_verified_at: string | null }
@@ -46,8 +46,8 @@ export type SupplierQuote = { id: RecordId; price: number; unit: string; observe
 export type BillLine = { id: RecordId; item_id: RecordId; item_name: string; brand_snapshot?: string | null; item_size: string | null; label: string; unit: string; qty: number; unit_price_inr: number; amount_inr: number; tax?: number; tax_rate_snapshot?: number | null }
 export type Bill = { id: RecordId; status: 'draft' | 'completed' | 'cancelled'; customer_id: RecordId | null; customer: string | null; total_inr: number; created_at: string; completed_at: string | null; bill_type?: 'cash' | 'credit'; payment_status?: string; tax_total?: number; bill_number?: string; lines: BillLine[] }
 export type ItemInput = { name: string; brand: string; size?: string | null; unit?: string; price_inr?: number | null; reorder_level?: number; supplier_id?: RecordId | null; aliases?: string[]; showcase?: number; godown?: number }
-export type ContactInput = { name: string; phone?: string | null; whatsapp?: string }
-export type ShopSettings = { shop_name: string; phone: string | null; address: string | null; language: string; units: Record<string, string> }
+export type ContactInput = { name: string; phone?: string | null; whatsapp?: string; phone_consent?: boolean }
+export type ShopSettings = { shop_name: string; phone: string | null; address: string | null; gstin?: string | null; owner_whatsapp?: string | null; default_reorder_level?: number; confirm_quantity_above?: number; language: string; units: Record<string, string> }
 export type CatalogueProduct = { id: RecordId; name: string; brand: string | null; variant: string | null; product_code: string | null; category_id: RecordId | null; size_value: number | null; size_unit: string | null; base_unit: string; reorder_level: number; description: string | null; current_selling_price: number | null; tax_rate?: number | null; status: 'active' | 'inactive' | 'archived' }
 export type Category = { id: RecordId; name: string; parent_id: RecordId | null }
 export type PurchaseLine = { id: RecordId; product_id: RecordId; product_name_snapshot?: string; brand_snapshot?: string | null; description_snapshot: string; quantity: number; unit: string; unit_cost: number; discount: number; tax: number; tax_rate_snapshot?: number | null; line_total: number; received_quantity: number }
@@ -102,7 +102,7 @@ export const inviteStaff = (email: string) => request<{ email: string; status: s
 export const removeStaff = (id: string) => request<{ ok: boolean }>(`team/${id}`, { method: 'DELETE' })
 export const getHealth = () => request<Health>('health')
 export const getSettings = () => request<ShopSettings>('settings')
-export const updateSettings = (data: Pick<ShopSettings, 'shop_name'>) => request<ShopSettings>('settings', { method: 'PATCH', body: JSON.stringify(data) })
+export const updateSettings = (data: Partial<Omit<ShopSettings, 'language' | 'units'>>) => request<ShopSettings>('settings', { method: 'PATCH', body: JSON.stringify(data) })
 export const interpret = (text: string, itemId?: RecordId, alternatives?: string[], idempotencyKey?: string) =>
   request<Reply>('interpret', { method: 'POST', headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
     body: JSON.stringify({ text, item_id: itemId, ...(alternatives?.length ? { alternatives } : {}) }) })
@@ -120,8 +120,8 @@ export async function transcribeAudio(audio: Blob): Promise<{ text: string }> {
   return { text: data.text?.trim() ?? '' }
 }
 // Natural spoken reply from Sarvam (/api/tts); the caller falls back to the browser voice on any error.
-export async function fetchSpeech(text: string, language: string): Promise<Blob> {
-  const response = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeader()) }, body: JSON.stringify({ text: text.slice(0, 2500), language }) })
+export async function fetchSpeech(text: string, language: string, pace?: number): Promise<Blob> {
+  const response = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeader()) }, body: JSON.stringify({ text: text.slice(0, 2500), language, ...(pace ? { pace } : {}) }) })
   if (!response.ok) throw new Error(`Spoken reply failed (${response.status}).`)
   return response.blob()
 }

@@ -7,9 +7,13 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import auth
+from . import auth, replies
 from .modules.payments.routes import PaymentIn, AllocationsIn
 from .modules.credit.routes import CreditPolicyIn
+
+
+# A quantity above the shop's "ask above" rule gets an extra spoken check in the read-back.
+STOCK_QUANTITY_ACTIONS = {"inventory_receive", "inventory_transfer", "bill_create", "purchase_create"}
 
 
 class PaymentParameters(PaymentIn):
@@ -238,7 +242,8 @@ def propose_operations(db, raw, *, commit=True):
             results.append(_read_text(_read_operation(db, None, body)))
         return {"reply_ta": "", "reply_en": "\n\n".join(results)}
     auth.require_owner_role(db)
-    snapshots, summaries = [], []
+    snapshots, summaries, large = [], [], []
+    limit = api._one(db, "SELECT confirm_quantity_above FROM shops WHERE id=:shop", shop=api._shop(db))["confirm_quantity_above"]
     for index, operation in enumerate(batch.operations):
         if operation.action == "bill_create" and "idempotency_key" not in operation.parameters:
             operation.parameters["idempotency_key"] = str(uuid.uuid4())
@@ -262,6 +267,11 @@ def propose_operations(db, raw, *, commit=True):
         if operation.action == "receipt_correct":
             prior = Decimal(str(before['current_batch']['received_quantity']))
             summaries[-1] += f" Previous total {prior}; intended total {operation.parameters['quantity']}; stock change {Decimal(str(operation.parameters['quantity'])) - prior:+}."
+        if operation.action in STOCK_QUANTITY_ACTIONS:
+            for values in [operation.parameters, *operation.parameters.get("lines", [])]:
+                quantity = values.get("quantity", values.get("qty"))
+                if quantity is not None and Decimal(str(quantity)) > limit:
+                    large.append(Decimal(str(quantity)))
     payload = {"type": "voice_operations", "actor": str(db.info.get("user_id") or "demo"),
                "language": db.info.get("voice_language", "en"),
                "session_id": db.info.get("_ask_session"),
@@ -271,7 +281,9 @@ def propose_operations(db, raw, *, commit=True):
         db.commit()
     summary = "\n".join(summaries)
     spoken = f"மாற்றங்களைச் சரிபார்த்து உறுதி செய்யுங்கள்:\n{summary}\nஇன்னும் எந்த மாற்றமும் செய்யப்படவில்லை." if payload["language"] == "ta" else f"Indha maattrangalai paarthu confirm pannunga:\n{summary}. Innum edhuvum maathala." if payload["language"] == "tanglish" else ""
-    return {"reply_ta": spoken, "reply_en": f"Please review and confirm:\n{summary}\nNothing has been executed yet.",
+    check = replies.large_quantity_check(max(large), limit) if large else {"reply_ta": "", "reply_en": ""}
+    return {"reply_ta": check["reply_ta"] + spoken if spoken else "",
+            "reply_en": check["reply_en"] + f"Please review and confirm:\n{summary}\nNothing has been executed yet.",
             "confirmation_required": True, "proposal": {"id": proposal["id"], "type": "voice_operations", "name": summary}}
 
 

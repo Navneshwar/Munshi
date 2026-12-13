@@ -8,6 +8,9 @@ CREATE TABLE shops (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL,
   timezone text NOT NULL DEFAULT 'Asia/Kolkata', currency_code char(3) NOT NULL DEFAULT 'INR',
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended','closed')),
+  phone text, address text, gstin text, owner_whatsapp text,
+  default_reorder_level numeric(14,3) NOT NULL DEFAULT 0 CHECK (default_reorder_level >= 0),
+  confirm_quantity_above integer NOT NULL DEFAULT 50 CHECK (confirm_quantity_above > 0),
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE users (
@@ -66,6 +69,7 @@ CREATE TABLE product_price_history (
 CREATE TABLE customers (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), shop_id uuid NOT NULL REFERENCES shops(id),
   name text NOT NULL, phone text, email text, address text, customer_type text,
+  phone_consent_at timestamptz,
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','inactive')),
   notes text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE(shop_id,id)

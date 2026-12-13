@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { speak } from './tts'
+import { defaultVoicePrefs, saveVoicePrefs } from './prefs'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -47,4 +48,19 @@ it('plays the Sarvam voice when the server has it, and falls back to the browser
   await speak('', 'Sold last week.')
   expect(spoken?.text).toBe('Sold last week.')
   useServerVoice(false)
+})
+
+it('follows the voice choices saved in Settings: mute, English replies and speed', async () => {
+  let spoken: { text: string; rate?: number } | undefined
+  const speakMock = vi.fn((utterance: { text: string; onend: () => void }) => { spoken = utterance; utterance.onend() })
+  vi.stubGlobal('SpeechSynthesisUtterance', class { text: string; onend?: () => void; constructor(text: string) { this.text = text } })
+  vi.stubGlobal('speechSynthesis', { cancel: vi.fn(), getVoices: () => [{ lang: 'ta-IN' }, { lang: 'en-IN' }], speak: speakMock })
+  saveVoicePrefs({ ...defaultVoicePrefs, speak: false })
+  await speak('Sari', 'OK')
+  expect(speakMock).not.toHaveBeenCalled()
+  saveVoicePrefs({ ...defaultVoicePrefs, language: 'english', rate: 1.25 })
+  await speak('Anju box godown-ku.', 'Move 5 boxes to the godown.')
+  expect(spoken?.text).toBe('Move 5 boxes to the godown.')
+  expect(spoken?.rate).toBe(1.25)
+  localStorage.clear()
 })

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { cancelBill, completeBill, createBill, getBills, getCustomerOutstanding, getCustomers, getItems, parseApiDate, type Bill, type CreditOutstanding, type CustomerProfile, type RecordId, type StockItem } from '../api'
+import { cancelBill, completeBill, createBill, getBills, getCustomerOutstanding, getCustomers, getItems, getSettings, parseApiDate, type Bill, type ShopSettings, type CreditOutstanding, type CustomerProfile, type RecordId, type StockItem } from '../api'
 import Pagination from '../components/Pagination'
 import { voidUnpaidBill } from '../api'
 import { useDialogs } from '../components/DialogProvider'
@@ -19,7 +19,11 @@ function BillBadge({ bill }: { bill: Bill }) {
 }
 
 function BillDetails({ bill }: { bill: Bill }) {
+  const [shop, setShop] = useState<ShopSettings | null>(null)
+  useEffect(() => { void getSettings().then(setShop).catch(() => setShop(null)) }, [])
   return <div className="px-5 py-5">
+    {shop && <div className="mb-4 border-b border-line pb-3 text-center"><div className="text-lg font-bold">{shop.shop_name}</div>
+      {[shop.address, shop.phone && `Phone ${shop.phone}`, shop.gstin && `GSTIN ${shop.gstin}`].filter(Boolean).map(text => <div key={String(text)} className="text-sm text-muted">{text}</div>)}</div>}
     <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="font-semibold">{bill.customer || 'Walk-in customer'}</div><div className="mt-1 text-sm text-muted">{billDate(bill)}</div></div><BillBadge bill={bill} /></div>
     <div className="mt-5 overflow-x-auto rounded-lg border border-line"><table className="w-full border-collapse text-left text-sm"><thead className="border-b border-line bg-[#f3f6f3] text-muted"><tr>{['Product', 'Qty', 'Price', 'GST rate', 'GST amount', 'Line total'].map(h => <th key={h} scope="col" className="px-4 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
       <tbody className="divide-y divide-line">{bill.lines.map(line => <tr key={line.id}><td className="px-4 py-2.5">{line.label}{line.brand_snapshot ? <span className="block text-xs text-muted">{line.brand_snapshot}</span> : null}</td><td className="px-4 py-2.5 whitespace-nowrap">{line.qty} {line.unit}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.unit_price_inr)}</td><td className="px-4 py-2.5 whitespace-nowrap">{line.tax_rate_snapshot == null ? "—" : `${line.tax_rate_snapshot}%`}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.tax ?? 0)}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.amount_inr)}</td></tr>)}</tbody></table></div>

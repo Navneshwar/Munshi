@@ -1241,3 +1241,14 @@ table tbody tr:last-child th,table tbody tr:last-child td { border-bottom:0; }
 /* Ask Munshi answers with data: table (and chart) under the reply text. */
 .reply-table { display:grid; gap:10px; margin-top:10px; }
 .reply-table .transaction-table-wrap { max-height:320px; overflow:auto; }
+
+/* Settings: consent checkbox, service status dots, mic test meter, voice picker */
+.check-row { display:flex; flex-direction:row; align-items:center; gap:12px; min-height:48px; font-size:18px; }
+.check-row input { width:24px; height:24px; flex:none; accent-color:var(--color-accent); }
+.status-dot { display:inline-block; width:12px; height:12px; border-radius:50%; background:#9aa59e; margin-right:10px; vertical-align:middle; }
+.status-dot.on { background:#1f9d55; }
+.mic-meter { height:14px; border-radius:7px; background:var(--color-border); overflow:hidden; margin:12px 0; }
+.mic-meter span { display:block; height:100%; background:#1f9d55; transition:width 80ms linear; }
+.voice-select { display:flex; flex-direction:column; gap:6px; font-size:18px; margin:12px 0; }
+.voice-select select { min-height:48px; font-size:18px; border-radius:10px; border:1px solid var(--color-border); padding:0 10px; background:var(--color-surface); color:var(--color-ink); max-width:100%; }
+.settings-screen .section-tabs { margin:10px 0; }

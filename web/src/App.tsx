@@ -435,6 +435,7 @@ export default function App() {
 
         <button
           className="header-help"
+          data-tour="Help"
           aria-current={active === 'Help' ? 'page' : undefined}
           title="Help: tour, example sentences and answers"
           onClick={() => navigate('Help')}
@@ -473,6 +474,7 @@ export default function App() {
                   aria-current={selected ? 'page' : undefined}
                   aria-pressed={name === 'Talk' ? talkOpen : undefined}
                   title={navHints[name]}
+                  data-tour={name === 'Help' ? undefined : name}
                   onClick={() =>
                     name === 'Talk'
                       ? setTalkOpen(true)

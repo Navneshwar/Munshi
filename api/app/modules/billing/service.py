@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ...actions import Conflict, NotFound
+from .pricing import require_hsn, sale_price, gst_rate
 from ...modules.inventory.allocation import Batch, plan_sale_allocation, stock_allocation_policy
 
 CENT = Decimal("0.01")
@@ -98,37 +99,38 @@ def create_bill_draft(db: Session, *, customer_id: uuid.UUID | None, lines: list
                 amount != amount.quantize(CENT) for amount in (discount, tax or Decimal(0))
             ):
                 raise ValueError("quantity supports 3 decimal places and bill amounts support 2")
-            product = db.execute(text("""SELECT id,name,brand,product_code,base_unit,current_selling_price,tax_rate
+            product = db.execute(text("""SELECT id,name,brand,product_code,base_unit,current_selling_price,tax_rate,hsn_code,wholesale_price
                 FROM products WHERE shop_id=:shop AND id=:id AND status='active' FOR SHARE"""),
                 {"shop": shop, "id": line["product_id"]}).mappings().first()
             if not product:
                 raise NotFound("active product not found")
-            if product["current_selling_price"] is None:
-                raise Conflict(f"selling price is unknown for {product['name']}")
-            gross = (qty * Decimal(product["current_selling_price"])).quantize(CENT, rounding=ROUND_HALF_UP)
+            require_hsn(product["hsn_code"])
+            tier = line.get("price_tier", "retail")
+            price = sale_price(product, tier)
+            gross = (qty * price).quantize(CENT, rounding=ROUND_HALF_UP)
             if discount > gross:
                 raise ValueError("line discount cannot exceed its subtotal")
             if tax is None:  # GST from the product's rate; an unknown rate adds no tax.
-                rate = product["tax_rate"]
+                rate = gst_rate(product, line.get("tax_percent"))
                 tax = ((gross - discount) * Decimal(rate) / 100).quantize(CENT, rounding=ROUND_HALF_UP) if rate else Decimal(0)
             total = gross - discount + tax
             subtotal += gross
             discounts += discount
             taxes += tax
-            prepared.append((line, product, qty, discount, tax, total, product["tax_rate"] if line.get("tax") is None else None))
+            prepared.append((line, product, qty, discount, tax, total, rate if line.get("tax") is None else None, price, tier))
         bill_number = f"M-{bill_id.hex[:12].upper()}"
         db.execute(text("""INSERT INTO sales_bills(id,shop_id,customer_id,bill_number,subtotal,discount_total,
             tax_total,grand_total,payment_status,bill_status,bill_type) VALUES (:id,:shop,:customer,:number,:subtotal,
             :discount,:tax,:total,'unpaid','draft',:bill_type)"""),
             {"id": bill_id, "shop": shop, "customer": customer_id, "number": bill_number, "bill_type": bill_type,
              "subtotal": subtotal, "discount": discounts, "tax": taxes, "total": subtotal-discounts+taxes})
-        for line, product, qty, discount, tax, total, tax_rate in prepared:
+        for line, product, qty, discount, tax, total, tax_rate, price, tier in prepared:
             db.execute(text("""INSERT INTO sales_bill_lines(id,shop_id,sales_bill_id,product_id,
-                product_name_snapshot,brand_snapshot,product_code_snapshot,quantity,unit,selling_price_snapshot,discount,tax,tax_rate_snapshot,line_total)
-                VALUES (:id,:shop,:bill,:product,:name,:brand,:code,:qty,:unit,:price,:discount,:tax,:tax_rate,:total)"""),
+                product_name_snapshot,brand_snapshot,product_code_snapshot,quantity,unit,selling_price_snapshot,discount,tax,tax_rate_snapshot,line_total,hsn_code_snapshot,price_tier)
+                VALUES (:id,:shop,:bill,:product,:name,:brand,:code,:qty,:unit,:price,:discount,:tax,:tax_rate,:total,:hsn,:tier)"""),
                 {"id": uuid.uuid4(), "shop": shop, "bill": bill_id, "product": product["id"],
                  "name": product["name"], "brand": product["brand"], "code": product["product_code"], "qty": qty,
-                 "unit": product["base_unit"], "price": product["current_selling_price"],
+                 "unit": product["base_unit"], "price": price, "hsn": product["hsn_code"], "tier": tier,
                  "discount": discount, "tax": tax, "tax_rate": tax_rate, "total": total})
         _finish_key(db, shop, idempotency_key, bill_id)
     return _view(db, shop, bill_id)

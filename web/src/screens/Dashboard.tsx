@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getBriefing, getFinanceSummary, getPurchases, getReminders, getSalesInsights, getSettings, parseApiDate, type Briefing, type FinanceSummary, type Reminder, type RequestItem, type PurchaseBill } from '../api'
-import { Badge, CardHeader, Icon, InfoTip, button, card, money, primary, screen, textLink } from '../components/ui'
+import { Badge, CardHeader, Icon, InfoTip, Modal, button, card, money, primary, screen, textLink } from '../components/ui'
 import { markTourDone, tourDone } from '../components/Tutorial'
 import { LineChart } from '../components/charts'
 import Balance from '../components/BalanceTiles'
@@ -56,6 +56,7 @@ export default function Dashboard({ onNavigate, onOpenBalance, onStartTour }: { 
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const [insight, setInsight] = useState<Insight>('stock')
+  const [details, setDetails] = useState<Insight | null>(null)
   const [showMore, setShowMore] = useState(false)
   const [showMoreActivity, setShowMoreActivity] = useState(false)
 
@@ -98,6 +99,12 @@ export default function Dashboard({ onNavigate, onOpenBalance, onStartTour }: { 
     { title: 'Add customer', note: 'Create a customer account', icon: 'users', page: 'Customers' as const },
   ]
   const link = (name: string, page: Page) => <button className={`${textLink} border-0 bg-transparent p-0`} onClick={() => onNavigate(page)}>{name}<Icon name="chevron" size={15} /></button>
+  function openMetric(title: string) {
+    if (title === 'Waiting customers') setDetails('waiting')
+    else if (title === 'Callbacks ready') setDetails('callbacks')
+    else if (title === 'Low stock products') setDetails('stock')
+    else onNavigate(title === 'Business capital' ? 'Finance' : title === 'Today’s purchases' ? 'Purchases' : 'Billing')
+  }
 
   return <section className={screen}>
     <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -114,11 +121,11 @@ export default function Dashboard({ onNavigate, onOpenBalance, onStartTour }: { 
     {error && <div className="mb-5 rounded-lg bg-[#fbf0df] p-3 text-sm font-medium text-[#724616]" role="alert">{error} <button className={`${textLink} border-0 bg-transparent p-0`} onClick={() => void refresh()}>Try again</button></div>}
     {finance && !finance.opening_set && <button type="button" className="mb-5 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-mint px-4 py-3 text-left hover:bg-mint" onClick={() => onNavigate('Finance')}><span><strong className="block">Set up your business capital</strong><small className="text-muted">Enter the cash the business started with, so Munshi can track money in, money out and profit.</small></span><span className="font-semibold text-pine">Set up capital</span></button>}
     {briefing && <>
-      <Balance onOpen={onOpenBalance} tally />
+      <Balance onOpen={onOpenBalance} tally collectionReminder ownerWhatsapp={ownerWhatsapp} />
       <div className="mb-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-3.5" aria-label="Shop overview metrics">
-        {metrics.map(([title, value, note, icon]) => <section key={title} className={`${card} px-4 py-3.5`}>
-          <div className="flex min-h-9 items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name={icon} size={17} /></span><h2 className="m-0 text-sm leading-tight font-semibold">{title}</h2>{metricHelp[title] && <InfoTip text={metricHelp[title]} />}</div>
-          <p className="mt-2 mb-0 text-[23px] leading-tight font-bold tracking-[-.7px] tabular-nums">{value}</p><p className="mt-1 mb-0 text-sm text-muted">{note}</p>
+        {metrics.map(([title, value, note, icon]) => <section key={title} className={`${card} cursor-pointer px-4 py-3.5 hover:bg-canvas`} onClick={() => openMetric(title)}>
+          <div className="flex min-h-9 items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-mint text-pine"><Icon name={icon} size={17} /></span><h2 className="m-0 text-sm leading-tight font-semibold">{title}</h2>{metricHelp[title] && <span onClick={e => e.stopPropagation()}><InfoTip text={metricHelp[title]} /></span>}</div>
+          <button type="button" aria-label={`View ${title.toLowerCase()} details`} className="block w-full border-0 bg-transparent p-0 text-left text-ink" onClick={e => { e.stopPropagation(); openMetric(title) }}><span className="mt-2 block text-[23px] leading-tight font-bold tracking-[-.7px] tabular-nums">{value}</span><span className="mt-1 block text-sm text-muted">{note}</span><span className="mt-2 block text-xs font-semibold text-pine">View details →</span></button>
         </section>)}
       </div>
       {/* Side by side only when this area is wide; Talk docked beside it makes it narrow. */}
@@ -155,6 +162,18 @@ export default function Dashboard({ onNavigate, onOpenBalance, onStartTour }: { 
         </section>
       </div></div>
     </>}
+    {details && briefing && <Modal title={details === 'stock' ? 'Low stock products' : details === 'waiting' ? 'Waiting customers' : 'Callbacks ready'} onClose={() => setDetails(null)}>
+      <div className="max-h-[65vh] overflow-y-auto p-5">
+        {details === 'stock' ? <>
+          {briefing.low_stock.map(item => <article key={item.id} className="mb-3 rounded-lg border border-line p-3"><strong>{item.label}{item.brand ? ` · ${item.brand}` : ''}</strong><p>Showcase: {item.showcase} · Godown: {item.godown} · Total: {item.total} {item.unit}</p><p>Reorder level: {item.reorder_level} {item.unit} · Supplier: {item.supplier ?? 'Not linked'}</p><p>Retail price: {item.price_inr == null ? 'Unknown' : money(item.price_inr)}</p></article>)}
+          {!briefing.low_stock.length && <p>No products are below their reorder level.</p>}
+        </> : <>
+          {(details === 'waiting' ? briefing.turned_away : briefing.callbacks).map(request => <article key={request.id} className="mb-3 rounded-lg border border-line p-3"><strong>{request.customer ?? 'Customer not recorded'}</strong><p>{request.item}{request.size ? ` · ${request.size}` : ''} · Quantity: {request.count ?? 'Not recorded'}</p><p>Value: {request.value_inr == null ? 'Not priced' : money(request.value_inr)} · Status: {request.status}</p><p>Requested: {parseApiDate(request.created_at).toLocaleString('en-IN')}{request.arrived_at ? ` · Stock arrived: ${parseApiDate(request.arrived_at).toLocaleString('en-IN')}` : ''}</p>{request.customer_phone ? <a className={textLink} href={`tel:${request.customer_phone}`}>Call {request.customer_phone}</a> : <p>Phone not recorded</p>}</article>)}
+          {!(details === 'waiting' ? briefing.turned_away : briefing.callbacks).length && <p>No matching customer requests.</p>}
+        </>}
+        <button className={primary} onClick={() => { onNavigate(details === 'stock' ? 'Stock' : 'Requests'); setDetails(null) }}>{details === 'stock' ? 'Manage inventory' : 'Manage customer requests'}</button>
+      </div>
+    </Modal>}
   </section>
 }
 

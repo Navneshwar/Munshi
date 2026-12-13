@@ -16,8 +16,8 @@ def shop_db():
         db.execute(text("INSERT INTO shops(id,name) VALUES(:shop,'Multi-line shop')"), {"shop": shop})
         db.execute(text("INSERT INTO users(id,display_name,email) VALUES(:id,'Owner',:email)"), {"id": actor, "email": f"ml-{actor}@example.test"})
         for name, price in (("Fan Belt A38", 320), ("GI Clamp", 40)):
-            db.execute(text("""INSERT INTO products(id,shop_id,name,brand,base_unit,current_selling_price)
-                VALUES(:id,:shop,:name,'OEM','pcs',:price)"""), {"id": uuid4(), "shop": shop, "name": name, "price": price})
+            db.execute(text("""INSERT INTO products(id,shop_id,name,brand,base_unit,current_selling_price,hsn_code)
+                VALUES(:id,:shop,:name,'OEM','pcs',:price,'731815')"""), {"id": uuid4(), "shop": shop, "name": name, "price": price})
     db.info.update(shop_id=shop, user_id=actor, role="owner")
     yield db, shop
     db.close()

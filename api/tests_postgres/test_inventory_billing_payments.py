@@ -27,8 +27,8 @@ def shop_db():
         db.execute(text("""INSERT INTO stock_locations(id,shop_id,name,location_type)
             VALUES (:showcase,:shop,'Showcase','showcase'),(:godown,:shop,'Godown','storage')"""),
             {"showcase": showcase_id, "godown": godown_id, "shop": shop_id})
-        db.execute(text("""INSERT INTO products(id,shop_id,name,base_unit,current_selling_price)
-            VALUES (:id,:shop,'Test fastener','pcs',1.25)"""), {"id": product_id, "shop": shop_id})
+        db.execute(text("""INSERT INTO products(id,shop_id,name,base_unit,current_selling_price,hsn_code,wholesale_price)
+            VALUES (:id,:shop,'Test fastener','pcs',1.25,'731815',1.00)"""), {"id": product_id, "shop": shop_id})
         db.execute(text("INSERT INTO customers(id,shop_id,name) VALUES (:id,:shop,'Test customer')"),
                    {"id": customer_id, "shop": shop_id})
     db.info["shop_id"] = shop_id
@@ -45,11 +45,89 @@ def _receive(db, product_id, location_id, quantity, key):
     return result
 
 
+def test_mixed_gst_wholesale_and_hsn_snapshots_survive_catalogue_changes(shop_db):
+    db, product_id, customer_id, _, _ = shop_db
+    db.execute(text("UPDATE products SET tax_rate=18 WHERE id=:id"), {"id": product_id})
+    db.commit()
+    draft = billing.create_bill_draft(db, customer_id=customer_id, idempotency_key="mixed-tax",
+        lines=[{"product_id": product_id, "quantity": Decimal(2), "price_tier": "wholesale", "tax_percent": Decimal(5)},
+               {"product_id": product_id, "quantity": Decimal(1), "tax_percent": Decimal(0)},
+               {"product_id": product_id, "quantity": Decimal(1)}])
+    assert draft["subtotal"] == Decimal("4.50")
+    assert draft["tax_total"] == Decimal("0.33")
+    assert draft["grand_total"] == Decimal("4.83")
+    assert sorted(line["tax_rate_snapshot"] for line in draft["lines"]) == [0, 5, 18]
+    wholesale = next(line for line in draft["lines"] if line["price_tier"] == "wholesale")
+    assert wholesale["selling_price_snapshot"] == Decimal("1.00")
+    assert all(line["hsn_code_snapshot"] == "731815" for line in draft["lines"])
+    db.execute(text("UPDATE products SET hsn_code='731816',wholesale_price=9,tax_rate=28 WHERE id=:id"), {"id": product_id})
+    db.commit()
+    saved = billing.get_bill(db, draft["id"])
+    assert saved["grand_total"] == Decimal("4.83")
+    assert all(line["hsn_code_snapshot"] == "731815" for line in saved["lines"])
+
+
+def test_missing_hsn_blocks_sale_and_purchase_and_foreign_products_are_hidden(shop_db):
+    from fastapi import HTTPException
+    from app.actions import NotFound
+    from app.postgres_api import PurchaseIn, create_purchase_bill
+    db, product_id, customer_id, _, _ = shop_db
+    supplier = uuid4()
+    db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES(:id,:shop,'HSN supplier')"), {"id": supplier, "shop": db.info["shop_id"]})
+    db.execute(text("UPDATE products SET hsn_code=NULL WHERE id=:id"), {"id": product_id})
+    db.commit()
+    with pytest.raises(ValueError, match="six-digit HSN"):
+        _bill(db, product_id, customer_id, "1", "no-hsn")
+    purchase = PurchaseIn(supplier_id=supplier, bill_date=datetime.now(timezone.utc).date(),
+        lines=[{"product_id": product_id, "quantity": 1, "unit_cost": 1, "unit": "pcs", "tax_percent": 0}])
+    with pytest.raises(HTTPException) as error:
+        create_purchase_bill(purchase, db)
+    assert error.value.status_code == 422
+    db.rollback()
+    other_shop = uuid4()
+    db.execute(text("INSERT INTO shops(id,name) VALUES(:id,'Other shop')"), {"id": other_shop})
+    db.commit()
+    db.info["shop_id"] = other_shop
+    with pytest.raises(NotFound, match="product"):
+        billing.create_bill_draft(db, customer_id=None, lines=[{"product_id": product_id, "quantity": Decimal(1)}], idempotency_key="foreign-product")
+
+
+def test_purchase_hsn_and_mixed_rates_are_saved(shop_db):
+    from app.postgres_api import PurchaseIn, create_purchase_bill
+    db, product_id, _, _, _ = shop_db
+    supplier = uuid4()
+    db.execute(text("INSERT INTO suppliers(id,shop_id,name) VALUES(:id,:shop,'Mixed GST supplier')"), {"id": supplier, "shop": db.info["shop_id"]})
+    db.commit()
+    purchase = create_purchase_bill(PurchaseIn(supplier_id=supplier, bill_date=datetime.now(timezone.utc).date(),
+        lines=[{"product_id": product_id, "quantity": 2, "unit_cost": 10, "unit": "pcs", "tax_percent": 18},
+               {"product_id": product_id, "quantity": 1, "unit_cost": 10, "unit": "pcs", "tax_percent": 0}]), db)
+    assert purchase["grand_total"] == Decimal("33.60")
+    assert all(line["hsn_code_snapshot"] == "731815" for line in purchase["lines"])
+    assert sorted(line["tax_rate_snapshot"] for line in purchase["lines"]) == [0, 18]
+
+
 def _bill(db, product_id, customer_id, quantity, key):
     result = billing.create_bill_draft(db, customer_id=customer_id,
         lines=[{"product_id": product_id, "quantity": Decimal(quantity)}], idempotency_key=key)
     db.commit()
     return result
+
+
+def test_product_forms_and_bill_api_preserve_hsn_wholesale_fields(shop_db):
+    from app import postgres_api as api
+    db, _, _, _, _ = shop_db
+    product = api.create_product(api.ProductIn(name="HSN bolt", brand="Test brand", hsn_code="731815",
+        current_selling_price=Decimal("15"), wholesale_price=Decimal("10"), tax_rate=Decimal("18")), db)
+    item = api._legacy_item(db, product["id"])
+    assert item["hsn_code"] == "731815" and item["wholesale_price"] == 10
+    db.rollback()
+    api._update_product(product["id"], api.ProductPatch(hsn_code="731816", wholesale_price=Decimal("12")), db)
+    result = api.create_bill(api.BillIn(idempotency_key="api-wholesale", lines=[{
+        "item_id": product["id"], "qty": 2, "price_tier": "wholesale", "tax_percent": 0}]), db)
+    assert result["total_inr"] == Decimal("24")
+    assert result["lines"][0]["hsn_code_snapshot"] == "731816"
+    assert result["lines"][0]["price_tier"] == "wholesale"
+    assert result["lines"][0]["tax_rate_snapshot"] == 0
 
 
 def test_sales_tax_rate_is_snapshotted_on_bill_line(shop_db):

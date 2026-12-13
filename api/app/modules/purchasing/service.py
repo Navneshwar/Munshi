@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...actions import Conflict, NotFound
+from ..billing.pricing import require_hsn
 from ...models import Inventory, Item, StockMovement, Supplier
 from .models import PurchaseBill, PurchaseBillLine
 
@@ -183,6 +184,7 @@ def _get_postgres(db: Session, shop: UUID, bill_id: UUID) -> dict:
             "lines": [{"id": line["id"], "product_id": line["product_id"],
                        "description": line["description_snapshot"], "description_snapshot": line["description_snapshot"],
                        "product_name_snapshot": line["product_name_snapshot"], "brand_snapshot": line["brand_snapshot"],
+                       "hsn_code_snapshot": line["hsn_code_snapshot"], "discount": line["discount"],
                        "quantity": line["quantity"],
                        "received_quantity": line["received_quantity"], "unit": line["unit"],
                        "unit_cost": line["unit_cost"], "tax": line["tax"], "tax_rate_snapshot": line["tax_rate_snapshot"], "line_total": line["line_total"]} for line in lines]}
@@ -206,10 +208,11 @@ def _create_postgres_in_transaction(db: Session, shop: UUID, data: dict) -> UUID
     prepared = []
     for source in data["lines"]:
         product_id = UUID(str(source["product_id"]))
-        product = db.execute(text("SELECT name,brand,base_unit FROM products WHERE shop_id=:shop AND id=:id AND status='active'"),
+        product = db.execute(text("SELECT name,brand,base_unit,hsn_code FROM products WHERE shop_id=:shop AND id=:id AND status='active'"),
                              {"shop": shop, "id": product_id}).mappings().first()
         if not product:
             raise NotFound("active product not found")
+        require_hsn(product["hsn_code"])
         quantity, cost = Decimal(source["quantity"]), Decimal(source["unit_cost"])
         discount, tax = Decimal(source.get("discount", 0)), Decimal(source.get("tax", 0))
         gross = (quantity * cost).quantize(Decimal("0.01"))
@@ -222,7 +225,7 @@ def _create_postgres_in_transaction(db: Session, shop: UUID, data: dict) -> UUID
         tax_total += tax
         prepared.append({"product_id": product_id, "quantity": quantity, "cost": cost,
                          "discount": discount, "tax": tax, "tax_rate": Decimal(source["tax_percent"]) if source.get("tax_percent") is not None else None, "total": total,
-                         "unit": source["unit"], "product_name": product["name"], "brand": product["brand"],
+                         "unit": source["unit"], "product_name": product["name"], "brand": product["brand"], "hsn": product["hsn_code"],
                          "description": source.get("description") or product["name"]})
     bill_id = uuid.uuid4()
     db.execute(text("""INSERT INTO purchase_bills(id,shop_id,supplier_id,bill_number,bill_date,due_date,
@@ -234,10 +237,10 @@ def _create_postgres_in_transaction(db: Session, shop: UUID, data: dict) -> UUID
          "terms": data.get("payment_terms_snapshot")})
     for line in prepared:
         db.execute(text("""INSERT INTO purchase_bill_lines(id,shop_id,purchase_bill_id,product_id,
-            product_name_snapshot,brand_snapshot,description_snapshot,quantity,unit,unit_cost,discount,tax,tax_rate_snapshot,line_total)
-            VALUES (:id,:shop,:bill,:product,:product_name,:brand,:description,:quantity,:unit,:cost,:discount,:tax,:tax_rate,:total)"""),
+            product_name_snapshot,brand_snapshot,description_snapshot,quantity,unit,unit_cost,discount,tax,tax_rate_snapshot,line_total,hsn_code_snapshot)
+            VALUES (:id,:shop,:bill,:product,:product_name,:brand,:description,:quantity,:unit,:cost,:discount,:tax,:tax_rate,:total,:hsn)"""),
             {"id": uuid.uuid4(), "shop": shop, "bill": bill_id, "product": line["product_id"],
-             "product_name": line["product_name"], "brand": line["brand"],
+             "product_name": line["product_name"], "brand": line["brand"], "hsn": line["hsn"],
              "description": line["description"], "quantity": line["quantity"], "unit": line["unit"],
              "cost": line["cost"], "discount": line["discount"], "tax": line["tax"], "tax_rate": line["tax_rate"], "total": line["total"]})
     return bill_id

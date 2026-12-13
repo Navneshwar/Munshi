@@ -10,8 +10,8 @@ vi.mock('../api', async importOriginal => ({
   createBill: mocks.createBill, completeBill: mocks.completeBill, cancelBill: mocks.cancelBill, getCustomerOutstanding: mocks.getCustomerOutstanding,
 }))
 
-const product = { id: 12, name: 'CPVC pipe', size: '3/4 inch', label: 'CPVC pipe 3/4 inch', unit: 'length', price_inr: 160, reorder_level: 4, supplier: null, showcase: 5, godown: 0, total: 5, low: false }
-const unpriced = { ...product, id: 13, label: 'Teflon tape', price_inr: null }
+const product = { id: 12, name: 'CPVC pipe', size: '3/4 inch', label: 'CPVC pipe 3/4 inch', unit: 'length', price_inr: 160, hsn_code: '391723', wholesale_price: 140, reorder_level: 4, supplier: null, showcase: 5, godown: 0, total: 5, low: false }
+const unpriced = { ...product, id: 13, label: 'Teflon tape', price_inr: null, wholesale_price: null }
 const line = { id: 1, item_id: 12, item_name: product.name, item_size: product.size, label: product.label, unit: product.unit, qty: 3, unit_price_inr: 160, amount_inr: 480 }
 const draft = { id: 7, status: 'draft' as const, customer_id: null, customer: null, total_inr: 480, created_at: '2026-11-30T10:00:00', completed_at: null, lines: [line] }
 
@@ -40,7 +40,7 @@ describe('Billing workflow', () => {
     expect(mocks.createBill).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Confirm & complete' }))
     expect(await screen.findByText('Bill #7 completed')).toBeTruthy()
-    expect(mocks.createBill.mock.calls[0][0].lines).toEqual([{ item_id: 12, qty: 3 }])
+    expect(mocks.createBill.mock.calls[0][0].lines).toEqual([{ item_id: 12, qty: 3, price_tier: 'retail', tax_percent: 0 }])
     expect(mocks.completeBill).toHaveBeenCalledWith(7)
   })
 
@@ -49,6 +49,26 @@ describe('Billing workflow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Complete bill' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Back to edit' }))
     expect(screen.getByLabelText('Quantity for CPVC pipe 3/4 inch')).toBeTruthy()
+    expect(mocks.createBill).not.toHaveBeenCalled()
+  })
+
+  it('uses wholesale pricing and saves the chosen GST override', async () => {
+    mocks.getItems.mockResolvedValueOnce([{ ...product, price_inr: null }])
+    await startBillWithPipe()
+    fireEvent.change(screen.getByLabelText('Price type for CPVC pipe 3/4 inch'), { target: { value: 'wholesale' } })
+    fireEvent.change(screen.getByLabelText('GST for CPVC pipe 3/4 inch'), { target: { value: '18' } })
+    expect(screen.getByText('₹165.20')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Complete bill' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm & complete' }))
+    await waitFor(() => expect(mocks.createBill).toHaveBeenCalled())
+    expect(mocks.createBill.mock.calls[0][0].lines).toEqual([{ item_id: 12, qty: 1, price_tier: 'wholesale', tax_percent: 18 }])
+  })
+
+  it('blocks products without a six-digit HSN before saving', async () => {
+    mocks.getItems.mockResolvedValueOnce([{ ...product, hsn_code: null }])
+    await startBillWithPipe()
+    fireEvent.click(screen.getByRole('button', { name: 'Complete bill' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('six-digit HSN')
     expect(mocks.createBill).not.toHaveBeenCalled()
   })
 

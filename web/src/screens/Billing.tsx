@@ -5,7 +5,7 @@ import { voidUnpaidBill } from '../api'
 import { useDialogs } from '../components/DialogProvider'
 import { Badge, CardHeader, Icon, Modal, button, card, input, money, primary, screen, textLink } from '../components/ui'
 
-type Line = { item_id: RecordId; qty: string }
+type Line = { item_id: RecordId; qty: string; price_tier: 'retail' | 'wholesale'; tax_percent: string }
 const billDate = (bill: Bill) => parseApiDate(bill.completed_at ?? bill.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 // PostgreSQL bill IDs are UUIDs; the first 8 characters are enough to tell bills apart on screen.
 const billNo = (id: RecordId) => String(id).length > 12 ? String(id).slice(0, 8).toUpperCase() : String(id)
@@ -26,7 +26,7 @@ function BillDetails({ bill }: { bill: Bill }) {
       {[shop.address, shop.phone && `Phone ${shop.phone}`, shop.gstin && `GSTIN ${shop.gstin}`].filter(Boolean).map(text => <div key={String(text)} className="text-sm text-muted">{text}</div>)}</div>}
     <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="font-semibold">{bill.customer || 'Walk-in customer'}</div><div className="mt-1 text-sm text-muted">{billDate(bill)}</div></div><BillBadge bill={bill} /></div>
     <div className="mt-5 overflow-x-auto rounded-lg border border-line"><table className="w-full border-collapse text-left text-sm"><thead className="border-b border-line bg-[#f3f6f3] text-muted"><tr>{['Product', 'Qty', 'Price', 'GST rate', 'GST amount', 'Line total'].map(h => <th key={h} scope="col" className="px-4 py-2.5 font-semibold whitespace-nowrap">{h}</th>)}</tr></thead>
-      <tbody className="divide-y divide-line">{bill.lines.map(line => <tr key={line.id}><td className="px-4 py-2.5">{line.label}{line.brand_snapshot ? <span className="block text-xs text-muted">{line.brand_snapshot}</span> : null}</td><td className="px-4 py-2.5 whitespace-nowrap">{line.qty} {line.unit}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.unit_price_inr)}</td><td className="px-4 py-2.5 whitespace-nowrap">{line.tax_rate_snapshot == null ? "—" : `${line.tax_rate_snapshot}%`}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.tax ?? 0)}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.amount_inr)}</td></tr>)}</tbody></table></div>
+      <tbody className="divide-y divide-line">{bill.lines.map(line => <tr key={line.id}><td className="px-4 py-2.5">{line.label}<small className="block">HSN {line.hsn_code_snapshot ?? 'Not recorded'} · {line.price_tier ?? 'retail'}</small>{line.brand_snapshot ? <span className="block text-xs text-muted">{line.brand_snapshot}</span> : null}</td><td className="px-4 py-2.5 whitespace-nowrap">{line.qty} {line.unit}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.unit_price_inr)}</td><td className="px-4 py-2.5 whitespace-nowrap">{line.tax_rate_snapshot == null ? "—" : `${line.tax_rate_snapshot}%`}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.tax ?? 0)}</td><td className="px-4 py-2.5 whitespace-nowrap">{money(line.amount_inr)}</td></tr>)}</tbody></table></div>
     {!!bill.tax_total && <dl className="mt-5 mb-0 flex justify-between text-sm"><dt className="text-muted">GST</dt><dd className="m-0 font-semibold">{money(bill.tax_total)}</dd></dl>}
     <dl className="mt-3 mb-0 flex justify-between border-t border-line pt-3 text-base font-bold"><dt>Grand total</dt><dd className="m-0">{money(bill.total_inr)}</dd></dl>
   </div>
@@ -91,17 +91,21 @@ function NewBill({ items, customers, onBack, onCompleted }: { items: StockItem[]
   const product = (id: RecordId) => items.find(item => String(item.id) === String(id))
   const results = items.filter(item => `${item.label} ${item.brand ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8)
   const priced = lines.map(line => ({ line, item: product(line.item_id), qty: Number(line.qty) }))
-  const lineNet = (row: typeof priced[number]) => (row.item?.price_inr ?? 0) * (Number.isInteger(row.qty) && row.qty > 0 ? row.qty : 0)
+  const unitPrice = (row: typeof priced[number]) => row.line.price_tier === 'wholesale' ? row.item?.wholesale_price : row.item?.price_inr
+  const lineNet = (row: typeof priced[number]) => (unitPrice(row) ?? 0) * (Number.isInteger(row.qty) && row.qty > 0 ? row.qty : 0)
   const subtotal = priced.reduce((sum, row) => sum + lineNet(row), 0)
-  const gst = priced.reduce((sum, row) => sum + Math.round(lineNet(row) * (row.item?.tax_rate ?? 0)) / 100, 0)
+  const gst = priced.reduce((sum, row) => sum + Math.round(lineNet(row) * Number(row.line.tax_percent)) / 100, 0)
   const total = subtotal + gst
 
   function add(item: StockItem) {
     setError(''); setQuery(''); setSearching(false)
-    setLines(current => current.some(line => String(line.item_id) === String(item.id)) ? current.map(line => String(line.item_id) === String(item.id) ? { ...line, qty: String(Math.min(Number(line.qty) + 1, item.showcase)) } : line) : [...current, { item_id: item.id, qty: '1' }])
+    setLines(current => current.some(line => String(line.item_id) === String(item.id)) ? current.map(line => String(line.item_id) === String(item.id) ? { ...line, qty: String(Math.min(Number(line.qty) + 1, item.showcase)) } : line) : [...current, { item_id: item.id, qty: '1', price_tier: item.price_inr == null ? 'wholesale' : 'retail', tax_percent: String(item.tax_rate ?? 0) }])
   }
   function review() {
-    const clean = priced.map(row => ({ item_id: row.line.item_id, qty: row.qty }))
+    if (priced.some(row => !/^[0-9]{6}$/.test(row.item?.hsn_code ?? ''))) { setError('Every product needs a six-digit HSN. Open Items → Edit to set it.'); return }
+    if (priced.some(row => unitPrice(row) == null)) { setError('Set the selected retail or wholesale price for every product.'); return }
+    if (priced.some(row => !row.line.tax_percent.trim() || !Number.isFinite(Number(row.line.tax_percent)) || Number(row.line.tax_percent) < 0 || Number(row.line.tax_percent) > 100)) { setError('Enter a GST rate from 0 to 100 for every product. Use 0 for no GST.'); return }
+    const clean = priced.map(row => ({ item_id: row.line.item_id, qty: row.qty, price_tier: row.line.price_tier, tax_percent: Number(row.line.tax_percent) }))
     if (!clean.length) { setError('Add at least one product to the bill.'); return }
     if (billType === 'credit' && !customerId) { setError('Choose the customer for this credit bill.'); customerSelect.current?.focus(); return }
     if (clean.some(row => !Number.isInteger(row.qty) || row.qty < 1)) { setError('Enter a whole quantity above zero for every line.'); return }
@@ -111,7 +115,7 @@ function NewBill({ items, customers, onBack, onCompleted }: { items: StockItem[]
   }
   // Nothing is saved until the owner confirms; the draft is created and completed in one go.
   async function complete() {
-    const clean = priced.map(row => ({ item_id: row.line.item_id, qty: row.qty }))
+    const clean = priced.map(row => ({ item_id: row.line.item_id, qty: row.qty, price_tier: row.line.price_tier, tax_percent: Number(row.line.tax_percent) }))
     setBusy(true); setError('')
     let saved: Bill | null = null
     try {
@@ -130,7 +134,7 @@ function NewBill({ items, customers, onBack, onCompleted }: { items: StockItem[]
 
   return <>
     <button onClick={onBack} className={`${textLink} mb-2 border-0 bg-transparent p-0`}><Icon name="arrow" size={16} className="rotate-180" /> Bill history</button>
-    <h1 className="mt-0 mb-5 text-[30px] leading-tight font-bold tracking-[-.8px]">New Bill</h1>
+    <h1 className="mt-0 mb-5 text-[30px] leading-tight font-bold tracking-[-.8px]">New Bill</h1><p className="mb-5 text-sm text-muted">Choose cash or credit, add products, select retail or wholesale pricing and check each GST rate. Review the total before confirming. Stock is deducted only on confirmation.</p>
     <section className={`${card} mb-5`}><CardHeader title="Customer" icon="users" /><div className="grid gap-4 px-5 py-4 lg:grid-cols-[1.25fr_2fr] lg:items-end">
       <div className="grid gap-1.5 text-sm font-semibold lg:col-span-2">Bill type<div className="bill-type-toggle" role="group" aria-label="Bill type"><button type="button" aria-pressed={billType === 'cash'} onClick={() => setBillType('cash')}>Cash bill</button><button type="button" aria-pressed={billType === 'credit'} onClick={() => { setBillType('credit'); if (!customerId) customerSelect.current?.focus() }}>Credit bill</button></div><span className="text-sm font-normal text-muted">{billType === 'cash' ? 'Paid now. Marked paid when the bill is completed.' : customerId ? 'Added to the customer’s outstanding until they pay.' : 'Choose the customer below: a credit bill needs someone to owe the amount.'}</span></div>
       <label className="grid gap-1.5 text-sm font-semibold">Customer<select ref={customerSelect} className={`${input} w-full`} value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Walk-in customer</option>{customers.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
@@ -141,14 +145,16 @@ function NewBill({ items, customers, onBack, onCompleted }: { items: StockItem[]
         <div className="relative px-5 py-4" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setSearching(false) }}>
           <label className="relative block"><Icon name="search" size={17} className="pointer-events-none absolute top-3.5 left-3 text-muted" /><input type="search" aria-label="Search products" placeholder="Search products to add…" className={`${input} w-full pl-9`} value={query} onFocus={() => setSearching(true)} onChange={e => { setQuery(e.target.value); setSearching(true) }} onKeyDown={e => { if (e.key === 'Escape') setSearching(false) }} /></label>
           {searching && <ul aria-label="Matching products" className="absolute inset-x-5 top-[62px] z-20 m-0 max-h-64 list-none divide-y divide-line overflow-auto rounded-lg border border-line bg-white p-0 shadow-lg">{results.length ? results.map(item => {
-            const blocked = item.price_inr == null ? 'Price unknown' : item.showcase < 1 ? 'None in showcase' : ''
-            return <li key={item.id}><button disabled={!!blocked} onClick={() => add(item)} className="flex min-h-11 w-full flex-wrap items-center justify-between gap-1 border-0 bg-white px-3 py-2 text-left text-sm hover:bg-mint disabled:opacity-60"><span><span className="font-semibold">{item.label}</span>{item.brand && <span className="block text-xs text-muted">{item.brand}</span>}</span><span className="text-muted">{blocked || `${item.showcase} in showcase · ${money(item.price_inr!)}`}</span></button></li>
+            const blocked = item.price_inr == null && item.wholesale_price == null ? 'Price unknown' : item.showcase < 1 ? 'None in showcase' : ''
+            return <li key={item.id}><button disabled={!!blocked} onClick={() => add(item)} className="flex min-h-11 w-full flex-wrap items-center justify-between gap-1 border-0 bg-white px-3 py-2 text-left text-sm hover:bg-mint disabled:opacity-60"><span><span className="font-semibold">{item.label}</span>{item.brand && <span className="block text-xs text-muted">{item.brand}</span>}</span><span className="text-muted">{blocked || `${item.showcase} in showcase · ${money(item.price_inr ?? item.wholesale_price ?? 0)}`}</span></button></li>
           }) : <li className="p-3 text-sm text-muted">No products found.</li>}</ul>}
         </div>
         {!lines.length && <div className="mx-5 mb-5 grid justify-items-center rounded-xl border border-dashed border-line bg-canvas px-4 py-10 text-center"><span className="mb-3 grid size-10 place-items-center rounded-lg bg-mint text-pine"><Icon name="box" /></span><p className="m-0 font-semibold">Search above to add a product</p></div>}
         {!!lines.length && <div className="divide-y divide-line border-t border-line">{priced.map(({ line, item }) => <div className="px-5 py-4" key={String(line.item_id)}>
-          <div className="mb-2 flex items-center justify-between gap-2"><div className="min-w-0"><p className="m-0 text-sm font-bold">{item?.label ?? `Item ${line.item_id}`}</p>{item?.brand && <p className="mt-1 mb-0 text-xs text-muted">{item.brand}</p>}<p className="mt-1 mb-0 text-sm text-muted">{item ? `${item.showcase} in showcase · ${item.price_inr == null ? 'Price unknown' : `${money(item.price_inr)} each`}${item.tax_rate == null ? '' : ` · GST ${item.tax_rate}%`}` : 'Not in catalogue'}</p></div><button aria-label={`Remove ${item?.label ?? line.item_id} ${item?.brand ?? ''}`} onClick={() => { setLines(current => current.filter(row => row !== line)); setError('') }} className="grid size-11 shrink-0 place-items-center rounded-lg border border-line bg-white text-muted hover:bg-canvas"><Icon name="trash" size={16} /></button></div>
-          <div className="sm:max-w-xs">
+          <div className="mb-2 flex items-center justify-between gap-2"><div className="min-w-0"><p className="m-0 text-sm font-bold">{item?.label ?? `Item ${line.item_id}`}</p>{item?.brand && <p className="mt-1 mb-0 text-xs text-muted">{item.brand}</p>}<p className="mt-1 mb-0 text-sm text-muted">{item ? `${item.showcase} in showcase · ${item.price_inr == null && item.wholesale_price == null ? 'Price unknown' : `${money(line.price_tier === 'wholesale' ? item.wholesale_price ?? 0 : item.price_inr ?? 0)} each`}${item.tax_rate == null ? '' : ` · GST ${item.tax_rate}%`}` : 'Not in catalogue'}</p></div><button aria-label={`Remove ${item?.label ?? line.item_id} ${item?.brand ?? ''}`} onClick={() => { setLines(current => current.filter(row => row !== line)); setError('') }} className="grid size-11 shrink-0 place-items-center rounded-lg border border-line bg-white text-muted hover:bg-canvas"><Icon name="trash" size={16} /></button></div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="grid gap-1 text-sm font-medium">Price type<select aria-label={`Price type for ${item?.label ?? line.item_id}`} className={input} value={line.price_tier} onChange={e => setLines(current => current.map(row => row === line ? { ...row, price_tier: e.target.value as Line['price_tier'] } : row))}><option value="retail" disabled={item?.price_inr == null}>Retail{item?.price_inr == null ? ' — price not set' : ` · ${money(item.price_inr)}`}</option><option value="wholesale" disabled={item?.wholesale_price == null}>Wholesale{item?.wholesale_price == null ? ' — price not set' : ` · ${money(item.wholesale_price)}`}</option></select></label>
+            <label className="grid gap-1 text-sm font-medium">GST (%)<input aria-label={`GST for ${item?.label ?? line.item_id}`} className={input} type="number" min="0" max="100" step="0.01" value={line.tax_percent} onChange={e => setLines(current => current.map(row => row === line ? { ...row, tax_percent: e.target.value } : row))}/><small>Use 0 for no GST on this sale. HSN: {item?.hsn_code ?? 'Missing — edit product'}</small></label>
             <label className="grid min-w-0 gap-1 text-sm font-medium">Quantity<input aria-label={`Quantity for ${item?.label ?? line.item_id}`} type="number" min="1" max={item?.showcase} step="1" className={input} value={line.qty} onChange={e => { setLines(current => current.map(row => row === line ? { ...row, qty: e.target.value } : row)); setError('') }} /></label>
           </div>
         </div>)}</div>}
@@ -156,7 +162,7 @@ function NewBill({ items, customers, onBack, onCompleted }: { items: StockItem[]
       <section className={card}><CardHeader title="Bill summary" icon="receipt" /><div className="px-5 py-4">
         <dl className="m-0 space-y-3 text-sm">
           <div className="flex justify-between gap-3"><dt className="text-muted">Subtotal</dt><dd className="m-0 font-semibold">{money(subtotal)}</dd></div>
-          <div className="flex justify-between gap-3"><dt className="text-muted">GST (from each product’s rate)</dt><dd className="m-0 font-semibold">{money(gst)}</dd></div>
+          <div className="flex justify-between gap-3"><dt className="text-muted">GST (per bill item)</dt><dd className="m-0 font-semibold">{money(gst)}</dd></div>
           <div className="flex justify-between gap-3 border-t border-line pt-3 text-base font-bold"><dt>Grand total</dt><dd className="m-0">{money(total)}</dd></div>
         </dl>
         

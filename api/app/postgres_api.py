@@ -158,6 +158,8 @@ def _locations(db: Session) -> dict[str, uuid.UUID]:
 
 
 class ProductIn(BaseModel):
+    hsn_code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
+    wholesale_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     name: str = Field(min_length=1, max_length=200)
     brand: str = Field(min_length=1, max_length=200)
     variant: str | None = None
@@ -174,6 +176,8 @@ class ProductIn(BaseModel):
 
 
 class ProductPatch(BaseModel):
+    hsn_code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
+    wholesale_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     name: str | None = None
     brand: str | None = Field(default=None, max_length=200)
     variant: str | None = None
@@ -230,6 +234,8 @@ class RequestIn(BaseModel):
 
 
 class BillLineIn(BaseModel):
+    price_tier: Literal["retail", "wholesale"] = "retail"
+    tax_percent: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
     product_id: uuid.UUID = Field(validation_alias=AliasChoices("product_id", "item_id"))
     quantity: Decimal = Field(gt=0, validation_alias=AliasChoices("quantity", "qty"))
 
@@ -1328,7 +1334,7 @@ def _legacy_item(db: Session, product_id: uuid.UUID) -> dict:
     label = " ".join(x for x in (row["name"], size) if x)
     return {"id": row["id"], "name": row["name"], "size": size, "label": label,
             "unit": row["base_unit"], "brand": row["brand"], "price_inr": row["current_selling_price"],
-            "tax_rate": row["tax_rate"], "reorder_level": row["reorder_level"], "supplier_id": row["supplier_id"], "supplier": row["supplier"],
+            "hsn_code": row["hsn_code"], "wholesale_price": row["wholesale_price"], "tax_rate": row["tax_rate"], "reorder_level": row["reorder_level"], "supplier_id": row["supplier_id"], "supplier": row["supplier"],
             "aliases": [x["alias"] for x in _all(db, "SELECT alias FROM product_aliases WHERE shop_id=:shop AND product_id=:id ORDER BY alias", shop=_shop(db), id=product_id)],
             "showcase": row["showcase"], "godown": row["godown"],
             "total": row["showcase"] + row["godown"],
@@ -1353,7 +1359,7 @@ def legacy_create_item(body: dict, db: Session = Depends(get_db)):
         size_value, size_unit = _parse_legacy_size(body.get("size"))
         incoming = ProductIn(name=body["name"], brand=body.get("brand"), product_code=body.get("product_code"),
             variant=body.get("variant"), size_value=body.get("size_value", size_value), size_unit=body.get("size_unit", size_unit), base_unit=body.get("unit", "pcs"),
-            reorder_level=body.get("reorder_level", 0), current_selling_price=body.get("price_inr"), tax_rate=body.get("tax_rate"), aliases=body.get("aliases", []))
+            hsn_code=body.get("hsn_code"), wholesale_price=body.get("wholesale_price"), reorder_level=body.get("reorder_level", 0), current_selling_price=body.get("price_inr"), tax_rate=body.get("tax_rate"), aliases=body.get("aliases", []))
         starting = {location: Decimal(str(body.get(location, 0) or 0)) for location in ("showcase", "godown")}
         if any(not qty.is_finite() or qty < 0 for qty in starting.values()):
             raise HTTPException(422, "starting stock must be a finite nonnegative quantity")
@@ -1390,7 +1396,7 @@ def legacy_item_update(item_id: uuid.UUID, body: dict, db: Session = Depends(get
     if not current:
         raise HTTPException(404, "item not found")
     changes = {key: body[key] for key in ("name", "brand", "variant", "product_code",
-        "category_id", "size_value", "size_unit", "reorder_level", "description", "aliases", "status", "tax_rate") if key in body}
+        "category_id", "size_value", "size_unit", "reorder_level", "description", "aliases", "status", "tax_rate", "hsn_code", "wholesale_price") if key in body}
     if "unit" in body:
         changes["base_unit"] = body["unit"]
     if "price_inr" in body:
@@ -1476,12 +1482,12 @@ def _create_product(body: ProductIn, db: Session, commit: bool = True):
         base_unit=base_unit)
     try:
         row = _one(db, """INSERT INTO products(shop_id,name,brand,identity_key,variant,product_code,
-            category_id,size_value,size_unit,base_unit,description,current_selling_price,tax_rate)
-            VALUES(:shop,:name,:brand,:identity_key,:variant,:code,:category,:size,:size_unit,:unit,:description,:price,:tax)
+            category_id,size_value,size_unit,base_unit,description,current_selling_price,tax_rate,hsn_code,wholesale_price)
+            VALUES(:shop,:name,:brand,:identity_key,:variant,:code,:category,:size,:size_unit,:unit,:description,:price,:tax,:hsn,:wholesale)
             RETURNING *""", shop=shop, name=name, brand=brand, identity_key=identity_key, tax=body.tax_rate,
             variant=variant, code=(body.product_code or "").strip() or None,
             category=body.category_id, size=body.size_value, size_unit=size_unit,
-            unit=base_unit, description=body.description, price=body.current_selling_price)
+            unit=base_unit, description=body.description, price=body.current_selling_price, hsn=body.hsn_code, wholesale=body.wholesale_price)
         _set_reorder_level(db, row["id"], body.reorder_level)
         seen_aliases: set[str] = set()
         for alias in body.aliases:
@@ -1531,6 +1537,7 @@ def _update_product(product_id: uuid.UUID, body: ProductPatch | ProductIn, db: S
         "variant": old["variant"], "product_code": old["product_code"], "category_id": old["category_id"],
         "size_value": old["size_value"], "size_unit": old["size_unit"], "base_unit": old["base_unit"],
         "reorder_level": _reorder_level(db, product_id), "description": old["description"],
+        "hsn_code": old["hsn_code"], "wholesale_price": old["wholesale_price"],
         "current_selling_price": old["current_selling_price"], "tax_rate": old["tax_rate"], "aliases": [a["alias"] for a in _all(db,
             "SELECT alias FROM product_aliases WHERE shop_id=:shop AND product_id=:id", shop=shop, id=product_id)]}
     full_data.update(changes)
@@ -1561,7 +1568,7 @@ def _update_product(product_id: uuid.UUID, body: ProductPatch | ProductIn, db: S
         row = _one(db, """UPDATE products SET name=:name,brand=:brand,identity_key=:identity_key,
             variant=:variant,product_code=:product_code,category_id=:category_id,size_value=:size_value,
             size_unit=:size_unit,base_unit=:base_unit,description=:description,status=:status,
-            current_selling_price=:current_selling_price,tax_rate=:tax_rate,updated_at=now()
+            current_selling_price=:current_selling_price,tax_rate=:tax_rate,hsn_code=:hsn_code,wholesale_price=:wholesale_price,updated_at=now()
             WHERE shop_id=:shop AND id=:id RETURNING *""", shop=shop, id=product_id, **values)
     except IntegrityError as exc:
         db.rollback()
@@ -1992,7 +1999,7 @@ def inventory_list(q: str = "", db: Session = Depends(get_db)):
 def _inventory(db: Session, attention: bool = False):
     loc = _locations(db)
     rows = _all(db, """SELECT p.id AS product_id,p.name,p.product_code,p.base_unit,p.brand,p.size_value,p.size_unit,
-        p.current_selling_price,p.tax_rate,COALESCE(rt.minimum_quantity,(SELECT default_reorder_level FROM shops WHERE id=p.shop_id)) AS reorder_level,
+        p.current_selling_price,p.tax_rate,p.hsn_code,p.wholesale_price,COALESCE(rt.minimum_quantity,(SELECT default_reorder_level FROM shops WHERE id=p.shop_id)) AS reorder_level,
         (SELECT sp.supplier_id FROM supplier_products sp JOIN suppliers s ON s.shop_id=sp.shop_id AND s.id=sp.supplier_id
          WHERE sp.shop_id=p.shop_id AND sp.product_id=p.id AND s.status='active' ORDER BY sp.created_at DESC LIMIT 1) AS supplier_id,
         (SELECT s.name FROM supplier_products sp JOIN suppliers s ON s.shop_id=sp.shop_id AND s.id=sp.supplier_id
@@ -2016,7 +2023,7 @@ def _inventory(db: Session, attention: bool = False):
         adapted.append({**row, "id": row["product_id"], "label": " ".join(x for x in (row["name"], size) if x), "unit": row["base_unit"],
             "showcase": row["showcase_quantity"], "godown": row["godown_quantity"], "total": row["total_quantity"],
             "size": size,
-            "price_inr": row["current_selling_price"],
+            "price_inr": row["current_selling_price"], "hsn_code": row["hsn_code"], "wholesale_price": row["wholesale_price"], "tax_rate": row["tax_rate"],
             "low": supplier_low, "showcase_restock": showcase_low,
             "supplier_reorder": supplier_low, "showcase_restock_qty": min(row["godown_quantity"], max(Decimal(0), row["reorder_level"]-row["showcase_quantity"])),
             "supplier_reorder_qty": max(Decimal(0), row["reorder_level"] * 2 - row["total_quantity"]),
@@ -2179,7 +2186,7 @@ def create_bill(body: BillIn, db: Session = Depends(get_db)):
 def _create_bill(body: BillIn, db: Session, *, transactional: bool = True):
     saved = billing_service.create_bill_draft(
         db, customer_id=body.customer_id,
-        lines=[{"product_id": line.product_id, "quantity": line.quantity} for line in body.lines],
+        lines=[line.model_dump() for line in body.lines],
         idempotency_key=body.idempotency_key, transactional=transactional, bill_type=body.bill_type,
     )
     return _sales_bill(db, saved["id"])
@@ -2211,6 +2218,7 @@ def _sales_bill(db: Session, bill_id: uuid.UUID) -> dict:
                        "unit": r["unit"], "qty": r["quantity"],
                        "quantity": r["quantity"], "unit_price_inr": r["selling_price_snapshot"],
                        "amount_inr": r["line_total"], "line_total": r["line_total"],
+                       "hsn_code_snapshot": r["hsn_code_snapshot"], "price_tier": r["price_tier"],
                        "tax": r["tax"], "tax_rate_snapshot": r["tax_rate_snapshot"]} for r in rows]
     bill.update({"status": "completed" if bill["bill_status"] == "posted" else bill["bill_status"],
                  "customer": bill["customer_name"], "total_inr": bill["grand_total"],
@@ -2253,46 +2261,14 @@ def get_purchase_bill(bill_id: uuid.UUID, db: Session = Depends(get_db)):
 
 @router.post("/purchases", status_code=201)
 def create_purchase_bill(body: PurchaseIn, db: Session = Depends(get_db)):
-    shop = _shop(db)
-    if body.due_date and body.due_date < body.bill_date:
-        raise HTTPException(422, "due date cannot be before bill date")
-    if not _one(db, "SELECT id FROM suppliers WHERE shop_id=:shop AND id=:id AND status='active'", shop=shop, id=body.supplier_id):
-        raise HTTPException(404, "active supplier not found")
-    prepared = []
-    subtotal = discount_total = tax_total = Decimal("0.00")
-    for line in body.lines:
-        product = _one(db, "SELECT id,name,brand,size_value,size_unit FROM products WHERE shop_id=:shop AND id=:id AND status='active'", shop=shop, id=line.product_id)
-        if not product:
-            raise HTTPException(404, "product not found")
-        gross = (line.quantity * line.unit_cost).quantize(Decimal("0.01"))
-        tax = purchasing_service.percent_tax(line.model_dump(), gross - line.discount, line.tax)
-        total = gross - line.discount + tax
-        if line.discount > gross or total < 0:
-            raise HTTPException(422, "line discount cannot exceed subtotal")
-        subtotal += gross
-        discount_total += line.discount
-        tax_total += tax
-        prepared.append((product, line, tax, total, line.tax_percent))
     try:
-        bill = _one(db, """INSERT INTO purchase_bills(shop_id,supplier_id,bill_number,bill_date,due_date,
-            subtotal,discount_total,tax_total,grand_total,payment_terms_snapshot)
-            VALUES(:shop,:supplier,:number,:bill_date,:due_date,:subtotal,:discount,:tax,:total,:terms) RETURNING *""",
-            shop=shop, supplier=body.supplier_id, number=body.bill_number, bill_date=body.bill_date,
-            due_date=body.due_date, subtotal=subtotal, discount=discount_total, tax=tax_total,
-            total=subtotal-discount_total+tax_total, terms=body.payment_terms_snapshot)
-        result_lines = []
-        for product, line, tax, total, tax_rate in prepared:
-            result_lines.append(_one(db, """INSERT INTO purchase_bill_lines(shop_id,purchase_bill_id,product_id,
-                product_name_snapshot,brand_snapshot,description_snapshot,quantity,unit,unit_cost,discount,tax,tax_rate_snapshot,line_total)
-                VALUES(:shop,:bill,:product,:product_name,:brand,:description,:quantity,:unit,:cost,:discount,:tax,:tax_rate,:total) RETURNING *""",
-                shop=shop, bill=bill["id"], product=product["id"], product_name=product["name"],
-                brand=product["brand"], description=line.description or _product_label(product),
-                quantity=line.quantity, unit=line.unit, cost=line.unit_cost, discount=line.discount,
-                tax=tax, tax_rate=tax_rate, total=total))
+        bill = purchasing_service.create(db, body.model_dump(), transactional=False)
         _audit(db, "purchase_bill.drafted", "purchase_bill", bill["id"], "Created purchase bill draft", after=bill)
         db.commit()
-        bill["lines"] = result_lines
         return bill
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from exc
     except Exception:
         db.rollback()
         raise
@@ -2621,6 +2597,16 @@ async def preview_import(module: str, request: Request, file_name: str = Query(d
                     errors.append("tax_rate must be a percent from 0 to 100")
             except Exception:
                 errors.append("tax_rate must be numeric")
+        if module == "products":
+            if normalized.get("hsn_code") and not re.fullmatch(r"[0-9]{6}", normalized["hsn_code"]):
+                errors.append("hsn_code must contain exactly six digits")
+            if normalized.get("wholesale_price"):
+                try:
+                    price = Decimal(normalized["wholesale_price"])
+                    if not price.is_finite() or price < 0 or price != price.quantize(Decimal("0.01")):
+                        errors.append("wholesale_price must be nonnegative with at most two decimals")
+                except Exception:
+                    errors.append("wholesale_price must be numeric")
         rows.append((index, raw, normalized, errors))
     status = "ready" if rows and not any(errors for _, _, _, errors in rows) else "invalid"
     counts = {"total": len(rows), "valid": sum(not e for _, _, _, e in rows), "invalid": sum(bool(e) for _, _, _, e in rows)}
@@ -2664,6 +2650,8 @@ def commit_import(job_id: uuid.UUID, db: Session = Depends(get_db)):
                     size_unit=values.get("size_unit"), variant=values.get("variant"),
                     description=values.get("description"),
                     current_selling_price=Decimal(values["current_selling_price"]) if values.get("current_selling_price") else None,
+                    hsn_code=values.get("hsn_code") or None,
+                    wholesale_price=Decimal(values["wholesale_price"]) if values.get("wholesale_price") else None,
                     tax_rate=Decimal(values["tax_rate"]) if values.get("tax_rate") else None,
                     reorder_level=Decimal(values.get("reorder_level") or 0), aliases=aliases)
                 entity = _create_product(imported, db, commit=False)
@@ -2691,7 +2679,7 @@ def commit_import(job_id: uuid.UUID, db: Session = Depends(get_db)):
 
 
 def _contact_export(db: Session, module: str):
-    fields = {"products": ("name", "base_unit", "brand", "product_code", "size_value", "size_unit", "variant", "description", "current_selling_price", "tax_rate", "reorder_level", "aliases"),
+    fields = {"products": ("name", "base_unit", "brand", "product_code", "size_value", "size_unit", "variant", "description", "current_selling_price", "tax_rate", "hsn_code", "wholesale_price", "reorder_level", "aliases"),
               "customers": ("name", "phone", "email", "address", "customer_type", "notes"),
               "suppliers": ("name", "contact_person", "phone", "email", "address", "payment_terms", "notes")}[module]
     selected = tuple(field for field in fields if field != "aliases")

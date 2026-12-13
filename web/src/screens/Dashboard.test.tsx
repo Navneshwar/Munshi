@@ -47,6 +47,22 @@ describe('Home dashboard', () => {
     await waitFor(() => expect(mocks.getBriefing).toHaveBeenCalledOnce())
   })
 
+  it('opens full records from each highlighted metric and provides follow-up actions', async () => {
+    render(<Dashboard onNavigate={mocks.onNavigate} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'View waiting customers details' }))
+    expect(within(screen.getByRole('dialog')).getByText('Murugan')).toBeTruthy()
+    expect(within(screen.getByRole('dialog')).getByText(/Quantity: 1/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View callbacks ready details' }))
+    expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'Call 9876543210' }).getAttribute('href')).toBe('tel:9876543210')
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View low stock products details' }))
+    expect(within(screen.getByRole('dialog')).getByText(/Showcase: 1/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Manage inventory' }))
+    expect(mocks.onNavigate).toHaveBeenCalledWith('Stock')
+    expect(await screen.findByLabelText('Payment collection reminder')).toBeTruthy()
+  })
+
   it('renders PostgreSQL timestamps with an offset in recent activity', async () => {
     mocks.getBriefing.mockResolvedValueOnce({
       reply_ta: '', reply_en: '', low_stock: [], turned_away: [], turned_away_value_inr: 0, turned_away_unknown_count: 0,

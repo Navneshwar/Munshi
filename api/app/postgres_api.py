@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import unicodedata
 import uuid
 from datetime import date, datetime, timezone
@@ -26,6 +27,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import auth
+from .evaluator_flows import evaluator_flows
 from .auth_api import require_owner
 from .db import DEFAULT_SHOP_ID, SessionLocal, get_db
 from .modules.billing import service as billing_service
@@ -34,6 +36,11 @@ from .modules.purchasing import service as purchasing_service
 from .sample_history import add_history as add_sample_history
 
 router = APIRouter()
+
+
+@router.get("/evaluator/flows")
+def evaluator_flow_catalogue() -> list[dict]:
+    return evaluator_flows()
 
 
 def _shop(db: Session) -> uuid.UUID:
@@ -711,6 +718,9 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
     if isinstance(parsed.get("qty"), float) and parsed["qty"].is_integer():
         parsed["qty"] = int(parsed["qty"])
 
+    if parsed.get("qty_invalid") and parsed.get("intent") in ("move", "sale", "receive_stock", "refused"):
+        return {**replies.invalid_quantity(), "intent": parsed["intent"], "_clarification_slots": parsed}
+
     # 4. Context: merge Munshi's open question only if this utterance really answers it.
     prior = _recent_clarification(db, session_id)
     if prior is not None:
@@ -723,6 +733,22 @@ def _voice_reply(db: Session, body: InterpretBody, session_id: uuid.UUID) -> dic
         parsed["item_id"] = str(body.item_id)
 
     intent = parsed["intent"]
+    if intent == "ask_finance":
+        from .modules.finance import service as finance_service
+        current = datetime.now(ZoneInfo("Asia/Kolkata"))
+        all_time = bool(re.search(r"\b(all\s+time|overall|so\s+far)\b", text_input, re.I))
+        report = finance_service.summary(db, current.year, current.month, all_time=all_time)
+        return {**replies.finance_summary(Decimal(report["capital_balance"]), Decimal(report["sales_before_tax"]),
+                                           Decimal(report["expenses"]), Decimal(report["profit_on_known_costs"])),
+                "intent": intent, "finance": report}
+    if intent == "ask_balances_summary":
+        from .modules.payments import service as payments_service
+        report = payments_service.balances_summary(db)
+        return {**replies.balances_summary(
+                    Decimal(report["total_receivable_inr"]), Decimal(report["total_payable_inr"]),
+                    [(row["name"], Decimal(row["outstanding"])) for row in report["customers"]],
+                    [(row["name"], Decimal(row["outstanding"])) for row in report["suppliers"]]),
+                "intent": intent, "balances": report}
     if intent in ("yes", "no"):
         # A yes/no-sounding sentence that was not an explicit decision. Do not claim
         # "nothing waiting" if a proposal IS waiting.

@@ -147,3 +147,20 @@ def ask_business() -> dict:
     """A report-style question; the app passes it to Ask Munshi. Shown only if Ask Munshi cannot answer."""
     return _r("Indha kelvi-ku Munshi AI venum. Ippo AI kidaikkala, konjam neram kazhichu kelunga.",
               "This question needs Munshi's AI, which is not available right now. Please ask again in a moment.")
+
+
+def invalid_quantity() -> dict:
+    return _r("Quantity positive whole number-aa sollunga.",
+              "Quantity must be a positive whole number. Nothing was changed.")
+
+
+def finance_summary(balance, sales, expenses, profit) -> dict:
+    return _r(f"Capital balance ₹{balance:.2f}. Sales ₹{sales:.2f}. Expenses ₹{expenses:.2f}.",
+              f"Capital balance ₹{balance:.2f}; sales ₹{sales:.2f}; expenses ₹{expenses:.2f}; profit on known costs ₹{profit:.2f}.")
+
+
+def balances_summary(receivable, payable, customers, suppliers) -> dict:
+    customer_text = ", ".join(f"{name} ₹{amount:.2f}" for name, amount in customers[:5]) or "none"
+    supplier_text = ", ".join(f"{name} ₹{amount:.2f}" for name, amount in suppliers[:5]) or "none"
+    return _r(f"Customers owe ₹{receivable:.2f}; suppliers-ku ₹{payable:.2f} kudukkanum.",
+              f"Receivables ₹{receivable:.2f} ({customer_text}); payables ₹{payable:.2f} ({supplier_text}).")

@@ -12,14 +12,14 @@ import httpx
 from .normalise import normalise
 from .voice_units import canonical_unit
 
-INTENTS = {"refused", "move", "shortage", "ask_stock", "ask_balance", "set_credit_policy", "briefing", "send_order", "sale", "receive_stock", "record_payment", "add_item", "add_customer", "add_supplier", "yes", "no", "forget", "unknown"}
+INTENTS = {"refused", "move", "shortage", "ask_stock", "ask_balance", "ask_balances_summary", "ask_finance", "set_credit_policy", "briefing", "send_order", "sale", "receive_stock", "record_payment", "add_item", "add_customer", "add_supplier", "yes", "no", "forget", "unknown"}
 log = logging.getLogger(__name__)
 
 PROMPT = """You read one sentence a Tamil hardware-shop owner said (Tamil, English or Tanglish).
 Return only JSON with keys: intent, item, brand, size, qty, unit, unit_cost, amount_inr, method, policy_type, from, to, customer, supplier.
 intent is one of: refused (customer asked, we did not have it, "illa"), move (move stock between godown and showcase),
 shortage (finished in showcase), ask_stock, ask_balance (ask what a known customer owes or what is owed to a known supplier), set_credit_policy (change the weekly or monthly limit for a known customer), briefing (what to order today), send_order (send order to a supplier),
-sale (record a sale), receive_stock (supplier delivered stock to the shop), record_payment (customer paid the shop or the shop paid a supplier), add_item, add_customer, add_supplier, yes, no, forget, unknown. "no" only if pending is true.
+sale (record a sale), receive_stock (supplier delivered stock to the shop), record_payment (customer paid the shop or the shop paid a supplier), ask_finance (capital or P&L), ask_balances_summary (shop-wide receivables/payables), add_item, add_customer, add_supplier, yes, no, forget, unknown. "no" only if pending is true.
 item: item words in English without brand, size or quantity. brand: canonical brand/company name only from the supplied active brands list; otherwise null. size like "3/4 inch" or "10 mm" (mukkal=3/4, arai=1/2, kaal=1/4).
 qty: integer (onnu 1, rendu 2, moonu 3, naalu 4, anju 5, aaru 6, ezhu 7, ettu 8, ombodhu 9, pathu 10, aimbadhu 50).
 unit: the counting unit the owner said with the quantity (pcs, box, packet, can, dozen ...), lower case, exactly as spoken; null if none was said. Never convert one unit into another.
@@ -157,12 +157,15 @@ def clean(data: dict, pending: bool, customers: list[str], suppliers: list[str],
         amount = None
     if amount is not None and (amount <= 0 or not math.isfinite(amount)):
         amount = None
+    qty_invalid = (isinstance(qty, (int, float)) and not isinstance(qty, bool)
+                   and (qty <= 0 or not float(qty).is_integer()))
     return {
         "intent": intent,
         "item": text("item"),
         "brand": next((name for name in brands if text("brand") and name.casefold() == text("brand").casefold()), None),
         "size": text("size"),
         "qty": qty if isinstance(qty, int) and not isinstance(qty, bool) and qty > 0 else None,
+        "qty_invalid": qty_invalid,
         "unit": canonical_unit(text("unit")) if text("unit") and len(text("unit")) <= 20 else None,
         "unit_cost": unit_cost,
         "amount_inr": amount,

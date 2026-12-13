@@ -1,5 +1,6 @@
 """No-key parser: keywords -> intent JSON. Never invents values; missing fields are None."""
 import re
+from decimal import Decimal, InvalidOperation
 
 from rapidfuzz import fuzz
 
@@ -18,7 +19,7 @@ RULES = [
     ("sale", r"\b(sold|sell|sale|bill podu|bill pannu?|vithen|vithom)\b"),
     ("receive_stock", r"\b(received|receive|delivered|vanthuchu|vandhuchu|stock vandhuchu)\b"),
 ]
-RECORD_PAYMENT = r"\b(paid|payment received|received payment|collected payment|made payment)\b"
+RECORD_PAYMENT = r"\b(pay|paid|payment received|received payment|collected payment|made payment)\b"
 CREDIT_POLICY = r"\b(set|change|update)\b.*\b(credit|limit|udhaar)\b"
 REFUSED_ASK = r"\b(kettaar|kettaanga|kekkuraanga|asked)"
 REFUSED_NO = r"\b(illa|illai)\b"
@@ -33,6 +34,9 @@ ASK_BUSINESS = (r"\b(last|past|previous|this)\s+(week|month|year)\b|\breport\b|\
                 r"|\bwho\s+owes\b|\bwhich\s+(items?|products?|customers?|suppliers?)\b"
                 # "how many items ..." is always a report question, never a sale of N items.
                 r"|\b(eththanai|ethana|ethanai|evvalavu|how\s+many)\s+(items?|products?|porul\w*)\b")
+ASK_FINANCE = r"\b(capital|p&l|p\s*&\s*l|profit\s+and\s+loss|cash\s+balance|money\s+in\s+money\s+out|business\s+capital|all\s+time|overall|so\s+far)\b"
+ASK_BALANCES = (r"\b(receivables?|payables?|customer\s+balances?|supplier\s+balances?|customer\s+credit\s+list|supplier\s+credit\s+history)\b"
+                r"|\bwho\s+(?:owes|owe)\s+me\b|\bwhat\s+do\s+i\s+owe\b")
 SEND = r"\b(anupp?\w*|send)"
 # Intents that change stock, money or contacts, and the words that make a sentence a question instead.
 CHANGE_INTENTS = {"sale", "receive_stock", "move", "shortage", "add_item", "add_customer", "add_supplier",
@@ -113,6 +117,12 @@ def _intent(low: str, supplier: str | None, pending: bool) -> str:
         return "record_payment"
     if re.search(CREDIT_POLICY, low):
         return "set_credit_policy"
+    if re.search(ASK_FINANCE, low):
+        return "ask_finance"
+    if re.search(r"\bwho\s+owes\s+me\s+(?:the\s+)?most\b", low):
+        return "ask_business"
+    if re.search(ASK_BALANCES, low):
+        return "ask_balances_summary"
     if re.search(ASK_BUSINESS, low):
         return "ask_business"
     if re.search(r"\b(balance|outstanding|credit|udhaar|owe|due)\b", low):
@@ -196,7 +206,18 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
     if intent in CHANGE_INTENTS and not pending and one_sentence and re.search(QUESTION_WORDS, low):
         intent = "ask_business"
 
-    qty_match = re.search(r"\b(\d+)\b", rest)
+    number_match = re.search(r"(?<![A-Za-z0-9])(-?\d+(?:\.\d+)?)(?![A-Za-z0-9])", rest)
+    qty_invalid = False
+    qty_match = None
+    if number_match:
+        try:
+            number = Decimal(number_match.group(1))
+            if number > 0 and number == number.to_integral_value():
+                qty_match = number_match
+            elif intent in ("move", "sale", "receive_stock", "refused"):
+                qty_invalid = True
+        except InvalidOperation:
+            qty_invalid = intent in ("move", "sale", "receive_stock", "refused")
     # The unit spoken right after the number ("5 box", "oru box" -> "1 box"). A "box" that
     # is not next to the number ("fuse box") is part of an item name and is ignored here.
     unit = None
@@ -204,7 +225,7 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
         unit_match = re.match(rf"\s*({'|'.join(COUNT_UNIT_WORDS)})\b", rest[qty_match.end():], re.IGNORECASE)
         unit = canonical_unit(unit_match.group(1)) if unit_match else None
     cost_match = re.search(r"\b(?:at|cost|rate|vilai|rupees?|rs\.?)\s*(?:₹\s*)?(\d+(?:\.\d{1,4})?)\b", norm, re.IGNORECASE)
-    amount_match = re.search(r"(?:₹\s*|(?:rs\.?|rupees?)\s*|(?:paid|payment(?:\s+received)?|collected|amount(?:\s+is)?|(?:credit\s+)?limit(?:\s+to|\s+of|\s+is)?)\s*)(\d+(?:\.\d{1,2})?)\b|\b(\d+(?:\.\d{1,2})?)\s*(?:₹|rs\.?|rupees?)", norm, re.IGNORECASE)
+    amount_match = re.search(r"(?:₹\s*|(?:rs\.?|rupees?)\s*|(?:pay|paid|payment(?:\s+received)?|collected|amount(?:\s+is)?|(?:credit\s+)?limit(?:\s+to|\s+of|\s+is)?)\s*)(\d+(?:\.\d{1,2})?)\b|\b(\d+(?:\.\d{1,2})?)\s*(?:₹|rs\.?|rupees?)", norm, re.IGNORECASE)
     method_match = re.search(r"\b(bank\s+transfer|cash|upi|gpay|phonepe|paytm|card|cheque)\b", low)
     policy_match = re.search(r"\b(weekly|monthly|none)\b", low)
     drop = {w.lower() for w in re.findall(r"[A-Za-z]+", rest)
@@ -232,6 +253,7 @@ def parse(text: str, pending: bool = False, customers: list[str] = (), suppliers
         "brand": brand,
         "size": size,
         "qty": int(qty_match.group(1)) if qty_match else None,
+        "qty_invalid": qty_invalid,
         "unit": unit,
         "unit_cost": float(cost_match.group(1)) if cost_match else None,
         "amount_inr": float(next(value for value in amount_match.groups() if value)) if amount_match else None,

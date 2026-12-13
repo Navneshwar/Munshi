@@ -47,6 +47,39 @@ describe('Talk follow-up input', () => {
     await waitFor(() => expect(mocks.askMunshi).toHaveBeenCalledWith('And its cost?', 'ask-session'))
   })
 
+  it('routes a spoken tab command locally without calling the transaction or AI APIs', async () => {
+    let heard: (result: { text: string }) => void = () => undefined
+    mocks.createSpeechRecognition.mockImplementation((callback: typeof heard) => {
+      heard = callback
+      return { supported: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }
+    })
+    const navigate = vi.fn()
+    render(<Talk onNavigate={navigate} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start recording' }))
+    heard({ text: 'open billing' })
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('Billing'))
+    expect(mocks.interpret).not.toHaveBeenCalled()
+    expect(mocks.askMunshi).not.toHaveBeenCalled()
+  })
+
+  it('keeps a pending transfer intact when asked to change tabs', async () => {
+    mocks.interpret.mockResolvedValueOnce({ reply_ta: '', reply_en: 'Move five bolts?', proposal: { id: 91, type: 'move', item_label: 'Bolts', qty: 5, unit: 'pcs', from: 'godown', to: 'showcase' } })
+    const navigate = vi.fn()
+    render(<Talk onNavigate={navigate} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'move 5 bolts to showcase' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByRole('button', { name: 'Confirm' })
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'open billing' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Confirm or cancel')
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeTruthy()
+    expect(navigate).not.toHaveBeenCalled()
+    expect(mocks.interpret).toHaveBeenCalledTimes(1)
+    expect(mocks.confirm).not.toHaveBeenCalled()
+  })
+
   it('keeps counter answers on the counter path and shows the counter reply if Ask Munshi is down', async () => {
     mocks.interpret.mockResolvedValueOnce({ intent: 'ask_stock', reply_ta: 'Showcase-la 2, godown-la 8.', reply_en: 'Showcase 2, godown 8.' })
     render(<Talk />)
@@ -396,9 +429,10 @@ describe('Talk follow-up input', () => {
     time.mockRestore()
   })
 
-  it('offers four examples and no all-caps labels', () => {
+  it('offers counter, report and navigation examples without all-caps labels', () => {
     render(<Talk />)
-    expect(document.querySelectorAll('.example-chip').length).toBe(4)
+    expect(document.querySelectorAll('.example-chip').length).toBe(7)
+    expect(screen.getByRole('button', { name: 'Open billing' })).toBeTruthy()
     expect(screen.queryByText('MUNSHI SAYS')).toBeNull()
     expect(screen.queryByText('You said')?.className ?? 'sr-only').toContain('sr-only')
   })

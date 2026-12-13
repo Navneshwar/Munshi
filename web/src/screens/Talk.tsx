@@ -4,9 +4,11 @@ import { createAudioTranscription, createSpeechRecognition, type SpeechResult } 
 import { createAudioLevelMonitor } from '../voice/level'
 import { speak, stopSpeaking, useServerVoice } from '../voice/tts'
 import { DotList } from '../components/charts'
+import { navigationTarget, type NavigationTarget } from '../voice/navigation'
 
 // Examples only fill the type box; the owner still presses Send.
 const EXAMPLES = [
+  { title: 'Switch screens', sentences: ['Open billing', 'Show inventory', 'Go to dashboard'] },
   { title: 'At the counter', sentences: ['Anchor bolt 10 mm illa', '5 box anchor bolt godown-la irundhu showcase-ku'] },
   { title: 'About your shop', sentences: ['Last week evlo vithom?', 'Innaiku enna order pannanum?'] },
 ]
@@ -18,7 +20,7 @@ const STOP_WORDS = /^(pothum|podhum|stop|niruthu|nirutthu|bye)\b/i
 
 type Turn = { transcript: string; reply: Reply | null }
 type PendingTurn = { text: string; alternatives?: string[]; itemId?: RecordId; key: string }
-export default function Talk({ active = true, recordingRequest = 0, cancelRecordingRequest = 0, onChanged }: { active?: boolean; recordingRequest?: number; cancelRecordingRequest?: number; onChanged?: () => void }) {
+export default function Talk({ active = true, recordingRequest = 0, cancelRecordingRequest = 0, onChanged, onNavigate }: { active?: boolean; recordingRequest?: number; cancelRecordingRequest?: number; onChanged?: () => void; onNavigate?: (target: NavigationTarget) => void }) {
   const askSession = useRef<string | undefined>(undefined)
   const [transcript, setTranscript] = useState('')
   const [interim, setInterim] = useState('')
@@ -253,6 +255,17 @@ export default function Talk({ active = true, recordingRequest = 0, cancelRecord
     const clean = value.trim()
     if (!clean) { setError('Please enter or say something first. Nothing was sent.'); return }
     if (busy.current) return
+    const destination = navigationTarget(clean)
+    if (destination && onNavigate) {
+      if (reply?.proposal) { setError('Confirm or cancel the pending action before switching screens.'); return }
+      exitHandsFree()
+      stopReply()
+      retryTurn.current = null
+      setError(''); setNotice(''); setTranscript(clean)
+      setReply({ reply_ta: '', reply_en: `Opened ${destination === 'Home' ? 'Dashboard' : destination}.` })
+      onNavigate(destination)
+      return
+    }
     if (!retryKey && transcript) setHistory(current => [...current, { transcript, reply }])
     const key = retryKey ?? crypto.randomUUID()
     retryTurn.current = { text: clean, alternatives, itemId, key }

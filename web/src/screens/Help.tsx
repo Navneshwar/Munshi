@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 // Sentences from the parser's regression set (api/tests/sentences.csv) and CLAUDE.md, so every example works.
 const examples: { topic: string; lines: string[] }[] = [
+  { topic: 'Switch screens by voice', lines: ['Open billing', 'Show inventory', 'Go to dashboard', 'Settings open pannu', 'பில்லிங் திற'] },
   { topic: 'Customer turned away', lines: ['Murugan truck air filter kettaaru, illa.', 'Senthil mukkal inch CPVC elbow kettaaru illa'] },
   { topic: 'Move stock', lines: ['Godown-la irundhu anju box anchor bolt showcase-ku eduthutu vaa', 'Moonu box 10 mm anchor bolt showcase-ku kondu vaa'] },
   { topic: 'Ran out', lines: ['Mukkal inch CPVC elbow theernduchu', 'Wood screw theerndhu pochu'] },
@@ -12,6 +13,7 @@ const examples: { topic: string; lines: string[] }[] = [
 ]
 
 const faqs: { q: string; a: string }[] = [
+  { q: 'Can I switch tabs with my voice?', a: 'Yes. Open Talk with Munshi, tap the microphone (or press Shift + Space), and say “Open billing”, “Show inventory”, or “Go to dashboard”. English, Tamil and Tanglish navigation commands work. Confirm or cancel any pending transaction before switching. The microphone stops when you leave Talk; use the shortcut to speak again from another screen.' },
   { q: 'Munshi did not understand me. What should I do?', a: 'Say one full sentence, close to the phone. If Munshi still cannot hear you twice in a row, typing opens by itself. Use Settings → Voice on this phone → Test the microphone to see exactly what Munshi hears.' },
   { q: 'Do I have to speak Tamil?', a: 'No. Tamil, English and Tanglish all work, even mixed in one sentence. You never need to switch language.' },
   { q: 'I said the wrong number. How do I fix it?', a: 'Before you confirm, say “thappu, moonu box” to change only the quantity, or “venaam” to cancel. Nothing that changes stock is saved until you say “sari” or tap Confirm.' },

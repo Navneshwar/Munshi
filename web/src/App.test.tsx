@@ -736,6 +736,19 @@ describe('main navigation', () => {
     expect(screen.getByRole('heading', { name: 'Customers' })).toBeTruthy()
   })
 
+  it('opens the requested screen and closes Talk after a navigation command', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })
+    const nav = screen.getByRole('navigation', { name: 'Workspace navigation' })
+    fireEvent.click(within(nav).getByRole('button', { name: 'Talk with Munshi' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Type instead' }))
+    fireEvent.change(screen.getByLabelText('Type what happened'), { target: { value: 'open billing' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByRole('heading', { name: 'Sales / Billing' })).toBeTruthy()
+    expect(window.location.hash).toBe('#billing')
+    expect(screen.queryByRole('dialog', { name: 'Talk to Munshi' })).toBeNull()
+  })
+
 
 
   it('tab search filters by label or everyday word, opens the first match on Enter, and says when nothing matches', async () => {

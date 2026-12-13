@@ -520,6 +520,11 @@ export default function App() {
           </div>
 
           <Talk
+            onNavigate={destination => {
+              if (destination === 'Talk') { setTalkOpen(true); return }
+              navigate(destination)
+              setTalkOpen(false)
+            }}
             onChanged={() => setVoiceRevision(value => value + 1)}
             active={talkOpen}
             recordingRequest={recordingRequest}

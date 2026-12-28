@@ -4,9 +4,6 @@ Munshi is a voice-first stock and customer-request assistant for small hardware 
 
 The default application is designed to run without API keys.
 
-**Live demo:** https://munshi-web.onrender.com. Use Chrome. The first visit can take up to a minute while the free server wakes up. The demo has no login, so use it with the fictional sample shop only (see [limitations](#scope-and-current-limitations)).
-If the shop is empty, open **Settings → Load sample shop**. The microphone works there because the site uses HTTPS.
-
 ## Core capabilities
 
 - Record turned-away customer requests, with a short Undo window.
@@ -170,7 +167,6 @@ Then load the sample shop again from Settings.
 
 ## Deploy on Render (optional)
 
-The live demo above runs this way.
 `render.yaml` describes two free Docker services. In Render: **New → Blueprint** → this repo.
 When asked for `API_URL` (on `munshi-web`), enter the `munshi-api` URL, e.g. `https://munshi-api.onrender.com`
 (check the real one on its Render page; no trailing slash). Optional keys go in `munshi-api` → Environment.
